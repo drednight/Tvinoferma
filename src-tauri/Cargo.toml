@@ -48,7 +48,7 @@ aes-gcm = "0.11"
 # Windows.Media.Ocr знает русский язык, доустанавливать ничего не нужно; на других системах
 # команда просто сообщает, что разбор недоступен.
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
     "Foundation",
     "Globalization",
     "Graphics_Imaging",
