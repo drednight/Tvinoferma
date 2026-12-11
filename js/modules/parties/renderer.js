@@ -157,6 +157,9 @@ function partyCardHtml(name, members) {
       .map(r => r.charId)
   );
   const hasRunning = !!party && activeMembers.some(m => runningIds.has(m.id));
+  // Сборка пати нужна, только когда назначен ПЛ и есть кого приглашать.
+  const partyLeaderId = state.settings.gameMacros?.leaders?.[party?.id] || '';
+  const canAssemble = !!party && !!partyLeaderId && activeMembers.length > 1;
 
   return `
         <article class="party-card-modern pt-card ${isExpanded ? 'is-expanded' : ''} ${isDraggable ? '' : 'is-none'}" data-party-name="${escapeHtml(name)}" style="${style}">
@@ -179,6 +182,7 @@ function partyCardHtml(name, members) {
                     ▶ Запустить <small>${launchReady}/${activeMembers.length}</small>
                 </button>
                 ${hasRunning ? `<button class="pt-btn pt-btn-icon sign-party-action-btn" type="button" data-party-name="${escapeHtml(name)}" title="Подписать окна игры этой пати: вернуть название «Ник — Класс» и значок класса" aria-label="Подписать окна игры пати">🔖</button>` : ''}
+                ${canAssemble ? `<button class="pt-btn pt-btn-icon assemble-party-action-btn" type="button" data-party-id="${escapeHtml(party.id)}" title="Собрать пати: пригласить участников по откалиброванным кнопкам (ПЛ не приглашается)" aria-label="Собрать пати">🧩</button>` : ''}
                 ${activeMembers.length ? `<button class="pt-btn pt-btn-icon close-party-action-btn" type="button" data-party-name="${escapeHtml(name)}" title="Закрыть окна игры этой пати (откроется список, если запущено больше окон)" aria-label="Закрыть окна игры пати">🛑</button>` : ''}
                 ${isDraggable ? `<button class="pt-btn pt-btn-icon edit-party-action-btn" type="button" data-party-name="${escapeHtml(name)}" title="Состав, название и цвет пати">⚙</button>` : ''}
             </div>
@@ -504,6 +508,15 @@ function bindPartyEvents(container) {
         const members = state.characters.filter(c => hasNoParty(c, state.parties));
         import('../launcher/partyLaunch.js').then(m => m.launchGroup(`Запуск игры: ${name}`, members));
       }
+      return;
+    }
+
+    // 1b. Сборка пати по откалиброванным точкам клиента
+    const assembleBtn = target.closest('.assemble-party-action-btn');
+    if (assembleBtn) {
+      e.stopPropagation();
+      const partyId = assembleBtn.dataset.partyId;
+      if (partyId) import('../gameMacros/partyAssembly.js').then(m => m.openPartyAssemblyDialog(partyId));
       return;
     }
 

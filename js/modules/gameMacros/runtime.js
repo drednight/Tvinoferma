@@ -485,7 +485,7 @@ let inputStarted = 0,
   firstInputLogged = false;
 const act = async (row, action, extra = {}) => {
   if (busy && cancelled) throw new Error('cancel');
-  const input = ['key', 'key-background', 'click', 'right-click'].includes(action);
+  const input = ['key', 'key-background', 'click', 'right-click', 'text'].includes(action);
   if (input && busy && !firstInputLogged && inputStarted) {
     firstInputLogged = true;
     log(
@@ -500,6 +500,7 @@ const act = async (row, action, extra = {}) => {
       inputTiming.backgroundMethod === 'hybrid-party' ? { ...inputTiming, backgroundMethod: 'post' } : inputTiming,
     action,
     key: null,
+    text: null,
     rect: null,
     point: null,
     ...extra
@@ -572,7 +573,7 @@ const act = async (row, action, extra = {}) => {
   }
   if (input)
     log(
-      `Отправлено: ${extra.key || (action === 'right-click' ? 'ПКМ' : 'ЛКМ')} → ${row.nick || row.pid}${extra.point ? ` · точка (${extra.point.x}, ${extra.point.y})` : ''}. Нажатие и отпускание; обработка игрой не подтверждена.`
+      `Отправлено: ${extra.text ? `текст «${extra.text}»` : extra.key || (action === 'right-click' ? 'ПКМ' : 'ЛКМ')} → ${row.nick || row.pid}${extra.point ? ` · точка (${extra.point.x}, ${extra.point.y})` : ''}. Нажатие и отпускание; обработка игрой не подтверждена.`
     );
   return result;
 };
@@ -674,6 +675,129 @@ export function togglePause() {
 }
 export async function run(id, hotkey = false) {
   return executeCommand(id, hotkey);
+}
+
+/**
+ * Сборка пати по откалиброванным точкам.
+ *
+ * Это не команда из редактора: у неё разный сценарий для ПЛ и для каждого участника,
+ * а ник берётся из карточки персонажа. Поэтому функция живёт рядом с `act`, но не
+ * проходит через обычный `executeLegacy`, где одна команда применяется к списку окон.
+ *
+ * @param {string} partyId
+ * @param {{ points: Record<string,string>, delayMs?: number }} setup
+ */
+export async function runPartyAssembly(partyId, setup = {}) {
+  if (busy || paused || mirroring || mirrorPending || mirrorKeys || mirrorMouse)
+    throw new Error('Завершите текущую команду, снимите паузу и выключите повтор.');
+  const c = config();
+  const party = state.parties.find(p => p.id === partyId);
+  if (!party) throw new Error('Пати не найдена.');
+  const leaderId = c.leaders[partyId];
+  if (!leaderId) throw new Error('В настройках этой пати назначьте ПЛ.');
+  if (!partyMembers(state, partyId).some(char => char.id === leaderId))
+    throw new Error('ПЛ не входит в состав пати. Назначьте его заново в настройках пати.');
+
+  const roleNames = {
+    party: 'кнопка пати',
+    nick: 'поле ника',
+    invite: 'кнопка приглашения',
+    notify: 'иконка приглашения',
+    accept: 'кнопка «Да»'
+  };
+  const points = {};
+  for (const [role, label] of Object.entries(roleNames)) {
+    const id = String(setup.points?.[role] || '');
+    const point = c.points.find(p => p.id === id);
+    if (!validPoint(point)) throw new Error(`Не выбрана точка: ${label}.`);
+    points[role] = point;
+  }
+  const delayMs = Math.max(300, Math.min(5000, Math.round(Number(setup.delayMs) || 1200)));
+  const memberClick = setup.background ? 'click-background' : 'click';
+
+  const selected = { ...c, partyId };
+  const snapshotRows = await listMacroWindows();
+  const leader = (await windowTargets({ action: 'leader', target: 'leader' }, selected, snapshotRows))[0];
+  const others = await windowTargets(
+    { action: 'others', target: 'others' },
+    selected,
+    snapshotRows,
+    new Set(c.excludedCommandCharacters || [])
+  );
+  if (!leader) throw new Error('Окно ПЛ не распознано.');
+  if (!others.length) throw new Error('В пати нет участников, кроме ПЛ.');
+
+  const stopRevisionBefore = stopRevision;
+  busy = true;
+  cancelled = false;
+  notice = '';
+  activeCommandName = 'Собрать пати';
+  executionState = 'running';
+  startExecutionTrace({ id: 'party-assembly', name: 'Собрать пати', action: 'party-assembly' }, c);
+  rootTiming = { switchMs: 30, holdMs: 30, backgroundMethod: 'post' };
+  inputTiming = rootTiming;
+  let suspended = false;
+  try {
+    await checkpoint();
+    let idle = await native('game_macro_input_idle', { chord: null });
+    for (let attempt = 0; idle === false && attempt < 150; attempt++) {
+      await wait(10);
+      idle = await native('game_macro_input_idle', { chord: null });
+    }
+    if (idle === false) throw new Error('Отпустите клавиши и кнопки мыши, затем повторите сборку.');
+    const failedStop = await native('game_macro_bindings', { bindings: [{ id: 'stop', chord: 'CTRL+ALT+PAUSE' }] });
+    if (Array.isArray(failedStop) && failedStop.includes('stop'))
+      throw new Error('Ctrl+Alt+Pause занята: аварийная остановка не зарегистрирована. Ввод не отправлен.');
+    registered = false;
+    suspended = true;
+    log(`Сборка пати «${party.name}»: ПЛ ${leader.nick || leader.pid}, участников ${others.length}.`);
+    await act(leader, 'focus');
+    await act(leader, 'click', { point: points.party });
+    await wait(delayMs);
+
+    for (const member of others) {
+      await checkpoint();
+      log(`Приглашение: ${member.nick || member.pid}.`);
+      await act(leader, 'focus');
+      await act(leader, 'click', { point: points.nick });
+      await act(leader, 'key', { key: 'CTRL+A' });
+      await act(leader, 'text', { text: String(member.nick || '') });
+      await wait(delayMs);
+      await act(leader, 'click', { point: points.invite });
+      await wait(delayMs);
+
+      if (!setup.background) {
+        await act(member, 'focus');
+        await wait(delayMs);
+      }
+      await act(member, memberClick, { point: points.notify });
+      await wait(delayMs);
+      await act(member, memberClick, { point: points.accept });
+      await wait(delayMs);
+    }
+    await checkpoint();
+    await act(leader, 'focus').catch(() => {});
+    executionState = 'finished';
+    notice = `Пати «${party.name}»: приглашено ${others.length}.`;
+  } catch (error) {
+    executionState = cancelled || stopRevision !== stopRevisionBefore ? 'stopped' : 'failed';
+    notice = executionState === 'stopped' ? 'Сборка остановлена.' : `Сборка остановлена: ${macroErrorText(error)}`;
+    // eslint-disable-next-line preserve-caught-error
+    throw new Error(notice);
+  } finally {
+    if (suspended) {
+      try {
+        await configure();
+      } catch (error) {
+        log(`Сочетания не восстановлены: ${macroErrorText(error)}`);
+      }
+    }
+    finishExecutionTrace(executionState);
+    log(notice, 'Собрать пати', false, true);
+    activeCommandName = '';
+    busy = false;
+    void broadcast();
+  }
 }
 export async function runInputComparison(selection, countdown = () => {}) {
   const revision = stopRevision;

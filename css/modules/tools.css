@@ -2270,3 +2270,66 @@
 .gm-dialog .gm-composite-consent[hidden] {
   display: none;
 }
+
+/* --- Сборка пати по откалиброванным точкам --- */
+.pa-summary {
+  margin: 0 0 8px;
+}
+.pa-warning {
+  margin: 0 0 12px;
+  padding: 9px 11px;
+  border: 1px solid var(--warning-line, rgba(224, 175, 104, 0.45));
+  border-radius: var(--radius-sm);
+  background: var(--warning-soft, rgba(224, 175, 104, 0.12));
+  font-size: 0.8rem;
+}
+.pa-points {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 12px 0;
+}
+.pa-point {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) minmax(220px, 1fr);
+  gap: 10px;
+  align-items: center;
+}
+.pa-point > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.82rem;
+}
+.pa-point small {
+  color: var(--text-faint);
+  font-size: 0.72rem;
+}
+.pa-delay {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0;
+  font-size: 0.82rem;
+}
+.pa-delay .input {
+  width: 110px;
+}
+.pa-consent {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  margin: 10px 0;
+}
+.pa-status {
+  margin: 10px 0 0;
+  font-size: 0.8rem;
+  color: var(--text-dim);
+}
+@media (max-width: 720px) {
+  .pa-point {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

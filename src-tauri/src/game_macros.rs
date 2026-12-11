@@ -436,6 +436,7 @@ pub async fn game_macro_guide(
                 None,
                 None,
                 None,
+                None,
                 InputTiming::default(),
             )?;
             origin = Some(
@@ -984,6 +985,7 @@ pub async fn game_macro_action(
     target: Target,
     action: String,
     key: Option<String>,
+    text: Option<String>,
     rect: Option<GeometryInput>,
     point: Option<PointInput>,
     timing: Option<InputTiming>,
@@ -1024,6 +1026,7 @@ pub async fn game_macro_action(
                 target.pid,
                 &action,
                 key.as_deref(),
+                text.as_deref(),
                 rect,
                 point,
                 timing.unwrap_or_default(),
@@ -1035,7 +1038,7 @@ pub async fn game_macro_action(
     }
     #[cfg(not(windows))]
     {
-        let _ = (target, action, key, rect, point, timing);
+        let _ = (target, action, key, text, rect, point, timing);
         Err("Game control is Windows-only".into())
     }
 }
@@ -1158,11 +1161,17 @@ mod win {
     use std::time::Duration;
     use tauri::Emitter;
     use windows::Win32::Foundation::{
-        GetLastError, SetLastError, HWND, LPARAM, LRESULT, POINT, RECT, WIN32_ERROR, WPARAM,
+        GetLastError, SetLastError, HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, POINT, RECT,
+        WIN32_ERROR, WPARAM,
     };
     use windows::Win32::Graphics::Gdi::{
         ClientToScreen, MonitorFromPoint, ScreenToClient, MONITOR_DEFAULTTONULL,
     };
+    use windows::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
+    };
+    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+    use windows::Win32::System::Ole::CF_UNICODETEXT;
     use windows::Win32::UI::HiDpi::GetDpiForWindow;
     use windows::Win32::UI::Input::KeyboardAndMouse::*;
     use windows::Win32::UI::WindowsAndMessaging::*;
@@ -1444,8 +1453,16 @@ mod win {
                 return Ok(report);
             }
         } else if method == ModifierExperiment::Activate {
-            if let Err(error) = action(raw, pid, "focus", None, None, None, InputTiming::default())
-            {
+            if let Err(error) = action(
+                raw,
+                pid,
+                "focus",
+                None,
+                None,
+                None,
+                None,
+                InputTiming::default(),
+            ) {
                 report["refused"] = serde_json::json!(true);
                 report["blockedBy"] = serde_json::json!(error);
                 report["foregroundChanged"] =
@@ -1666,6 +1683,7 @@ mod win {
                 pid,
                 "key",
                 Some(key),
+                None,
                 None,
                 None,
                 InputTiming::default(),
@@ -2689,11 +2707,137 @@ mod win {
             .into_iter()
             .all(|vk| unsafe { GetAsyncKeyState(vk as i32) } >= 0))
     }
+    /// Прочитать текущий текст буфера обмена (CF_UNICODETEXT), чтобы вернуть его после вставки.
+    fn clipboard_text() -> Option<String> {
+        unsafe {
+            if OpenClipboard(None).is_err() {
+                return None;
+            }
+            let mut out = None;
+            if let Ok(handle) = GetClipboardData(CF_UNICODETEXT.0 as u32) {
+                let memory = HGLOBAL(handle.0);
+                let ptr = GlobalLock(memory) as *const u16;
+                if !ptr.is_null() {
+                    let mut len = 0usize;
+                    while len < 4096 && *ptr.add(len) != 0 {
+                        len += 1;
+                    }
+                    out = Some(String::from_utf16_lossy(std::slice::from_raw_parts(
+                        ptr, len,
+                    )));
+                    let _ = GlobalUnlock(memory);
+                }
+            }
+            let _ = CloseClipboard();
+            out
+        }
+    }
+
+    /// Положить текст в буфер обмена. Система забирает память себе при успешном SetClipboardData.
+    fn set_clipboard_text(text: &str) -> Result<(), String> {
+        unsafe {
+            OpenClipboard(None).map_err(|_| "Cannot open clipboard")?;
+            let result = (|| {
+                EmptyClipboard().map_err(|_| "Cannot clear clipboard")?;
+                let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+                let memory = GlobalAlloc(GMEM_MOVEABLE, wide.len() * 2)
+                    .map_err(|_| "Cannot allocate clipboard memory")?;
+                let ptr = GlobalLock(memory) as *mut u16;
+                if ptr.is_null() {
+                    return Err("Cannot lock clipboard memory".into());
+                }
+                std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
+                let _ = GlobalUnlock(memory);
+                SetClipboardData(CF_UNICODETEXT.0 as u32, Some(HANDLE(memory.0)))
+                    .map_err(|_| "Cannot set clipboard text")?;
+                Ok(())
+            })();
+            let _ = CloseClipboard();
+            result
+        }
+    }
+
+    /// Вставить текст в активное игровое окно через буфер обмена и Ctrl+V.
+    ///
+    /// Ники в Perfect World — кириллица и латиница, поэтому посимвольные виртуальные коды
+    /// зависят от раскладки. Вставка не зависит от раскладки; прежний текст буфера
+    /// возвращается после отправки.
+    fn paste_text(raw: u64, text: &str, timing: super::InputTiming) -> Result<(), String> {
+        let hwnd = HWND(raw as usize as *mut _);
+        unsafe {
+            if GetForegroundWindow() != hwnd {
+                return Err("Focus changed; text not sent".into());
+            }
+            if text.is_empty() || text.encode_utf16().count() > 80 {
+                return Err("Text is empty or too long for a nickname".into());
+            }
+            if [0x10, 0x11, 0x12, 0x5b, 0x5c]
+                .iter()
+                .any(|v| GetAsyncKeyState(*v) < 0)
+            {
+                return Err("Release modifier keys and retry".into());
+            }
+
+            let previous = clipboard_text();
+            set_clipboard_text(text)?;
+
+            let make = |vk: u16, up: bool| INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: VIRTUAL_KEY(vk),
+                        dwFlags: (if up {
+                            KEYEVENTF_KEYUP
+                        } else {
+                            KEYBD_EVENT_FLAGS(0)
+                        }) | (if extended_key(vk) {
+                            KEYEVENTF_EXTENDEDKEY
+                        } else {
+                            KEYBD_EVENT_FLAGS(0)
+                        }),
+                        ..Default::default()
+                    },
+                },
+            };
+            let down = [make(0x11, false), make(0x56, false)]; // Ctrl, V
+            let up = [make(0x56, true), make(0x11, true)];
+            let accepted = guarded_send_input(&down, std::mem::size_of::<INPUT>() as i32);
+            if accepted == down.len() as u32 {
+                std::thread::sleep(Duration::from_millis(timing.hold_ms.clamp(10, 200)));
+            }
+            let released = guarded_send_input(&up, std::mem::size_of::<INPUT>() as i32);
+            if released != up.len() as u32 {
+                let _ = guarded_send_input(&up, std::mem::size_of::<INPUT>() as i32);
+            }
+
+            // Вернуть буфер обмена: вставка не должна забирать у пользователя скопированное.
+            match previous {
+                Some(value) => {
+                    let _ = set_clipboard_text(&value);
+                }
+                None => {
+                    let _ = OpenClipboard(None)
+                        .and_then(|_| EmptyClipboard())
+                        .and_then(|_| CloseClipboard());
+                }
+            }
+
+            if accepted != down.len() as u32
+                || released != up.len() as u32
+                || GetForegroundWindow() != hwnd
+            {
+                return Err("Text input incomplete or focus changed".into());
+            }
+            Ok(())
+        }
+    }
+
     pub fn action(
         raw: u64,
         pid: u32,
         action: &str,
         key: Option<&str>,
+        text: Option<&str>,
         rect: Option<GeometryInput>,
         point: Option<PointInput>,
         timing: super::InputTiming,
@@ -2731,6 +2875,12 @@ mod win {
                     std::thread::sleep(Duration::from_millis(timing.switch_ms.min(500)));
                 }
                 "key-background" => {}
+                "text" => {
+                    if GetForegroundWindow() != hwnd {
+                        return Err("Focus changed; command stopped".into());
+                    }
+                    paste_text(raw, text.ok_or("Missing text")?, timing)?;
+                }
                 "key" => {
                     if GetForegroundWindow() != hwnd {
                         return Err("Focus changed; command stopped".into());
@@ -2781,7 +2931,8 @@ mod win {
                         return Err("Key input incomplete or focus changed".into());
                     }
                 }
-                "capture" | "preview" | "click" | "right-click" | "client-info" => {
+                "capture" | "preview" | "click" | "click-background" | "right-click"
+                | "client-info" => {
                     let mut r = RECT::default();
                     GetClientRect(hwnd, &mut r).map_err(|_| "Cannot read client area")?;
                     let width = r.right - r.left;
@@ -2812,6 +2963,23 @@ mod win {
                         || pos.y >= height
                     {
                         return Err("Point is outside client area".into());
+                    }
+                    if action == "click-background" {
+                        // Фоновый клик сообщением окну: окно остаётся неактивным.
+                        // Игра может его проигнорировать — это экспериментальный путь.
+                        let mut screen = pos;
+                        if !ClientToScreen(hwnd, &mut screen).as_bool() {
+                            return Err("Cannot convert calibration".into());
+                        }
+                        mouse_message(raw, screen.x, screen.y, 0, false, 0, false)?;
+                        mouse_message(raw, screen.x, screen.y, 0, true, 0, false)?;
+                        return Ok(Some(Geometry {
+                            x: pos.x,
+                            y: pos.y,
+                            width,
+                            height,
+                            dpi,
+                        }));
                     }
                     if action == "click" || action == "right-click" {
                         if GetForegroundWindow() != hwnd
