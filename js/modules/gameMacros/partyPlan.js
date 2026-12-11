@@ -6,6 +6,15 @@
 
 import { charactersInPartyOrdered } from '../parties/membership.js';
 
+/** Названия точек, которые предлагает калибровка «Собрать пати». */
+export const PARTY_POINT_NAMES = {
+  party: 'Пати: кнопка открытия',
+  nick: 'Пати: поле ника',
+  invite: 'Пати: отправить приглашение',
+  notify: 'Пати: иконка !',
+  accept: 'Пати: кнопка «Да»'
+};
+
 export function partyAssemblyPlan(state, partyId, gameMacros = {}) {
   const party = (state.parties || []).find(item => item.id === partyId) || null;
   if (!party) return { party: null, leader: null, invites: [], leaderId: '' };

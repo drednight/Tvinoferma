@@ -1,6 +1,6 @@
 // Состав для «Собрать пати»: ПЛ не приглашается, ники берутся из карточек, архив не участвует.
 import { describe, it, expect } from 'vitest';
-import { partyAssemblyPlan } from '../js/modules/gameMacros/partyPlan.js';
+import { partyAssemblyPlan, PARTY_POINT_NAMES } from '../js/modules/gameMacros/partyPlan.js';
 
 const state = {
   parties: [
@@ -18,6 +18,15 @@ const state = {
 };
 
 const config = { leaders: { p1: 'a' } };
+
+describe('названия точек', () => {
+  it('у каждой роли есть готовое уникальное название', () => {
+    const names = Object.values(PARTY_POINT_NAMES);
+    expect(names).toHaveLength(5);
+    expect(new Set(names).size).toBe(5);
+    for (const name of names) expect(name).toContain('Пати:');
+  });
+});
 
 describe('состав пати', () => {
   it('ПЛ не попадает в приглашения, остальные идут в сохранённом порядке', () => {

@@ -2333,3 +2333,14 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.pa-point-control {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+}
+.pa-point-control .input {
+  flex: 1;
+  min-width: 0;
+}

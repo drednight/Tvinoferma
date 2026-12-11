@@ -11,9 +11,10 @@
 
 import { state } from '../../core/state.js';
 import { escapeHtml } from '../../core/utils.js';
+import { persist } from '../../core/storage.js';
 import { openOverlay } from '../marathons/overlay.js';
-import { config, runPartyAssembly, stop } from './runtime.js';
-import { partyAssemblyPlan } from './partyPlan.js';
+import { config, runPartyAssembly, stop, pickPoint } from './runtime.js';
+import { partyAssemblyPlan, PARTY_POINT_NAMES } from './partyPlan.js';
 
 const ROLES = [
   { id: 'party', label: 'Кнопка, открывающая окно пати', hint: 'Та самая кнопка рядом с мини-картой/панелью' },
@@ -35,11 +36,11 @@ function pointOption(point, selected) {
 
 function guessRole(role, points) {
   const patterns = {
-    party: /пати|party|групп|group/i,
-    nick: /ник|nick|имя|поиск|search/i,
+    party: /кнопк.*открыт|открыт.*пати|^пати$/i,
+    nick: /поле.*ник|ник.*поле|nick|имя|поиск|search/i,
     invite: /приглаш|invite|отправ/i,
-    notify: /!|уведом|notify|приглаш/i,
-    accept: /да|accept|принять|подтверд/i
+    notify: /!|уведом|notify|иконк/i,
+    accept: /кнопка.*да|«да»|accept|принять|подтверд/i
   };
   const pattern = patterns[role];
   return points.find(point => pattern.test(point.name))?.id || '';
@@ -63,15 +64,18 @@ export function openPartyAssemblyDialog(partyId) {
     }
   });
 
-  const pointsBlock = points.length
-    ? `<div class="pa-points">${ROLES.map(
-        role => `<label class="pa-point"><span>${escapeHtml(role.label)}<small>${escapeHtml(role.hint)}</small></span>
-          <select class="input" data-role="${role.id}">
-            <option value="">Выберите точку</option>
-            ${points.map(point => pointOption(point, selected[role.id])).join('')}
-          </select></label>`
-      ).join('')}</div>`
-    : `<div class="pa-warning">Точек пока нет. Откройте «Игровые макросы» → «Координаты для кликов» и задайте пять точек: кнопку пати, поле ника, кнопку приглашения, иконку «!» и кнопку «Да».</div>`;
+  const calibrationMembers = [leader, ...others].filter(Boolean);
+  const pointsBlock = `<div class="pa-points">${ROLES.map(
+    role => `<div class="pa-point"><span>${escapeHtml(role.label)}<small>${escapeHtml(role.hint)}</small></span>
+          <div class="pa-point-control">
+            <select class="input" data-role="${role.id}">
+              <option value="">Точка не выбрана</option>
+              ${points.map(point => pointOption(point, selected[role.id])).join('')}
+            </select>
+            <button type="button" class="btn ghost small" data-calibrate="${role.id}"
+                    title="Задать эту точку в игре: название подставится автоматически">Задать</button>
+          </div></div>`
+  ).join('')}</div>`;
 
   ov.body.innerHTML = `
     <div class="pa-dialog">
@@ -82,7 +86,17 @@ export function openPartyAssemblyDialog(partyId) {
       ${leader ? '' : '<div class="pa-warning">В настройках пати не назначен ПЛ. Без него сборка невозможна.</div>'}
       ${others.length ? '' : '<div class="pa-warning">В пати нет участников, кроме ПЛ.</div>'}
       <p class="muted">Ники берутся из карточек персонажей; ПЛ не приглашается. Кнопки ищутся по сохранённым точкам — калибровка проверяет размер окна и DPI. Окно пати должно оставаться открытым до конца сборки.</p>
+      ${
+        calibrationMembers.length
+          ? `<label class="pa-delay">Окно для калибровки:
+        <select class="select" data-calibrate-char>
+          ${calibrationMembers.map(char => `<option value="${escapeHtml(char.id)}">${escapeHtml(char.nick)}${char.id === leader?.id ? ' (ПЛ)' : ''}</option>`).join('')}
+        </select>
+      </label>`
+          : ''
+      }
       ${pointsBlock}
+      <p class="muted">Кнопка «Задать» открывает прицел в игре. Названия уже готовы: «Пати: кнопка открытия», «Пати: поле ника», «Пати: отправить приглашение», «Пати: иконка !», «Пати: кнопка Да».</p>
       <label class="pa-delay">Пауза между шагами, мс:
         <input class="input setting-num" type="number" min="300" max="5000" step="100" value="1200" data-delay />
       </label>
@@ -109,6 +123,41 @@ export function openPartyAssemblyDialog(partyId) {
   const status = q('[data-status]');
   const runBtn = ov.foot.querySelector('[data-run]');
   const stopBtn = ov.foot.querySelector('[data-stop]');
+
+  // Калибровка прямо из окна сборки: название точки уже задано, пользователю остаётся
+  // навести прицел в игре. Повторная калибровка того же названия обновляет точку, а не плодит дубль.
+  ov.body.addEventListener('click', async event => {
+    const button = event.target.closest('[data-calibrate]');
+    if (!button) return;
+    const role = button.dataset.calibrate;
+    const charId = q('[data-calibrate-char]')?.value || leader?.id || others[0]?.id || '';
+    if (!charId) {
+      status.textContent = 'Нет окна для калибровки: запустите игру хотя бы для одного участника.';
+      return;
+    }
+    button.disabled = true;
+    status.textContent = `Калибровка: ${PARTY_POINT_NAMES[role]}. Наведите прицел в игре.`;
+    try {
+      const existing = config().points.find(point => point.name === PARTY_POINT_NAMES[role]);
+      const point = await pickPoint(charId, PARTY_POINT_NAMES[role], existing?.id || null, party.id);
+      await persist();
+      const select = q(`[data-role="${role}"]`);
+      if (select) {
+        let option = [...select.options].find(item => item.value === point.id);
+        if (!option) {
+          option = new Option('', point.id);
+          select.add(option);
+        }
+        option.textContent = `${point.name} · ${point.width}×${point.height} · DPI ${point.dpi}`;
+        select.value = point.id;
+      }
+      status.textContent = `Точка «${point.name}» сохранена.`;
+    } catch (error) {
+      status.textContent = error?.message || 'Не удалось задать точку.';
+    } finally {
+      button.disabled = false;
+    }
+  });
 
   stopBtn.onclick = () => {
     stop();
