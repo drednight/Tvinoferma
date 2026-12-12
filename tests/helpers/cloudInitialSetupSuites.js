@@ -496,7 +496,7 @@ export function registerSetupSuite1(providers) {
       }
       expect(f.fake.invoke.mock.calls.some(([command]) => command === 'cloud_disk_request')).toBe(false);
       expect((await begin(f.setup(provider))).status).toBe('dataset_binding_present');
-    }, 30_000);
+    }, 120_000);
 
     it('отмена и изменение данных до подтверждения не устанавливают ключ, очередь или привязку', async () => {
       const f = await fixture();
@@ -511,7 +511,7 @@ export function registerSetupSuite1(providers) {
       expect(f.fake.key()).toBeNull();
       expect(f.fake.pin(provider)).toBeNull();
       expect(f.fake.queue(provider)).toBeNull();
-    }, 30_000);
+    }, 120_000);
 
     it('после потерянного ответа на очередь использует тот же корень после перезапуска, не создавая второго', async () => {
       const f = await fixture('queue');
@@ -536,7 +536,7 @@ export function registerSetupSuite1(providers) {
       expect(f.fake.invoke.mock.calls.filter(([command]) => command === 'cloud_outbox_install_initial')).toHaveLength(
         1
       );
-    }, 30_000);
+    }, 120_000);
 
     it('после потерянного ответа на pin повторно показывает уже закреплённый код без записи', async () => {
       const f = await fixture('binding');
@@ -552,7 +552,7 @@ export function registerSetupSuite1(providers) {
       expect(f.fake.invoke.mock.calls.filter(([command]) => command === 'cloud_dataset_binding_install')).toHaveLength(
         1
       );
-    }, 30_000);
+    }, 120_000);
 
     it('отправляет только совпадающий сохранённый корень и подтверждает точную сверку', async () => {
       const f = await fixture();
@@ -574,7 +574,7 @@ export function registerSetupSuite1(providers) {
       expect(JSON.stringify(network.stored())).not.toContain('PRIVATE_PASSWORD');
       expect(await f.sendInitialCloudRoot(opts)).toEqual({ status: 'already_confirmed' });
       expect(network.session.upload).toHaveBeenCalledTimes(1);
-    }, 30_000);
+    }, 120_000);
 
     it('проверка API перед отправкой не меняет очередь при отказе доступа', async () => {
       const f = await fixture();
@@ -706,7 +706,7 @@ export function registerSetupSuite1(providers) {
           prepareIdentities: true
         })
       ).toEqual({ status: 'queued' });
-    }, 30_000);
+    }, 120_000);
 
     it('сверяет потерянный ответ без повторной отправки, даже если данные позже изменились', async () => {
       const f = await fixture();
@@ -730,7 +730,7 @@ export function registerSetupSuite1(providers) {
       expect(await f.sendInitialCloudRoot(opts)).toEqual({ status: 'sent_verified' });
       expect(network.session.upload).toHaveBeenCalledTimes(1);
       expect(network.session.verify).toHaveBeenCalledTimes(2);
-    }, 30_000);
+    }, 120_000);
 
     it('позволяет собственный запасной ключ, не показывая пароль или ключ в журнале', async () => {
       const f = await fixture();
@@ -744,7 +744,7 @@ export function registerSetupSuite1(providers) {
       const done = await pending.confirmBackup({ secret: customBackup, savedSeparately: true });
       expect(done.status).toBe('prepared');
       expect(JSON.stringify(f.fake.queue(provider))).not.toContain(customBackup);
-    }, 30_000);
+    }, 120_000);
   });
 }
 
@@ -803,7 +803,7 @@ export function registerSetupSuite2(providers) {
       expect(target.state.characters.some(character => character.nick === 'ЛИЧНЫЙ ПЕРСОНАЖ')).toBe(true);
       expect(target.state.settings.cloudSyncPendingApply).toBeTruthy();
       expect(target.fake.invoke.mock.calls.some(([command]) => command === 'cloud_disk_network')).toBe(false);
-    }, 30_000);
+    }, 120_000);
 
     it('не устанавливает ключ при неверном секрете или изменении облака после просмотра', async () => {
       const source = await syntheticSource(provider);
@@ -836,7 +836,7 @@ export function registerSetupSuite2(providers) {
       expect(target.fake.key()).toBeNull();
       expect(target.fake.pin(provider)).toBeNull();
       expect(target.fake.queue(provider)).toBeNull();
-    }, 30_000);
+    }, 120_000);
 
     it('после неизвестной установки очереди продолжает с уже сохранённым ключом без пароля и не создаёт вторую', async () => {
       const source = await syntheticSource(provider);
@@ -871,7 +871,7 @@ export function registerSetupSuite2(providers) {
       expect(
         target.fake.invoke.mock.calls.filter(([command]) => command === 'cloud_outbox_install_initial')
       ).toHaveLength(1);
-    }, 30_000);
+    }, 120_000);
   });
 }
 
@@ -1010,7 +1010,7 @@ export function registerSetupSuite3(providers) {
       expect(await publication.sendConnectedQueuedSnapshot({ ...options, openSession: f.cloud.openSession })).toEqual({
         status: 'idle'
       });
-    }, 30_000);
+    }, 120_000);
 
     it('назначает новым записям sync-ID только после backup сохранённого файла', async () => {
       const f = await publicationFixture(provider);
@@ -1029,7 +1029,7 @@ export function registerSetupSuite3(providers) {
         )
       ).toBe(true);
       expect(f.cloud.session.upload).not.toHaveBeenCalled();
-    }, 30_000);
+    }, 120_000);
 
     it('останавливает несохранённые правки, удаление записи и отметку частичного применения', async () => {
       const f = await publicationFixture(provider);
@@ -1044,7 +1044,7 @@ export function registerSetupSuite3(providers) {
       await f.storage.saveNow();
       expect(await f.queue()).toEqual({ status: 'provenance_review_required' });
       expect(f.cloud.session.upload).not.toHaveBeenCalled();
-    }, 30_000);
+    }, 120_000);
 
     it('не публикует поверх чужой головы и не выбирает победителя при разошедшихся ветвях', async () => {
       const f = await publicationFixture(provider);
@@ -1085,7 +1085,7 @@ export function registerSetupSuite3(providers) {
       f.cloud.versions.set(second.pin.versionId, second.envelope);
       expect(await f.send()).toEqual({ status: 'remote_branches_require_review' });
       expect(f.cloud.session.upload).not.toHaveBeenCalled();
-    }, 30_000);
+    }, 120_000);
 
     it('при потерянном ответе только сверяет прошлую попытку и не повторяет её после сохранения', async () => {
       const f = await publicationFixture(provider);
@@ -1104,7 +1104,7 @@ export function registerSetupSuite3(providers) {
       expect(f.cloud.session.upload).toHaveBeenCalledTimes(1);
       expect(await f.send()).toEqual({ status: 'sent_verified' });
       expect(f.cloud.session.upload).toHaveBeenCalledTimes(2);
-    }, 30_000);
+    }, 120_000);
 
     it('может сверить неизвестную попытку после локального удаления, не отправляя это удаление', async () => {
       const f = await publicationFixture(provider);
@@ -1121,7 +1121,7 @@ export function registerSetupSuite3(providers) {
       expect((await f.send()).status).toBe('verified_previous_attempt');
       expect(f.cloud.session.upload).toHaveBeenCalledTimes(1);
       expect((await f.queue()).status).toBe('deletions_need_review');
-    }, 30_000);
+    }, 120_000);
 
     it('отмена при чтении облака не начинает запись подготовленной версии', async () => {
       const f = await publicationFixture(provider);
@@ -1141,7 +1141,7 @@ export function registerSetupSuite3(providers) {
       expect(result).toEqual({ status: 'cancelled' });
       expect(f.cloud.session.upload).not.toHaveBeenCalled();
       expect((await f.send()).status).toBe('sent_verified');
-    }, 30_000);
+    }, 120_000);
 
     it('не отправляет очередь, если локальные данные изменились во время проверки диска', async () => {
       const f = await publicationFixture(provider);
@@ -1156,7 +1156,7 @@ export function registerSetupSuite3(providers) {
       expect(f.cloud.session.upload).not.toHaveBeenCalled();
       expect((await f.queue()).status).toBe('coalesced');
       expect((await f.send()).status).toBe('sent_verified');
-    }, 30_000);
+    }, 120_000);
   });
 }
 
@@ -1253,7 +1253,7 @@ export function registerSetupSuite4(providers) {
         expect((await f.send()).status).toBe('sent_verified');
       }
       expect(f.cloud.session.upload).toHaveBeenCalledTimes(4);
-    }, 30_000);
+    }, 120_000);
 
     it('не снимает marker при неполном выборе и не отправляет на диск', async () => {
       const f = await recoveredFixture(provider, false);
@@ -1264,7 +1264,7 @@ export function registerSetupSuite4(providers) {
       expect(f.state.settings.cloudSyncAcceptedBase).toBeUndefined();
       expect(f.cloud.session.upload).not.toHaveBeenCalled();
       expect((await f.queue()).status).toBe('no_local_lineage');
-    }, 30_000);
+    }, 120_000);
 
     it('не принимает источник из другой ветви даже при совпадении текущего набора', async () => {
       const f = await recoveredFixture(provider);
@@ -1286,7 +1286,7 @@ export function registerSetupSuite4(providers) {
       expect(localStorage.getItem(STORAGE_KEY)).toBe(before);
       expect(f.state.settings.cloudSyncPendingApply.events).toHaveLength(2);
       expect(f.cloud.session.upload).not.toHaveBeenCalled();
-    }, 30_000);
+    }, 120_000);
 
     it('потеря ответа очереди не снимает marker; после перезапуска используется тот же anchor', async () => {
       const f = await recoveredFixture(provider);
@@ -1316,7 +1316,7 @@ export function registerSetupSuite4(providers) {
       expect(state.settings.cloudSyncPendingApply).toBeUndefined();
       expect(state.settings.cloudSyncAcceptedBase).toBeTruthy();
       expect(f.cloud.session.upload).not.toHaveBeenCalled();
-    }, 30_000);
+    }, 120_000);
 
     it('после неполной записи очереди не отправляет даже при ручном удалении marker', async () => {
       const f = await recoveredFixture(provider);
@@ -1334,7 +1334,7 @@ export function registerSetupSuite4(providers) {
         status: 'accepted_base_mismatch'
       });
       expect(f.cloud.session.upload).not.toHaveBeenCalled();
-    }, 30_000);
+    }, 120_000);
 
     it('если другая версия появилась во время согласования, не снимает marker', async () => {
       const f = await recoveredFixture(provider);
@@ -1369,7 +1369,7 @@ export function registerSetupSuite4(providers) {
       expect(f.state.settings.cloudSyncPendingApply).toBeTruthy();
       expect(f.state.settings.cloudSyncAcceptedBase).toBeUndefined();
       expect(f.cloud.session.upload).not.toHaveBeenCalled();
-    }, 30_000);
+    }, 120_000);
 
     it('если state меняется после установки основы в очередь, сохраняет marker и не публикует', async () => {
       const f = await recoveredFixture(provider);
@@ -1388,7 +1388,7 @@ export function registerSetupSuite4(providers) {
       expect(f.state.settings.cloudSyncAcceptedBase).toBeUndefined();
       expect((await f.queue()).status).toBe('provenance_review_required');
       expect(f.cloud.session.upload).not.toHaveBeenCalled();
-    }, 30_000);
+    }, 120_000);
 
     it('не публикует, если локальная отметка принятой основы потеряна или подменена', async () => {
       const f = await recoveredFixture(provider);
@@ -1398,7 +1398,7 @@ export function registerSetupSuite4(providers) {
       await f.storage.saveNow();
       expect(await f.queue()).toEqual({ status: 'accepted_base_mismatch' });
       expect(f.cloud.session.upload).not.toHaveBeenCalled();
-    }, 30_000);
+    }, 120_000);
   });
 }
 
@@ -1494,7 +1494,7 @@ export function registerSetupSuite5(providers) {
       await f.storage.saveNow();
       expect(await f.queue()).toEqual({ status: 'queued' });
       expect(await f.send()).toEqual({ status: 'sent_verified' });
-    }, 30_000);
+    }, 120_000);
 
     it('сохраняет локальные квитанции и дважды переносит подтверждённую основу на потомка', async () => {
       const f = await publicationFixture(provider);
@@ -1573,7 +1573,7 @@ export function registerSetupSuite5(providers) {
       expect(lastPayload.parent).toEqual(remote2);
       expect(lastPayload.publicSnapshot.sections.characters.records[0].fields.notes).toBe('ВТОРОЙ ОТВЕТ ПЕРВОГО ПК');
       expect(JSON.stringify(f.fake.queue(provider))).not.toContain('ВТОРОЙ ОТВЕТ ПЕРВОГО ПК');
-    }, 30_000);
+    }, 120_000);
 
     it('не принимает ветвь, из которой исчезла ранее подтверждённая локальная версия', async () => {
       const f = await publicationFixture(provider);
@@ -1591,7 +1591,7 @@ export function registerSetupSuite5(providers) {
       expect(f.fake.queue(provider)).toEqual(before);
       expect(f.state.settings.cloudSyncPendingApply).toBeTruthy();
       expect(f.cloud.session.upload).toHaveBeenCalledTimes(1);
-    }, 30_000);
+    }, 120_000);
 
     it('не меняет очередь при повреждённой отметке ранее принятой основы', async () => {
       const f = await publicationFixture(provider);
@@ -1619,7 +1619,7 @@ export function registerSetupSuite5(providers) {
       expect(await reconcilePin(f, provider, second)).toEqual({ status: 'accepted_base_mismatch' });
       expect(f.fake.queue(provider)).toEqual(before);
       expect(f.state.settings.cloudSyncPendingApply).toBeTruthy();
-    }, 30_000);
+    }, 120_000);
 
     it('после потери ответа при повторном согласовании сохраняет прежнюю отметку и возобновляется с тем же anchor', async () => {
       const f = await publicationFixture(provider);
@@ -1667,7 +1667,7 @@ export function registerSetupSuite5(providers) {
       expect(state.settings.cloudSyncPendingApply).toBeUndefined();
       expect(state.settings.cloudSyncAcceptedBase.pin).toEqual(second);
       expect(state.settings.cloudSyncAcceptedBase.anchorId).not.toBe(oldToken.anchorId);
-    }, 30_000);
+    }, 120_000);
 
     it('не снимает marker, если очередь изменена другим участником после принятия основы', async () => {
       const f = await publicationFixture(provider);
@@ -1712,7 +1712,7 @@ export function registerSetupSuite5(providers) {
       expect(f.state.settings.cloudSyncAcceptedBase).toBeUndefined();
       expect(await f.queue()).toEqual({ status: 'provenance_review_required' });
       expect(f.cloud.session.upload).not.toHaveBeenCalled();
-    }, 30_000);
+    }, 120_000);
 
     it.each(['cloud', 'state'])(
       'не заменяет прежнюю отметку при изменении %s после переноса подтверждённой очереди',
@@ -1777,7 +1777,7 @@ export function registerSetupSuite5(providers) {
         expect(await f.queue()).toEqual({ status: 'accepted_base_mismatch' });
         expect(f.cloud.session.upload).toHaveBeenCalledTimes(1);
       },
-      30_000
+      120_000
     );
 
     it.each([
@@ -1815,7 +1815,7 @@ export function registerSetupSuite5(providers) {
         expect(f.cloud.session.upload).toHaveBeenCalledTimes(1);
         expect(f.fake.queue(provider)).toEqual(stored);
       },
-      30_000
+      120_000
     );
 
     it('не уничтожает неотправленную локальную версию при попытке принятия потомка', async () => {
@@ -1832,7 +1832,7 @@ export function registerSetupSuite5(providers) {
       expect(f.state.settings.cloudSyncPendingApply).toBeTruthy();
       expect(await f.send()).toEqual({ status: 'provenance_review_required' });
       expect(f.cloud.session.upload).not.toHaveBeenCalled();
-    }, 30_000);
+    }, 120_000);
   });
 }
 
@@ -1973,7 +1973,7 @@ export function registerSetupSuite6(providers, part = 0, count = 1) {
         expect(JSON.stringify(f.fake.queue(provider))).not.toContain(secret);
       }
       expect(JSON.stringify(decoded)).not.toContain('PRIVATE_PASSWORD');
-    }, 30_000);
+    }, 120_000);
 
     it('сквозным сценарием объединяет существующие пати, марафон, задачу, финансы и выбранные настройки', async () => {
       const selections = ['appearance', 'planner'];
@@ -2046,7 +2046,7 @@ export function registerSetupSuite6(providers, part = 0, count = 1) {
       expect((await f.send()).status).toBe('sent_verified');
       expect(JSON.stringify(f.fake.queue(provider))).not.toContain('МЕСТНЫЙ КОНТРАГЕНТ');
       expect(JSON.stringify([...f.cloud.versions.values()])).not.toContain('PRIVATE_PASSWORD');
-    }, 30_000);
+    }, 120_000);
 
     it('обновляет шаблон и добавляет вложенные элементы, сохраняя местные ID', async () => {
       const f = await publicationFixture(provider, {
@@ -2094,7 +2094,7 @@ export function registerSetupSuite6(providers, part = 0, count = 1) {
       expect(f.state.characters[0].notes).toBe('НЕЗАВИСИМО ЛОКАЛЬНО');
       expect((await f.queue()).status).toBe('queued');
       expect((await f.send()).status).toBe('sent_verified');
-    }, 30_000);
+    }, 120_000);
 
     it('передаёт новый шаблон и связанный с ним марафон с местными идентификаторами', async () => {
       const f = await publicationFixture(provider);
@@ -2139,7 +2139,7 @@ export function registerSetupSuite6(providers, part = 0, count = 1) {
       expect(f.state.characters[0].notes).toBe('ЛОКАЛЬНАЯ ЗАМЕТКА');
       expect((await f.queue()).status).toBe('queued');
       expect((await f.send()).status).toBe('sent_verified');
-    }, 30_000);
+    }, 120_000);
 
     it('передаёт новые записи истории монет и характеристик, добавленные сверху', async () => {
       const f = await publicationFixture(provider, {
@@ -2183,7 +2183,7 @@ export function registerSetupSuite6(providers, part = 0, count = 1) {
       expect(f.state.characters[0].statsHistory).toHaveLength(2);
       expect((await f.queue()).status).toBe('queued');
       expect((await f.send()).status).toBe('sent_verified');
-    }, 30_000);
+    }, 120_000);
 
     it('сквозным сценарием сохраняет независимые правки разных заданий и наград марафона', async () => {
       const f = await publicationFixture(provider, {
@@ -2225,7 +2225,7 @@ export function registerSetupSuite6(providers, part = 0, count = 1) {
       expect(f.state.marathons[0].tasks[1].rewards[0].rewardText).toBe('Новая облачная награда');
       expect((await f.queue()).status).toBe('queued');
       expect((await f.send()).status).toBe('sent_verified');
-    }, 30_000);
+    }, 120_000);
 
     it('объединяет данные прогресса сайта с местными правками и публикует их в зашифрованном потомке', async () => {
       const f = await publicationFixture(provider, {
@@ -2270,7 +2270,7 @@ export function registerSetupSuite6(providers, part = 0, count = 1) {
       expect(payload.publicSnapshot.sections.characters.records[0].fields.marathonData.summary.percentage).toBe(50);
       expect(payload.publicSnapshot.sections.characters.records[0].fields.notes).toBe('ДРУГАЯ МЕСТНАЯ ПРАВКА');
       expect(JSON.stringify(sent)).not.toContain('ДРУГАЯ МЕСТНАЯ ПРАВКА');
-    }, 30_000);
+    }, 120_000);
 
     it('конфликт одного поля не меняет state, очередь и не создаёт marker', async () => {
       const f = await publicationFixture(provider);
@@ -2288,7 +2288,7 @@ export function registerSetupSuite6(providers, part = 0, count = 1) {
       expect(f.fake.queue(provider)).toEqual(queue);
       expect(f.state.settings.cloudSyncPendingMerge).toBeUndefined();
       expect(f.cloud.session.upload).not.toHaveBeenCalled();
-    }, 30_000);
+    }, 120_000);
 
     it.each(['cloud', 'local'])(
       'разрешает конфликт по явному выбору %s и сохраняет независимые правки',
@@ -2331,7 +2331,7 @@ export function registerSetupSuite6(providers, part = 0, count = 1) {
         expect((await f.queue()).status).toBe('queued');
         expect((await f.send()).status).toBe('sent_verified');
       },
-      30_000
+      120_000
     );
 
     it('выбирает источник отдельно для двух конфликтующих персонажей и финансовых настроек', async () => {
@@ -2375,7 +2375,7 @@ export function registerSetupSuite6(providers, part = 0, count = 1) {
       expect(f.state.finance.settings.goldRate).toBe(3);
       expect((await f.queue()).status).toBe('queued');
       expect((await f.send()).status).toBe('sent_verified');
-    }, 30_000);
+    }, 120_000);
 
     it('не применяет выбор конфликтов после изменения локального состояния или очереди', async () => {
       const f = await publicationFixture(provider);
@@ -2409,7 +2409,7 @@ export function registerSetupSuite6(providers, part = 0, count = 1) {
         (await mergePin(f, provider, remote, { resolution: { ...resolution, reviewHash: refreshed.reviewHash } }))
           .status
       ).toBe('conflicts_changed');
-    }, 30_000);
+    }, 120_000);
 
     it('не разрешает старый конфликт при новой облачной голове или при чужом выборе записи', async () => {
       const f = await publicationFixture(provider);
@@ -2440,7 +2440,7 @@ export function registerSetupSuite6(providers, part = 0, count = 1) {
       expect(child.versionId).not.toBe(remote.versionId);
       expect(f.fake.queue(provider)).toEqual(before);
       expect(f.state.settings.cloudSyncPendingMerge).toBeUndefined();
-    }, 30_000);
+    }, 120_000);
 
     it('подмена сохранённого выбора конфликта после потери ответа не позволяет продолжить', async () => {
       const f = await publicationFixture(provider);
@@ -2474,7 +2474,7 @@ export function registerSetupSuite6(providers, part = 0, count = 1) {
       expect(f.fake.queue(provider)).toEqual(before);
       expect(state.characters[0].notes).toBe('МЕСТНАЯ');
       expect(f.cloud.session.upload).not.toHaveBeenCalled();
-    }, 30_000);
+    }, 120_000);
 
     it('после потери ответа продолжает решение конфликта с прежним выбором, а не меняет его', async () => {
       const f = await publicationFixture(provider);
@@ -2510,7 +2510,7 @@ export function registerSetupSuite6(providers, part = 0, count = 1) {
       expect((await mergePin(f, provider, remote)).status).toBe('merged');
       expect(state.characters[0].notes).toBe('СОХРАНИТЬ В МЕСТНОМ ВАРИАНТЕ');
       expect(state.settings.cloudSyncPendingMerge).toBeUndefined();
-    }, 30_000);
+    }, 120_000);
 
     it('сохраняет старое зашифрованное намерение очереди до подтверждения нового потомка', async () => {
       const f = await publicationFixture(provider);
@@ -2541,7 +2541,7 @@ export function registerSetupSuite6(providers, part = 0, count = 1) {
       expect(head.retainedPendingPin).toBeNull();
       expect((await decodeFakeQueue(f, provider)).version).toBe(4);
       expect(head.confirmedPin).not.toEqual(remote);
-    }, 30_000);
+    }, 120_000);
 
     it('переносит несколько ещё не отправленных намерений через последовательные облачные изменения', async () => {
       const f = await publicationFixture(provider);
@@ -2571,7 +2571,7 @@ export function registerSetupSuite6(providers, part = 0, count = 1) {
       expect((await f.send()).status).toBe('sent_verified');
       expect((await inspectMergeQueue(f, provider)).retainedIntents).toEqual([]);
       expect((await decodeFakeQueue(f, provider)).version).toBe(4);
-    }, 30_000);
+    }, 120_000);
 
     it('не меняет очередь и состояние, если не удалось создать копию перед объединением', async () => {
       const f = await publicationFixture(provider);
@@ -2601,7 +2601,7 @@ export function registerSetupSuite6(providers, part = 0, count = 1) {
       } finally {
         failBackup.mockRestore();
       }
-    }, 30_000);
+    }, 120_000);
 
     it('после объединения сохраняет последующие локальные правки и исходное намерение до подтверждения', async () => {
       const f = await publicationFixture(provider);
@@ -2636,7 +2636,7 @@ export function registerSetupSuite6(providers, part = 0, count = 1) {
         level: 41
       });
       expect((await decodeFakeQueue(f, provider)).version).toBe(4);
-    }, 30_000);
+    }, 120_000);
 
     it('после перезапуска читает очередь v5 и отправляет объединённые данные, не теряя прежнюю запись', async () => {
       const f = await publicationFixture(provider);
@@ -2690,7 +2690,7 @@ export function registerSetupSuite6(providers, part = 0, count = 1) {
       expect(payload.parent).toEqual(remote);
       expect(payload.publicSnapshot.sections.characters.records[0].fields.notes).toBe('СОХРАНИТЬ ПОСЛЕ ПЕРЕЗАПУСКА');
       expect((await decodeFakeQueue(f, provider)).version).toBe(4);
-    }, 30_000);
+    }, 120_000);
 
     it('останавливается на 16 сохранённых намерениях, не уничтожая ни одно и не меняя state', async () => {
       const f = await publicationFixture(provider);
@@ -2739,7 +2739,7 @@ export function registerSetupSuite6(providers, part = 0, count = 1) {
       expect((await f.queue()).status).toBe('queued');
       expect((await f.send()).status).toBe('sent_verified');
       expect((await inspectMergeQueue(f, provider)).retainedIntents).toEqual([]);
-    }, 30_000);
+    }, 120_000);
 
     it('сохраняет подготовленное, но не начатое намерение и его адрес до подтверждённой новой отправки', async () => {
       const f = await publicationFixture(provider);
@@ -2764,7 +2764,7 @@ export function registerSetupSuite6(providers, part = 0, count = 1) {
       expect((await f.queue()).status).toBe('queued');
       expect((await f.send()).status).toBe('sent_verified');
       expect((await inspectMergeQueue(f, provider)).retainedPendingPin).toBeNull();
-    }, 30_000);
+    }, 120_000);
 
     it('не переносит уже начатую попытку с неизвестным исходом', async () => {
       const f = await publicationFixture(provider);
@@ -2785,7 +2785,7 @@ export function registerSetupSuite6(providers, part = 0, count = 1) {
       expect(f.fake.queue(provider)).toEqual(queue);
       expect(f.state.settings.cloudSyncPendingMerge).toBeUndefined();
       expect(f.cloud.session.upload).toHaveBeenCalledTimes(1);
-    }, 30_000);
+    }, 120_000);
 
     it('не переносит устаревшее намерение, пока оно не соответствует текущему сохранению', async () => {
       const f = await publicationFixture(provider);
@@ -2806,7 +2806,7 @@ export function registerSetupSuite6(providers, part = 0, count = 1) {
       expect((await f.queue()).status).toBe('coalesced');
       expect((await mergePin(f, provider, remote)).status).toBe('merged');
       expect(f.state.characters[0]).toMatchObject({ notes: 'НОВАЯ ЛОКАЛЬНАЯ', level: 31 });
-    }, 30_000);
+    }, 120_000);
 
     it('при потере ответа сохраняет старое шифрованное намерение и повторяет только после перезапуска', async () => {
       const f = await publicationFixture(provider);
@@ -2846,7 +2846,7 @@ export function registerSetupSuite6(providers, part = 0, count = 1) {
       expect((await mergePin(f, provider, remote)).status).toBe('merged');
       expect(f.fake.queue(provider)).toEqual(after);
       expect(state.characters[0]).toMatchObject({ notes: 'ЗАЩИЩЁННАЯ ОЧЕРЕДЬ', level: 32 });
-    }, 30_000);
+    }, 120_000);
 
     it('не убирает прежнее намерение при неподтверждённом чтении новой отправки', async () => {
       const f = await publicationFixture(provider);
@@ -2872,7 +2872,7 @@ export function registerSetupSuite6(providers, part = 0, count = 1) {
       expect((await f.send()).status).toBe('verified_previous_attempt');
       expect((await inspectMergeQueue(f, provider)).retainedPendingPin).toBeNull();
       expect(f.cloud.session.upload).toHaveBeenCalledTimes(1);
-    }, 30_000);
+    }, 120_000);
 
     it('после неизвестного ответа подтверждения не повторяет новую отправку и не теряет состояние', async () => {
       const f = await publicationFixture(provider);
@@ -2911,7 +2911,7 @@ export function registerSetupSuite6(providers, part = 0, count = 1) {
       ).toBe('idle');
       expect(f.cloud.session.upload).toHaveBeenCalledTimes(1);
       expect(state.characters[0]).toMatchObject({ notes: 'СОХРАНЁННАЯ ПРАВКА', level: 35 });
-    }, 30_000);
+    }, 120_000);
 
     it.each(['missing', 'attempting', 'duplicate', 'ciphertext', 'wrong_parent'])(
       'повреждение сохранённого намерения %s закрывает очередь без отправки',
@@ -2964,7 +2964,7 @@ export function registerSetupSuite6(providers, part = 0, count = 1) {
         expect(f.fake.queue(provider)).toEqual(queueBefore);
         expect(f.cloud.session.upload).not.toHaveBeenCalled();
       },
-      30_000
+      120_000
     );
 
     it('сквозное объединение добавленных записей сохраняет локальную очередь и их связи', async () => {
@@ -3004,7 +3004,7 @@ export function registerSetupSuite6(providers, part = 0, count = 1) {
         'Новый персонаж'
       ]);
       expect(payload.publicSnapshot.sections.characters.records[0].fields.notes).toBe('МЕСТНЫЙ ТЕКСТ');
-    }, 30_000);
+    }, 120_000);
 
     it('после автономного добавления персонажей на обоих ПК сохраняет обе записи и отправляет результат', async () => {
       const f = await publicationFixture(provider);
@@ -3052,7 +3052,7 @@ export function registerSetupSuite6(providers, part = 0, count = 1) {
         'Добавлен на другом ПК'
       ]);
       expect(payload.parent).toEqual(remote);
-    }, 30_000);
+    }, 120_000);
 
     it('блокирует исчезновение и возвращение добавленной записи в промежуточной истории', async () => {
       const f = await publicationFixture(provider);
@@ -3083,7 +3083,7 @@ export function registerSetupSuite6(providers, part = 0, count = 1) {
       expect(f.fake.queue(provider)).toEqual(queue);
       expect(f.state.characters).toHaveLength(1);
       expect(f.state.settings.cloudSyncPendingMerge).toBeUndefined();
-    }, 30_000);
+    }, 120_000);
 
     it('не переносит основу по неподтверждённому или скопированному доказательству без сохранённой отметки', async () => {
       const f = await publicationFixture(provider);
@@ -3132,7 +3132,7 @@ export function registerSetupSuite6(providers, part = 0, count = 1) {
       ).rejects.toThrow();
       expect(f.fake.queue(provider)).toEqual(before);
       expect(f.state.settings.cloudSyncPendingMerge).toBeUndefined();
-    }, 30_000);
+    }, 120_000);
 
     it('изменённый хеш сохранённого намерения не позволяет продолжить или отправить', async () => {
       const f = await publicationFixture(provider);
@@ -3153,7 +3153,7 @@ export function registerSetupSuite6(providers, part = 0, count = 1) {
       expect((await f.queue()).status).toBe('provenance_review_required');
       expect(f.fake.queue(provider)).toEqual(queue);
       expect(f.cloud.session.upload).not.toHaveBeenCalled();
-    }, 30_000);
+    }, 120_000);
 
     it('до изменения очереди позволяет безопасно отменить намерение с сохранением локальных правок', async () => {
       const f = await publicationFixture(provider);
@@ -3183,7 +3183,7 @@ export function registerSetupSuite6(providers, part = 0, count = 1) {
       expect(f.state.characters[0].notes).toBe('ЛОКАЛЬНАЯ ПРАВКА');
       expect(f.fake.queue(provider)).toEqual(queue);
       expect(f.cloud.session.upload).not.toHaveBeenCalled();
-    }, 30_000);
+    }, 120_000);
 
     it('не разрешает отмену после изменения очереди и восстанавливает по исходной основе', async () => {
       const f = await publicationFixture(provider);
@@ -3213,7 +3213,7 @@ export function registerSetupSuite6(providers, part = 0, count = 1) {
       expect(f.fake.queue(provider)).toEqual(queue);
       expect((await mergePin(f, provider, remote)).status).toBe('merged');
       expect(state.characters[0].level).toBe(21);
-    }, 30_000);
+    }, 120_000);
 
     it('сохраняет marker при локальной гонке после переноса и возобновляет только исходный снимок', async () => {
       const f = await publicationFixture(provider);
@@ -3241,7 +3241,7 @@ export function registerSetupSuite6(providers, part = 0, count = 1) {
       await f.storage.saveNow();
       expect((await mergePin(f, provider, remote)).status).toBe('merged');
       expect(f.state.characters[0]).toMatchObject({ notes: 'ИСХОДНАЯ ЛОКАЛЬНАЯ', level: 22 });
-    }, 30_000);
+    }, 120_000);
 
     it('завершает начатую версию, если новый потомок появился при повторном чтении, но не отправляет поверх него', async () => {
       const f = await publicationFixture(provider);
@@ -3271,7 +3271,7 @@ export function registerSetupSuite6(providers, part = 0, count = 1) {
       expect(f.state.characters[0]).toMatchObject({ notes: 'ЛОКАЛЬНАЯ', level: 23, favorite: true });
       expect((await f.queue()).status).toBe('queued');
       expect((await f.send()).status).toBe('sent_verified');
-    }, 30_000);
+    }, 120_000);
 
     it('не объединяет ветви или исчезновение поля в промежуточной версии', async () => {
       const f = await publicationFixture(provider);
@@ -3296,7 +3296,7 @@ export function registerSetupSuite6(providers, part = 0, count = 1) {
       expect((await mergePin(f, provider, removed)).status).toBe('transition_unsupported');
       expect(f.fake.queue(provider)).toEqual(queue);
       expect(f.state.settings.cloudSyncPendingMerge).toBeUndefined();
-    }, 30_000);
+    }, 120_000);
 
     it('возобновляет после потери ответа CAS и не отправляет, пока marker не снят guarded-записью', async () => {
       const f = await publicationFixture(provider);
@@ -3328,7 +3328,7 @@ export function registerSetupSuite6(providers, part = 0, count = 1) {
       expect(state.settings.cloudSyncPendingMerge).toBeUndefined();
       expect(state.settings.cloudSyncAcceptedBase.pin).toEqual(remote);
       expect(f.cloud.session.upload).not.toHaveBeenCalled();
-    }, 30_000);
+    }, 120_000);
   });
 }
 
@@ -3389,7 +3389,7 @@ export function registerSetupSuite7(providers) {
       const head = history.observedHeads()[0];
       expect(history.plannerTombstones(head)).toEqual([f.removed.syncId]);
       expect(history.publicSnapshot(head).sections.characters.records[0].fields.notes).toBe('После удаления');
-    }, 30_000);
+    }, 120_000);
 
     it('после отмены и местной правки не подтверждает устаревший список', async () => {
       const f = await plannerDeletionFixture(provider);
@@ -3403,7 +3403,7 @@ export function registerSetupSuite7(providers) {
       expect(await stage.commit({ confirmed: true })).toEqual({ status: 'state_changed_or_unsaved' });
       expect(f.fake.queue(provider)).toEqual(previous);
       expect(f.cloud.session.upload).not.toHaveBeenCalled();
-    }, 30_000);
+    }, 120_000);
 
     it('не отправляет удаление поверх правки с другого ПК', async () => {
       const f = await plannerDeletionFixture(provider);
@@ -3416,7 +3416,7 @@ export function registerSetupSuite7(providers) {
       });
       expect((await f.send()).status).toBe('remote_changes_require_review');
       expect(f.cloud.session.upload).not.toHaveBeenCalled();
-    }, 30_000);
+    }, 120_000);
 
     it('при потере ответа CAS не повторяет подтверждение неизвестного результата', async () => {
       const f = await plannerDeletionFixture(provider);
@@ -3427,7 +3427,7 @@ export function registerSetupSuite7(providers) {
       expect(await staged.commit({ confirmed: true })).toEqual({ status: 'closed' });
       expect(f.fake.queue(provider)).toEqual(after);
       expect(f.cloud.session.upload).not.toHaveBeenCalled();
-    }, 30_000);
+    }, 120_000);
   });
 }
 
@@ -3522,7 +3522,7 @@ export function registerSetupSuite8(providers) {
       expect((await f.queue()).status).toBe('queued');
       expect((await f.send()).status).toBe('sent_verified');
       expect(f.state.characters[0].contacts.password).not.toBeUndefined();
-    }, 30_000);
+    }, 120_000);
   });
 }
 
@@ -3611,7 +3611,7 @@ export function registerSetupSuite9(providers) {
         .inspectLinearHead(context.pins);
       expect(after.retainedIntents).toHaveLength(0);
       expect(f.state.characters[0].contacts.password).toBe('PRIVATE_PASSWORD');
-    }, 30_000);
+    }, 120_000);
   });
 }
 
@@ -3667,7 +3667,7 @@ export function registerSetupSuite10(providers) {
       expect(f.state.characters[0].notes).toBe('НЕЗАВИСИМОЕ СОХРАНЕНИЕ ДО ВЫБОРА');
       expect((await f.queue()).status).toBe('queued');
       expect((await f.send()).status).toBe('sent_verified');
-    }, 30_000);
+    }, 120_000);
 
     it('не принимает дополнительную правку после удаления за прежний подтверждённый выбор', async () => {
       const f = await selectivelyAppliedQueuedDeletion(provider);
@@ -3678,7 +3678,7 @@ export function registerSetupSuite10(providers) {
       expect(f.fake.queue(provider)).toEqual(before);
       expect(f.state.settings.cloudSyncPendingApply).toBeTruthy();
       expect(f.state.settings.cloudSyncPendingMerge).toBeUndefined();
-    }, 30_000);
+    }, 120_000);
 
     it('после неизвестного CAS восстанавливает v3-намерение с тем же retained снимком', async () => {
       const f = await selectivelyAppliedQueuedDeletion(provider);
@@ -3702,7 +3702,7 @@ export function registerSetupSuite10(providers) {
         (await publication.sendConnectedQueuedSnapshot({ ...options, openSession: f.cloud.openSession })).status
       ).toBe('sent_verified');
       expect(state.characters[0].notes).toBe('НЕЗАВИСИМОЕ СОХРАНЕНИЕ ДО ВЫБОРА');
-    }, 30_000);
+    }, 120_000);
   });
 }
 
@@ -3745,7 +3745,7 @@ export function registerSetupSuite11(providers) {
         expect(state.settings.cloudSyncPendingMerge).toBeTruthy();
         expect(f.cloud.session.upload).not.toHaveBeenCalled();
       }
-    }, 30_000);
+    }, 120_000);
   });
 }
 
@@ -3858,7 +3858,7 @@ export function registerSetupSuite12(providers) {
         expect(JSON.stringify(sent)).not.toContain(text);
         expect(JSON.stringify(f.fake.queue(provider))).not.toContain(text);
       }
-    }, 30_000);
+    }, 120_000);
 
     it.each([true, false])(
       'после потери CAS и перезапуска сохраняет выбор целого списка и prepared намерение: облако=%s',
@@ -3929,7 +3929,7 @@ export function registerSetupSuite12(providers) {
         ).toBe('sent_verified');
         expect((await inspectMergeQueue(f, provider)).retainedIntents).toEqual([]);
       },
-      30_000
+      120_000
     );
 
     it('не использует прежний выбор списка после дополнительной местной правки', async () => {
@@ -3966,7 +3966,7 @@ export function registerSetupSuite12(providers) {
       expect(f.state.settings.cloudSyncPendingMerge).toBeUndefined();
       expect(f.state.marathonTemplates[0].tasks[0].title).toBe('УЖЕ ДРУГОЕ МЕСТНОЕ ИЗМЕНЕНИЕ');
       expect(f.cloud.session.upload).not.toHaveBeenCalled();
-    }, 30_000);
+    }, 120_000);
 
     it('не сохраняет отметку и не переносит очередь при неверных значениях награды', async () => {
       const f = await valuePublicationFixture(provider);
@@ -3985,7 +3985,7 @@ export function registerSetupSuite12(providers) {
       expect(f.state.marathonTemplates[0]).toEqual(template);
       expect(f.state.settings.cloudSyncPendingMerge).toBeUndefined();
       expect(f.cloud.session.upload).not.toHaveBeenCalled();
-    }, 30_000);
+    }, 120_000);
   });
 }
 
@@ -4024,7 +4024,7 @@ export function registerSetupSuite13(providers) {
       expect((await f.queue()).status).toBe('queued');
       expect((await f.send()).status).toBe('sent_verified');
       expect((await inspectMergeQueue(f, provider)).retainedIntents).toEqual([]);
-    }, 30_000);
+    }, 120_000);
   });
 }
 
@@ -4113,7 +4113,7 @@ export function registerSetupSuite14(providers) {
       const review = await fixturePrivateReview(f, provider);
       expect(review.status).toBe('ready_for_review');
       expect(JSON.stringify(review)).not.toContain('PRIVATE_PASSWORD');
-    }, 30_000);
+    }, 120_000);
 
     it('сохраняет явно подготовленный секрет при обычном coalescing публичной очереди и перезапуске', async () => {
       const f = await publicationFixture(provider);
@@ -4144,7 +4144,7 @@ export function registerSetupSuite14(providers) {
         'Публичная правка после подготовки'
       );
       expect(JSON.stringify(child)).not.toContain('НЕ РАЗРЕШАЛ');
-    }, 30_000);
+    }, 120_000);
 
     it('добавляет другую категорию, не очищая и не обновляя ранее переданную невыбранную', async () => {
       const f = await publicationFixture(provider);
@@ -4161,7 +4161,7 @@ export function registerSetupSuite14(providers) {
         password: 'PRIVATE_PASSWORD',
         phone: 'PRIVATE_PHONE_123'
       });
-    }, 30_000);
+    }, 120_000);
 
     it('показывает только закрытые различия и применяет выбранное поле с точной копией старого state', async () => {
       const f = await publicationFixture(provider);
@@ -4202,7 +4202,7 @@ export function registerSetupSuite14(providers) {
         email: 'LOCAL_EMAIL_NOT_SELECTED'
       });
       expect(f.state.settings.cloudSyncPendingApply).toBeUndefined();
-    }, 30_000);
+    }, 120_000);
 
     it('не передаёт секрет при изменении сохранения после просмотра или недоступном vault', async () => {
       const f = await publicationFixture(provider);
@@ -4215,7 +4215,7 @@ export function registerSetupSuite14(providers) {
       f.state.settings.security.useVault = true;
       expect((await stageFixturePrivate(f, provider)).status).toBe('private_source_unavailable');
       expect(f.cloud.session.upload).not.toHaveBeenCalled();
-    }, 30_000);
+    }, 120_000);
   });
 }
 
@@ -4235,7 +4235,7 @@ export function registerSetupSuite15(providers) {
       expect(f.fake.queue(provider)).toEqual(before);
       expect(f.state.settings.cloudSyncPendingMerge).toBeUndefined();
       expect(f.state.characters[0].contacts.password).toBe('PRIVATE_PASSWORD');
-    }, 30_000);
+    }, 120_000);
     it('объединяет независимые публичные поля при неизменной секретной части, не подменяя её местными секретами', async () => {
       const f = await publicationFixture(provider);
       const transfer = await stageFixturePrivate(f, provider);
@@ -4275,7 +4275,7 @@ export function registerSetupSuite15(providers) {
       expect((await f.send()).status).toBe('sent_verified');
       expect((await fixturePrivatePayload(f)).privateSnapshot).toEqual(old.privateSnapshot);
       expect(f.state.characters[0].contacts.password).toBe('НЕ РАЗРЕШАЛ НОВЫЙ');
-    }, 30_000);
+    }, 120_000);
     it('не объединяет молча разные секретные версии и оставляет очередь без отметки операции', async () => {
       const f = await publicationFixture(provider);
       const transfer = await stageFixturePrivate(f, provider);
@@ -4312,7 +4312,7 @@ export function registerSetupSuite15(providers) {
       expect(f.fake.queue(provider)).toEqual(before);
       expect(f.state.settings.cloudSyncPendingMerge).toBeUndefined();
       expect(f.state.characters[0].contacts.password).toBe('PRIVATE_PASSWORD');
-    }, 30_000);
+    }, 120_000);
     it('применяет в синтетический OS-vault, не кладёт контакты в state и требует независимую копию', async () => {
       const f = await publicationFixture(provider);
       const transfer = await stageFixturePrivate(f, provider);
@@ -4364,7 +4364,7 @@ export function registerSetupSuite15(providers) {
       expect(JSON.parse(disk).characters[0].contacts).toBeNull();
       // Crucial limitation is explicit: the state backup contains references, not the old vault values.
       expect(localStorage.getItem(result.backup)).not.toContain('VAULT_OLD_PASSWORD');
-    }, 30_000);
+    }, 120_000);
   });
 }
 

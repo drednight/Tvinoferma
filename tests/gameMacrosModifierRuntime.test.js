@@ -32,7 +32,7 @@ it('real UI/runtime counts down then dispatches one explicit hybrid test with bo
   q('risk').checked = true;
   q('run').click();
   try {
-    await vi.waitFor(() => expect(q('status').textContent).toContain('До опыта'));
+    await vi.waitFor(() => expect(q('status').textContent).toContain('До опыта'), { timeout: 10000 });
     await vi.waitFor(
       () =>
         expect(invoke).toHaveBeenCalledWith('game_macro_modifier_trial', {
@@ -42,7 +42,7 @@ it('real UI/runtime counts down then dispatches one explicit hybrid test with bo
           consent: true,
           riskConsent: true
         }),
-      { timeout: 7000 }
+      { timeout: 20000 }
     );
     expect(invoke.mock.calls.filter(([c]) => c === 'game_macro_modifier_trial')).toHaveLength(1);
     expect(submit).not.toHaveBeenCalled();

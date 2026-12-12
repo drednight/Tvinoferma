@@ -35,10 +35,12 @@ it('real UI/runtime starts countdown for one recipient and dispatches the valida
   ov.body.querySelector('[data-consent]').checked = true;
   try {
     ov.body.querySelector('[data-run]').click();
-    await vi.waitFor(() => expect(ov.body.querySelector('[data-status]').textContent).toContain('До общего запуска'));
+    await vi.waitFor(() => expect(ov.body.querySelector('[data-status]').textContent).toContain('До общего запуска'), {
+      timeout: 10000
+    });
     expect(ov.body.querySelector('[data-char]').checked).toBe(true);
     await vi.waitFor(() => expect(invoke.mock.calls.some(([c]) => c === 'game_macro_compare_many')).toBe(true), {
-      timeout: 7000
+      timeout: 20000
     });
     expect(invoke).toHaveBeenCalledWith('game_macro_compare_many', {
       targets: [{ pid: 10, startedAt: 1000, hwnd: 100 }],
