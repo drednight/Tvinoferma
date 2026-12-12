@@ -22,11 +22,19 @@ describe('журнал сборок пати', () => {
   });
 
   it('сохраняет ошибку и пропущенных', () => {
-    recordPartyAssemblyRun({ ok: false, partyName: 'Пати', invited: 1, skipped: ['Бета'], error: 'таймаут' });
+    recordPartyAssemblyRun({
+      ok: false,
+      partyName: 'Пати',
+      invited: 1,
+      skipped: ['Бета'],
+      step: 'подтверждение у Беты',
+      error: 'таймаут'
+    });
     expect(readPartyAssemblyLog()[0]).toMatchObject({
       ok: false,
       invited: 1,
       skipped: ['Бета'],
+      step: 'подтверждение у Беты',
       error: 'таймаут'
     });
   });

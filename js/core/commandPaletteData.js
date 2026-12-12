@@ -276,6 +276,17 @@ export function buildCommands(state, deps = {}) {
         keywords: ['играть', 'запуск', 'группа'],
         run: () => deps.run?.('launch-party', p.name)
       });
+      // Сборка пати возможна только когда назначен ПЛ: без него сценарий не знает,
+      // чьё окно открывать первым. Показываем команду только в этом случае.
+      if (state?.settings?.gameMacros?.leaders?.[p.id]) {
+        push({
+          id: `party-assemble-${p.id}`,
+          title: `🧩 Собрать пати: ${p.name}`,
+          group: 'Пати',
+          keywords: ['пригласить', 'сборка', 'макрос', 'группа'],
+          run: () => deps.run?.('assemble-party', p.id)
+        });
+      }
       push({
         id: `party-close-${p.id}`,
         title: `🛑 Закрыть окна пати: ${p.name}`,

@@ -875,6 +875,7 @@ export async function runPartyAssembly(partyId, setup = {}) {
   const stopRevisionBefore = stopRevision;
   const startedAt = performance.now();
   let invited = 0;
+  let currentStep = 'подготовка окон';
   busy = true;
   cancelled = false;
   notice = '';
@@ -919,6 +920,7 @@ export async function runPartyAssembly(partyId, setup = {}) {
 
     for (const member of others) {
       await checkpoint();
+      currentStep = `приглашение ${member.nick || member.pid}`;
       log(`Приглашение: ${member.nick || member.pid}.`);
       await act(leader, 'focus');
       // Некоторые клиенты закрывают окно пати при потере фокуса. Тогда перед каждым
@@ -935,12 +937,14 @@ export async function runPartyAssembly(partyId, setup = {}) {
       await wait(delayMs);
 
       const target = memberPoints.get(member.pid);
+      currentStep = `открытие приглашения у ${member.nick || member.pid}`;
       if (!setup.background) {
         await act(member, 'focus');
         await wait(delayMs);
       }
       await act(member, memberClick, { point: target.notify });
       await wait(delayMs);
+      currentStep = `подтверждение у ${member.nick || member.pid}`;
       await act(member, memberClick, { point: target.accept });
       await wait(delayMs);
       invited += 1;
@@ -963,8 +967,11 @@ export async function runPartyAssembly(partyId, setup = {}) {
     });
     return { invited, skipped, elapsedMs };
   } catch (error) {
-    executionState = cancelled || stopRevision !== stopRevisionBefore ? 'stopped' : 'failed';
-    notice = executionState === 'stopped' ? 'Сборка остановлена.' : `Сборка остановлена: ${macroErrorText(error)}`;
+    const stopped = cancelled || stopRevision !== stopRevisionBefore;
+    executionState = stopped ? 'stopped' : 'failed';
+    notice = stopped
+      ? `Сборка остановлена на шаге «${currentStep}».`
+      : `Сборка остановлена на шаге «${currentStep}»: ${macroErrorText(error)}`;
     recordPartyAssemblyRun({
       ok: false,
       partyId,
@@ -972,6 +979,7 @@ export async function runPartyAssembly(partyId, setup = {}) {
       leader: leader?.nick || '',
       invited,
       skipped: skipped.map(item => item.nick),
+      step: currentStep,
       error: macroErrorText(error)
     });
     // eslint-disable-next-line preserve-caught-error

@@ -263,7 +263,7 @@ export function openPartyAssemblyDialog(partyId) {
                 new Date(entry.at).toLocaleString('ru-RU')
               )} · ${escapeHtml(entry.partyName || '')}: приглашено ${Number(entry.invited) || 0}${
                 entry.skipped?.length ? `, пропущены ${escapeHtml(entry.skipped.join(', '))}` : ''
-              }${entry.error ? ` · ${escapeHtml(entry.error)}` : ''}</li>`
+              }${entry.step ? ` · шаг: ${escapeHtml(entry.step)}` : ''}${entry.error ? ` · ${escapeHtml(entry.error)}` : ''}</li>`
           )
           .join('')}</ul>`
       : '<p class="muted">История пока пуста.</p>';

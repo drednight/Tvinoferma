@@ -81,6 +81,7 @@ describe('состав команд', () => {
       { id: 'Мираж', nick: 'Мираж', class: 'Маг' }
     ],
     parties: [{ id: 'p1', name: 'Основа' }],
+    settings: { gameMacros: { leaders: { p1: 'Ауразак' } } },
     marathons: [
       { id: 'm1', kind: 'single', title: 'Летний марафон', status: 'active' },
       { id: 's1', kind: 'series', title: 'Лето 2026' }
@@ -108,6 +109,15 @@ describe('состав команд', () => {
   it('пати дают запуск и закрытие окон своей пати', () => {
     expect(titles()).toContain('▶ Запустить пати: Основа');
     expect(titles()).toContain('🛑 Закрыть окна пати: Основа');
+  });
+
+  it('сборка пати появляется только когда назначен ПЛ', () => {
+    expect(titles()).toContain('🧩 Собрать пати: Основа');
+    const withoutLeader = buildCommands(
+      { ...appState, settings: { gameMacros: { leaders: {} } } },
+      { switchTab: vi.fn(), run: vi.fn() }
+    );
+    expect(withoutLeader.some(c => c.id === 'party-assemble-p1')).toBe(false);
   });
 
   it('марафоны и папки попадают в список', () => {

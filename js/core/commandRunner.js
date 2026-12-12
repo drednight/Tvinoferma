@@ -114,6 +114,16 @@ export function createCommandRunner({ switchTab }) {
           await launchPartyByName(payload);
           return;
         }
+        case 'assemble-party': {
+          const party = state.parties.find(p => p.id === payload);
+          if (!party) {
+            toast('Пати не найдена', 'error');
+            return;
+          }
+          const { openPartyAssemblyDialog } = await import('../modules/gameMacros/partyAssembly.js');
+          openPartyAssemblyDialog(party.id);
+          return;
+        }
         case 'close-party': {
           const { closePartyWindows } = await import('../modules/launcher/partyLaunch.js');
           await closePartyWindows(payload);
