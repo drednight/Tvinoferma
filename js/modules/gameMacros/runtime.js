@@ -19,7 +19,6 @@ import { inputLabel, formatMirrorInput } from './inputTrace.js';
 import { compileComposition, executeComposition, compositionActions } from './composition.js';
 import { listen, emitTo } from '@tauri-apps/api/event';
 import { state } from '../../core/state.js';
-import { coordinateClicksAllowed, serverRulesLabel } from '../../core/serverRules.js';
 import { charactersInPartyOrdered } from '../parties/membership.js';
 import { selectMembersById } from '../launcher/launchSelection.js';
 import {
@@ -782,12 +781,6 @@ export async function runPartyAssembly(partyId, setup = {}) {
     throw new Error(`В пати нет участников с доступными окнами, кроме ПЛ.${why}`);
   }
 
-  if (!coordinateClicksAllowed()) {
-    throw new Error(
-      `Правила сервера отмечены как «${serverRulesLabel()}». Сборка пати и координатные клики заблокированы.`
-    );
-  }
-
   const stopRevisionBefore = stopRevision;
   busy = true;
   cancelled = false;
@@ -1390,9 +1383,6 @@ async function executeLegacy(command, c, hotkey = false, restore = true, prepare
       });
     if ((keyboard ? mirrorKeys : mirrorMouse) !== desired) throw new Error('Не удалось изменить режим повтора.');
     return;
-  }
-  if (['click', 'follow'].includes(command.action) && !coordinateClicksAllowed()) {
-    throw new Error(`Правила сервера отмечены как «${serverRulesLabel()}». Координатный клик заблокирован.`);
   }
   if (command.action === 'launch') {
     const party = state.parties.find(p => p.id === (command.partyId || c.partyId));

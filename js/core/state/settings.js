@@ -133,7 +133,6 @@ export function mergeSettings(input = {}) {
     ...clone(DEFAULT_SETTINGS),
     ...input,
     privacy: { ...DEFAULT_SETTINGS.privacy, ...(input.privacy || {}) },
-    serverRules: { ...DEFAULT_SETTINGS.serverRules, ...(input.serverRules || {}) },
     autosave: { ...DEFAULT_SETTINGS.autosave, ...(input.autosave || {}) },
     backups: { ...DEFAULT_SETTINGS.backups, ...(input.backups || {}) },
     google: {

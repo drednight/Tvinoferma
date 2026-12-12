@@ -18,7 +18,6 @@ import { config, runPartyAssembly, stop, pickPoint, configure } from './runtime.
 import { partyAssemblyPlan, PARTY_POINT_NAMES } from './partyPlan.js';
 import { openKeyboardPicker } from './keyboardPicker.js';
 import { normalizeGameMacros } from './model.js';
-import { coordinateClicksAllowed, serverRulesLabel } from '../../core/serverRules.js';
 
 const ROLES = [
   { id: 'party', label: 'Кнопка, открывающая окно пати', hint: 'Та самая кнопка рядом с мини-картой/панелью' },
@@ -54,7 +53,6 @@ export function openPartyAssemblyDialog(partyId) {
   const party = state.parties.find(item => item.id === partyId);
   if (!party) return;
   const cfg = config();
-  const clicksAllowed = coordinateClicksAllowed();
   const { leader, invites: others } = partyAssemblyPlan(state, party.id, cfg);
   const points = cfg.points || [];
   const selected = Object.fromEntries(ROLES.map(role => [role.id, guessRole(role.id, points)]));
@@ -99,7 +97,6 @@ export function openPartyAssemblyDialog(partyId) {
       </p>
       ${leader && !leaderRunning ? '<div class="pa-warning">Окно ПЛ не найдено среди запущенных. Запустите его и нажмите «Обновить» в «Инструментах → Окна игры».</div>' : ''}
       ${missing.length ? `<div class="pa-warning">Окна не запущены: ${missing.map(char => escapeHtml(char.nick)).join(', ')}. Эти участники будут пропущены.</div>` : ''}
-      ${clicksAllowed ? '' : `<div class="pa-warning">Правила сервера отмечены как «${escapeHtml(serverRulesLabel())}». Сборка пати и координатные клики заблокированы. Измените это в «Настройки → Безопасность».</div>`}
       ${leader ? '' : '<div class="pa-warning">В настройках пати не назначен ПЛ. Без него сборка невозможна.</div>'}
       ${others.length ? '' : '<div class="pa-warning">В пати нет участников, кроме ПЛ.</div>'}
       <p class="muted">Ники берутся из карточек персонажей; ПЛ не приглашается. Кнопки ищутся по сохранённым точкам — калибровка проверяет размер окна и DPI. Окно пати должно оставаться открытым до конца сборки.</p>
@@ -142,7 +139,7 @@ export function openPartyAssemblyDialog(partyId) {
   ov.foot.innerHTML = `
     <button type="button" class="btn ghost" data-close>Закрыть</button>
     <button type="button" class="btn danger" data-stop disabled>Остановить</button>
-    <button type="button" class="btn primary" data-run ${leader && others.length && points.length && clicksAllowed ? '' : 'disabled'}>Собрать пати</button>`;
+    <button type="button" class="btn primary" data-run ${leader && others.length && points.length ? '' : 'disabled'}>Собрать пати</button>`;
   ov.foot.querySelector('[data-close]').onclick = () => ov.close();
 
   const q = selector => ov.body.querySelector(selector);
@@ -239,10 +236,6 @@ export function openPartyAssemblyDialog(partyId) {
   runBtn.onclick = async () => {
     if (running) return;
     try {
-      if (!clicksAllowed)
-        throw new Error(
-          'Правила сервера запрещают координатные клики. Измените настройку в «Настройки → Безопасность».'
-        );
       if (!q('[data-consent]').checked) throw new Error('Подтвердите разрешение на клики и ввод текста.');
       const chosen = Object.fromEntries(
         ROLES.map(role => [role.id, String(q(`[data-role="${role.id}"]`)?.value || '')])
