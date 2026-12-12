@@ -410,10 +410,17 @@ describe('bounded startup vault readiness', () => {
     __setInvoke(invoke);
     const characters = [{ id: 'a', contacts: contact('unchanged') }];
     const before = structuredClone(characters);
-    const pending = hydrateSecrets(characters, { requiresVault: true, startupRetry: true });
+    const retries = [];
+    const pending = hydrateSecrets(characters, {
+      requiresVault: true,
+      startupRetry: true,
+      onRetry: info => retries.push(info)
+    });
     await vi.advanceTimersByTimeAsync(30000);
     expect(await pending).toMatchObject({ blocked: true });
     expect(invoke).toHaveBeenCalledTimes(6);
+    expect(retries).toHaveLength(5);
+    expect(retries[0]).toMatchObject({ attempt: 1, maxAttempts: 6, command: 'secrets_available' });
     expect(characters).toEqual(before);
     await expect(prepareForDisk({ characters })).rejects.toThrow();
   });

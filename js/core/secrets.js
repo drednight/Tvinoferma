@@ -199,7 +199,14 @@ export function blockUnsafeVaultRead(code = 'vault_reference_invalid') {
  */
 export async function hydrateSecrets(
   characters,
-  { tauri = true, aliases = {}, requiresVault = false, plaintextIds = new Set(), startupRetry = false } = {}
+  {
+    tauri = true,
+    aliases = {},
+    requiresVault = false,
+    plaintextIds = new Set(),
+    startupRetry = false,
+    onRetry = null
+  } = {}
 ) {
   vault.checked = true;
   if (vault.blocked || vault.reading) return { migrated: 0, error: vault.error || UNAVAILABLE, blocked: true };
@@ -224,6 +231,16 @@ export async function hydrateSecrets(
         return result;
       } catch (error) {
         if (!startupRetry || attempt >= 5) throw error;
+        try {
+          onRetry?.({
+            attempt: attempt + 1,
+            maxAttempts: 6,
+            command,
+            error: String(error?.message || error)
+          });
+        } catch {
+          /* прогресс не должен ломать чтение */
+        }
         await new Promise(resolve => setTimeout(resolve, Math.min(15000, 1000 * 2 ** attempt)));
       }
     }

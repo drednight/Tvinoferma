@@ -738,6 +738,65 @@ export function bindSettings() {
       input.value = '';
     }
   });
+  document.getElementById('vault-write-probe')?.addEventListener('click', async event => {
+    const button = event.currentTarget;
+    const status = document.getElementById('vault-probe-status');
+    if (!isTauri()) {
+      if (status) status.textContent = 'Доступно в настольной версии.';
+      return;
+    }
+    if (button.disabled) return;
+    button.disabled = true;
+    if (status) status.textContent = 'Проверяем запись…';
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      await invoke('secrets_write_probe');
+      if (status) status.textContent = 'Запись работает: пробная запись создана, прочитана и удалена.';
+      toast('Хранилище ОС доступно для записи', 'success');
+    } catch (error) {
+      if (status) status.textContent = `Запись не работает: ${String(error?.message || error)}`;
+      toast('Не удалось записать в хранилище ОС', 'error');
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  document.getElementById('vault-copy-diagnostics')?.addEventListener('click', async event => {
+    const button = event.currentTarget;
+    const status = document.getElementById('vault-probe-status');
+    if (!isTauri()) {
+      if (status) status.textContent = 'Доступно в настольной версии.';
+      return;
+    }
+    if (button.disabled) return;
+    button.disabled = true;
+    if (status) status.textContent = 'Собираем диагностику…';
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      const diag = await invoke('secrets_diagnostics');
+      const vault = vaultStatus();
+      const text = [
+        'Твиноферма — диагностика хранилища ОС',
+        `Готово: ${vault.ready ? 'да' : 'нет'}; проверено: ${vault.checked ? 'да' : 'нет'}; заблокировано: ${vault.blocked ? 'да' : 'нет'}`,
+        `Ошибка: ${vault.error || 'нет'}`,
+        `Код диагностики: ${vault.diagnosticCode || 'нет'}`,
+        `Записей контактов: ${vault.count}`,
+        `Файл журнала: ${diag?.logPath || 'нет'}`,
+        `Размер журнала: ${diag?.logBytes ?? 0} байт`,
+        '--- хвост vault-diag.log ---',
+        diag?.logTail || 'журнал пуст'
+      ].join('\n');
+      const { copyToClipboard } = await import('../core/utils.js');
+      const ok = await copyToClipboard(text);
+      if (status) status.textContent = ok ? 'Диагностика скопирована.' : 'Не удалось скопировать диагностику.';
+      if (ok) toast('Диагностика хранилища скопирована', 'success');
+    } catch (error) {
+      if (status) status.textContent = `Не удалось собрать диагностику: ${String(error?.message || error)}`;
+    } finally {
+      button.disabled = false;
+    }
+  });
+
   bindFeedback();
   balanceSettingsColumns();
   bindSettingInputs();

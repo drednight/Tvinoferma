@@ -67,6 +67,8 @@ import { initDiscoveryListener } from './modules/marathons/discoveryLauncher.js'
 function showStorageReadOnlyWarning(message, { retry = false } = {}) {
   const banner = document.getElementById('storage-readonly-banner');
   if (!banner) return;
+  const title = banner.querySelector('strong');
+  if (title) title.textContent = 'Сохранение остановлено';
   const text = banner.querySelector('[data-storage-warning-text]');
   if (text) text.textContent = message;
   // «Повторить чтение» показываем только для сбоя чтения хранилища: перезагрузка окна
@@ -85,6 +87,24 @@ function showStorageReadOnlyWarning(message, { retry = false } = {}) {
     banner.appendChild(actions);
   }
   banner.hidden = false;
+}
+
+/** Показывает ход ожидания хранилища ОС, не выдавая его за окончательную ошибку. */
+function showStorageProgress(message) {
+  const banner = document.getElementById('storage-readonly-banner');
+  if (!banner) return;
+  const title = banner.querySelector('strong');
+  if (title) title.textContent = 'Ждём хранилище ОС';
+  const text = banner.querySelector('[data-storage-warning-text]');
+  if (text) text.textContent = message;
+  banner.querySelector('[data-storage-retry]')?.closest('.health-banner-actions')?.remove();
+  banner.hidden = false;
+}
+
+/** Скрывает только плашку ожидания, не трогая предупреждения о миграции или конфликте. */
+function hideStorageProgress() {
+  const banner = document.getElementById('storage-readonly-banner');
+  if (banner?.querySelector('strong')?.textContent === 'Ждём хранилище ОС') banner.hidden = true;
 }
 
 document.getElementById('storage-readonly-banner')?.addEventListener('click', event => {
@@ -325,8 +345,13 @@ export async function boot() {
         aliases: idAliases,
         requiresVault: raw?.secretsInVault === true,
         startupRetry: true,
-        plaintextIds
+        plaintextIds,
+        onRetry: ({ attempt, maxAttempts }) =>
+          showStorageProgress(
+            `Хранилище ОС ещё не готово (Windows). Повтор ${attempt} из ${maxAttempts} — ждём, запись пока не начинаем.`
+          )
       });
+      if (!secrets.blocked) hideStorageProgress();
       if (secrets.blocked) {
         stopForVaultRead(secrets.conflict === true);
       } else if (secrets.migrated > 0) {

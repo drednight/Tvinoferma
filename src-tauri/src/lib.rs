@@ -265,6 +265,8 @@ pub fn run() {
             commands::cloud_simple_key::cloud_simple_key_remember,
             commands::cloud_simple_key::cloud_simple_key_forget,
             commands::secrets::secrets_available,
+            commands::secrets::secrets_diagnostics,
+            commands::secrets::secrets_write_probe,
             commands::secrets::secrets_get_many,
             commands::secrets::secrets_set_many,
             commands::secrets::secrets_delete_many,

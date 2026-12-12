@@ -1013,6 +1013,11 @@
             </div>
             <label class="switch-row"><input type="checkbox" data-setting="security.useVault" /> Включено</label>
           </div>
+          <div class="row gap" style="margin-top: 10px; flex-wrap: wrap; align-items: center;">
+            <button type="button" id="vault-write-probe" class="btn secondary small" title="Записать, прочитать и удалить пробную запись. Пользовательские контакты не затрагиваются.">✅ Проверить запись</button>
+            <button type="button" id="vault-copy-diagnostics" class="btn ghost small" title="Скопировать состояние хранилища и хвост vault-diag.log">📋 Скопировать диагностику</button>
+            <span id="vault-probe-status" class="muted" role="status"></span>
+          </div>
           <div class="settings-checks" style="margin-top: 12px;">
             <label title="Контакты показываются только маской: глаз «Показать» и копирование по клику отключаются. Данные не меняются — режим влияет только на экран.">
               <input type="checkbox" data-setting="privacy.streamerMode" /> 🎥 Режим стримера: скрывать email, пароли, телефоны и recovery-почту на экране
