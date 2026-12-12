@@ -140,6 +140,10 @@ export function openPartyAssemblyDialog(partyId) {
         Проверил точки и ники, разрешаю клики и ввод текста в клиент. Понимаю, что игра может отреагировать иначе, а правила сервера могут запрещать автоматизацию.
       </label>
       <p class="pa-status" data-status role="status">Готово к запуску. Аварийная остановка — Ctrl+Alt+Pause.</p>
+      <div class="pa-retry" data-retry hidden>
+        <button type="button" class="btn secondary" data-retry-skipped>Пригласить пропущенных</button>
+        <span class="muted" data-retry-note></span>
+      </div>
     </div>`;
 
   ov.foot.innerHTML = `
@@ -329,8 +333,23 @@ export function openPartyAssemblyDialog(partyId) {
     }
   };
 
-  runBtn.onclick = async () => {
+  const retryBox = q('[data-retry]');
+  const retryBtn = q('[data-retry-skipped]');
+  const retryNote = q('[data-retry-note]');
+  let retryIds = [];
+  const setRetry = skipped => {
+    retryIds = (skipped || []).map(item => String(item?.id || '')).filter(Boolean);
+    if (!retryBox) return;
+    retryBox.hidden = !retryIds.length || running;
+    if (retryNote)
+      retryNote.textContent = retryIds.length
+        ? `Пропущено ${retryIds.length}: можно запустить их окна и попробовать снова.`
+        : '';
+  };
+
+  const startRun = async onlyCharIds => {
     if (running) return;
+    let runSkipped = [];
     try {
       if (!q('[data-consent]').checked) throw new Error('Подтвердите разрешение на клики и ввод текста.');
       const chosen = readPoints();
@@ -342,15 +361,24 @@ export function openPartyAssemblyDialog(partyId) {
       running = true;
       runBtn.disabled = true;
       stopBtn.disabled = false;
+      if (retryBox) retryBox.hidden = true;
+      if (preflight) preflight.hidden = true;
       ov.body.querySelectorAll('select,input').forEach(el => (el.disabled = true));
       status.textContent = background
         ? 'Сборка идёт. Клики у получателей отправляются в фоне; окно ПЛ остаётся активным.'
         : 'Сборка идёт. Не трогайте мышь и клавиатуру; окна будут переключаться.';
-      const result = await runPartyAssembly(party.id, { points: chosen, delayMs, background, reopenParty });
+      const result = await runPartyAssembly(party.id, {
+        points: chosen,
+        delayMs,
+        background,
+        reopenParty,
+        ...(onlyCharIds?.length ? { onlyCharIds } : {})
+      });
+      runSkipped = result?.skipped || [];
       status.textContent = `Готово: приглашено ${result?.invited ?? others.length} за ${(
         (result?.elapsedMs ?? 0) / 1000
       ).toFixed(1)} с.${
-        result?.skipped?.length ? ` Пропущены: ${result.skipped.map(item => item.nick).join(', ')}.` : ''
+        runSkipped.length ? ` Пропущены: ${runSkipped.map(item => item.nick).join(', ')}.` : ''
       } Проверьте состав в игре.`;
     } catch (error) {
       status.textContent = error?.message || String(error);
@@ -359,7 +387,13 @@ export function openPartyAssemblyDialog(partyId) {
       runBtn.disabled = false;
       stopBtn.disabled = true;
       ov.body.querySelectorAll('select,input').forEach(el => (el.disabled = false));
+      setRetry(runSkipped);
       renderHistory();
     }
   };
+  runBtn.onclick = () => void startRun();
+  if (retryBtn)
+    retryBtn.onclick = () => {
+      if (retryIds.length) void startRun([...retryIds]);
+    };
 }

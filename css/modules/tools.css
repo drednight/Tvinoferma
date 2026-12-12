@@ -2383,3 +2383,14 @@
   flex-direction: column;
   gap: 3px;
 }
+
+.pa-retry {
+  margin: 8px 0 4px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.pa-retry .muted {
+  font-size: 0.78rem;
+}

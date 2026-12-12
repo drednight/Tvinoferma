@@ -1950,4 +1950,36 @@ describe('проверка сборки пати', () => {
     const info = await runtime.inspectPartyAssembly('p', { points: {} });
     expect(info.blocking.join(' ')).toContain('Не выбрана точка');
   });
+
+  it('повторная сборка приглашает только выбранных пропущенных', async () => {
+    state.parties = [{ id: 'p', name: 'Пати' }];
+    state.characters = [
+      { id: 'a', nick: 'Alpha', class: 'Жрец', partyIds: ['p'] },
+      { id: 'b', nick: 'Beta', class: 'Воин', partyIds: ['p'] },
+      { id: 'c', nick: 'Gamma', class: 'Лучник', partyIds: ['p'] }
+    ];
+    state.settings.gameMacros.points = points;
+    const beta = { ...client, pid: 20, hwnd: 200, startedAt: 2000, title: 'Beta — Воин' };
+    const gamma = { ...client, pid: 30, hwnd: 300, startedAt: 3000, title: 'Gamma — Лучник' };
+    invoke.mockImplementation(async (command, args) => {
+      if (command === 'launcher_running_details') return [client, beta, gamma];
+      if (command === 'game_macro_action' && args.action === 'client-info')
+        return { width: 1920, height: 1080, dpi: 96 };
+      return null;
+    });
+    const result = await runtime.runPartyAssembly('p', {
+      points: { party: 'p1', nick: 'p2', invite: 'p3', notify: 'p4', accept: 'p5' },
+      delayMs: 300,
+      onlyCharIds: ['c']
+    });
+    expect(result.invited).toBe(1);
+    expect(result.skipped).toEqual([]);
+    const touchedPids = new Set(
+      invoke.mock.calls
+        .filter(([command, args]) => command === 'game_macro_action' && args?.target?.pid)
+        .map(([, args]) => args.target.pid)
+    );
+    expect(touchedPids.has(30)).toBe(true);
+    expect(touchedPids.has(20)).toBe(false);
+  });
 });

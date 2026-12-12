@@ -851,10 +851,12 @@ export async function runPartyAssembly(partyId, setup = {}) {
   const leader = (await windowTargets({ action: 'leader', target: 'leader' }, selected, snapshotRows))[0];
   if (!leader) throw new Error('Окно ПЛ не распознано.');
   const excluded = new Set(c.excludedCommandCharacters || []);
+  const only = Array.isArray(setup.onlyCharIds) ? new Set(setup.onlyCharIds.map(String)) : null;
   const others = [];
   const skipped = [];
   for (const char of partyMembers(state, partyId)) {
     if (char.id === leader.charId || excluded.has(char.id)) continue;
+    if (only && !only.has(String(char.id))) continue;
     try {
       const [row] = await windowTargets(
         { action: 'others', target: 'subset', charIds: [char.id] },
@@ -862,14 +864,18 @@ export async function runPartyAssembly(partyId, setup = {}) {
         snapshotRows
       );
       if (row) others.push(row);
-      else skipped.push({ nick: char.nick, reason: 'окно не найдено' });
+      else skipped.push({ id: char.id, nick: char.nick, reason: 'окно не найдено' });
     } catch (error) {
-      skipped.push({ nick: char.nick, reason: macroErrorText(error) });
+      skipped.push({ id: char.id, nick: char.nick, reason: macroErrorText(error) });
     }
   }
   if (!others.length) {
     const why = skipped.length ? ` Пропущены: ${skipped.map(item => item.nick).join(', ')}.` : '';
-    throw new Error(`В пати нет участников с доступными окнами, кроме ПЛ.${why}`);
+    throw new Error(
+      only
+        ? `У пропущенных участников всё ещё нет доступных окон.${why}`
+        : `В пати нет участников с доступными окнами, кроме ПЛ.${why}`
+    );
   }
 
   const stopRevisionBefore = stopRevision;
