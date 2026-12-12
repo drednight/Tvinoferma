@@ -838,7 +838,11 @@
               <button type="button" class="btn small" data-selectors-update title="Скачать обновлённые селекторы из GitHub без обновления приложения">⬆ Обновить с GitHub</button>
               <button type="button" class="btn small ghost" data-selectors-reset title="Удалить обновлённый файл и вернуть встроенные селекторы">↩ Вернуть встроенные</button>
             </div>
-            <p class="muted">Если сайт изменил вёрстку, обновлённый файл можно получить без новой версии приложения. Скачивается только JSON с GitHub; формат проверяется.</p>
+            <label class="muted selectors-auto">
+              <input type="checkbox" data-selectors-auto />
+              Проверять обновления при запуске (не чаще раза в сутки)
+            </label>
+            <p class="muted">Если сайт изменил вёрстку, обновлённый файл можно получить без новой версии приложения. Скачивается только JSON с GitHub; формат, источник и версия проверяются, при ошибке остаётся прежняя версия.</p>
           </div>
         </details>
             </div>
