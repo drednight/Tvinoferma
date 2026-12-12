@@ -679,6 +679,19 @@ export async function run(id, hotkey = false) {
   return executeCommand(id, hotkey);
 }
 
+/** Показать главное окно перед диалогом, открытым по горячей клавише или из оверлея. */
+async function revealMainWindow() {
+  try {
+    const { getCurrentWindow } = await import('@tauri-apps/api/window');
+    const window = getCurrentWindow();
+    await window.show();
+    await window.unminimize();
+    await window.setFocus();
+  } catch {
+    /* в браузере и при закрытом окне это не критично */
+  }
+}
+
 /**
  * Точка роли для конкретного окна: если сохранённый вариант не совпадает по размеру/DPI,
  * ищем вариант с тем же именем, откалиброванный под это окно. Так один сценарий работает
@@ -1840,9 +1853,11 @@ export async function initGameMacros() {
         log('Горячая клавиша сборки пати: сначала выберите пати в настройках макросов.');
         return;
       }
-      import('./partyAssembly.js')
-        .then(module => module.openPartyAssemblyDialog(partyId))
-        .catch(() => log('Не удалось открыть сборку пати.'));
+      void revealMainWindow().then(() =>
+        import('./partyAssembly.js')
+          .then(module => module.openPartyAssemblyDialog(partyId))
+          .catch(() => log('Не удалось открыть сборку пати.'))
+      );
     } else if (config().enabled && registered) void run(id, true);
   });
   await listen('game-overlay-preferences', async event => {
@@ -2725,6 +2740,7 @@ export async function overlayPartyAction(request) {
       await broadcast();
       return;
     }
+    await revealMainWindow();
     const { openPartyAssemblyDialog } = await import('./partyAssembly.js');
     openPartyAssemblyDialog(partyId);
     return;
