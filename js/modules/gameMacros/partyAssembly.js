@@ -18,6 +18,7 @@ import { config, runPartyAssembly, stop, pickPoint, configure, snapshot, inspect
 import { partyAssemblyPlan, PARTY_POINT_NAMES } from './partyPlan.js';
 import { openKeyboardPicker } from './keyboardPicker.js';
 import { normalizeGameMacros } from './model.js';
+import { readPartyAssemblyLog } from './partyAssemblyLog.js';
 
 const ROLES = [
   { id: 'party', label: 'Кнопка, открывающая окно пати', hint: 'Та самая кнопка рядом с мини-картой/панелью' },
@@ -111,6 +112,10 @@ export function openPartyAssemblyDialog(partyId) {
       }
       ${pointsBlock}
       <div class="pa-preflight" data-preflight hidden></div>
+      <details class="pa-history">
+        <summary>История сборок</summary>
+        <div data-party-history></div>
+      </details>
       <p class="muted">Кнопка «Задать» открывает прицел в игре. Названия уже готовы: «Пати: кнопка открытия», «Пати: поле ника», «Пати: отправить приглашение», «Пати: иконка !», «Пати: кнопка Да».</p>
       <label class="pa-delay">Горячая клавиша сборки:
         <input class="input" data-party-hotkey readonly value="${escapeHtml(cfg.partyHotkey || '')}" placeholder="не задана" />
@@ -246,6 +251,24 @@ export function openPartyAssemblyDialog(partyId) {
     Object.fromEntries(ROLES.map(role => [role.id, String(q(`[data-role="${role.id}"]`)?.value || '')]));
   const checkBtn = ov.foot.querySelector('[data-check]');
   const preflight = q('[data-preflight]');
+  const historyBox = q('[data-party-history]');
+  const renderHistory = () => {
+    if (!historyBox) return;
+    const history = readPartyAssemblyLog().slice(0, 5);
+    historyBox.innerHTML = history.length
+      ? `<ul>${history
+          .map(
+            entry =>
+              `<li><b>${entry.ok ? 'готово' : 'ошибка'}</b> · ${escapeHtml(
+                new Date(entry.at).toLocaleString('ru-RU')
+              )} · ${escapeHtml(entry.partyName || '')}: приглашено ${Number(entry.invited) || 0}${
+                entry.skipped?.length ? `, пропущены ${escapeHtml(entry.skipped.join(', '))}` : ''
+              }${entry.error ? ` · ${escapeHtml(entry.error)}` : ''}</li>`
+          )
+          .join('')}</ul>`
+      : '<p class="muted">История пока пуста.</p>';
+  };
+  renderHistory();
   const renderPreflight = info => {
     if (!preflight) return;
     preflight.hidden = false;
@@ -327,6 +350,7 @@ export function openPartyAssemblyDialog(partyId) {
       runBtn.disabled = false;
       stopBtn.disabled = true;
       ov.body.querySelectorAll('select,input').forEach(el => (el.disabled = false));
+      renderHistory();
     }
   };
 }

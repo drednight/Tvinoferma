@@ -19,6 +19,7 @@ import { inputLabel, formatMirrorInput } from './inputTrace.js';
 import { compileComposition, executeComposition, compositionActions } from './composition.js';
 import { listen, emitTo } from '@tauri-apps/api/event';
 import { state } from '../../core/state.js';
+import { recordPartyAssemblyRun } from './partyAssemblyLog.js';
 import { charactersInPartyOrdered } from '../parties/membership.js';
 import { selectMembersById } from '../launcher/launchSelection.js';
 import {
@@ -951,10 +952,28 @@ export async function runPartyAssembly(partyId, setup = {}) {
     notice = `Пати «${party.name}»: приглашено ${invited} за ${(elapsedMs / 1000).toFixed(1)} с.${
       skipped.length ? ` Пропущены: ${skipped.map(item => item.nick).join(', ')}.` : ''
     }`;
+    recordPartyAssemblyRun({
+      ok: true,
+      partyId,
+      partyName: party.name,
+      leader: leader.nick || String(leader.pid),
+      invited,
+      skipped: skipped.map(item => item.nick),
+      elapsedMs
+    });
     return { invited, skipped, elapsedMs };
   } catch (error) {
     executionState = cancelled || stopRevision !== stopRevisionBefore ? 'stopped' : 'failed';
     notice = executionState === 'stopped' ? 'Сборка остановлена.' : `Сборка остановлена: ${macroErrorText(error)}`;
+    recordPartyAssemblyRun({
+      ok: false,
+      partyId,
+      partyName: party.name,
+      leader: leader?.nick || '',
+      invited,
+      skipped: skipped.map(item => item.nick),
+      error: macroErrorText(error)
+    });
     // eslint-disable-next-line preserve-caught-error
     throw new Error(notice);
   } finally {

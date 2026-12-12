@@ -2367,3 +2367,19 @@
 .pa-preflight-ok {
   color: var(--success);
 }
+
+.pa-history {
+  margin: 8px 0 12px;
+  font-size: 0.78rem;
+}
+.pa-history summary {
+  cursor: pointer;
+  color: var(--text-dim);
+}
+.pa-history ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
