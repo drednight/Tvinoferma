@@ -626,10 +626,9 @@ mod tests {
         assert!(validate_selectors("не json").is_err());
         assert!(validate_selectors("[]").is_err());
         assert!(validate_selectors(r#"{"selectors":{},"texts":{},"regex":{}}"#).is_err());
-        assert!(validate_selectors(
-            r#"{"version":1,"selectors":{},"texts":{},"regex":{}}"#
-        )
-        .is_err());
+        assert!(
+            validate_selectors(r#"{"version":1,"selectors":{},"texts":{},"regex":{}}"#).is_err()
+        );
         assert!(validate_selectors(
             r#"{"version":1,"selectors":{"a":1},"texts":{"b":"x"},"regex":{"c":"x"}}"#
         )
@@ -648,7 +647,10 @@ mod tests {
 
     #[test]
     fn selectors_update_accepts_only_github_https() {
-        assert!(selectors_source_url("https://raw.githubusercontent.com/drednight/Tvinoferma/main/parser-selectors.json").is_ok());
+        assert!(selectors_source_url(
+            "https://raw.githubusercontent.com/drednight/Tvinoferma/main/parser-selectors.json"
+        )
+        .is_ok());
         assert!(selectors_source_url("https://github.com/drednight/Tvinoferma").is_ok());
         assert!(selectors_source_url("http://raw.githubusercontent.com/a/b").is_err());
         assert!(selectors_source_url("https://raw.githubusercontent.com.evil.tld/a/b").is_err());
