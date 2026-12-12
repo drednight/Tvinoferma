@@ -38,6 +38,7 @@ import {
 import { onboardingHtml } from './onboarding.js';
 import { windowOfCharacter, refreshRunningWindows, onRunningWindows } from '../launcher/runningWindows.js';
 import { formatUptime } from '../launcher/windowList.js';
+import { maskText, streamerMode, displayNick } from '../../core/privacy.js';
 import {
   NO_PARTY_LABEL,
   partyById,
@@ -55,16 +56,6 @@ import { partyColorCss } from '../parties/color.js';
 // Персонажи, видимые после фильтров (для «выбрать все»)
 let visibleIds = [];
 let showingCharacterArchive = false;
-
-/**
- * Хелпер для маскирования текста
- */
-function maskText(text, length = 8) {
-  if (!text) return '';
-  const str = String(text);
-  if (str.length <= 4) return '••••';
-  return str.substring(0, 2) + '•'.repeat(Math.min(length, str.length - 4)) + str.substring(str.length - 2);
-}
 
 const EYE_SVG_OPEN = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>`;
 const EYE_SVG_CLOSED = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>`;
@@ -671,9 +662,48 @@ function gameWindowBtn(char, archived) {
   if (archived) return '';
   const win = windowOfCharacter(char.id);
   if (!win) return '';
-  const nick = char.nick ? escapeHtml(char.nick) : 'этого персонажа';
+  const nick = char.nick ? escapeHtml(displayNick(char.nick)) : 'этого персонажа';
   return `<button class="card-act close-game-window-action" type="button" aria-label="Закрыть окно игры"
                   title="Закрыть окно игры: ${nick}${win.uptimeMs != null ? ` (работает ${formatUptime(win.uptimeMs)})` : ''}. Всё, что не сохранено в игре, будет потеряно">🛑</button>`;
+}
+
+/**
+ * Переход в уже открытое окно персонажа.
+ *
+ * Кнопка «Играть» у запущенного персонажа не открывает второе окно, а переключает на
+ * существующее. Если кэш успел устареть (окно закрыли снаружи), список перечитывается
+ * один раз и показывается точное сообщение.
+ */
+async function focusCharacterWindow(charId, btn) {
+  const char = state.characters.find(c => c.id === charId);
+  if (!char) return;
+  let win = windowOfCharacter(charId);
+  if (!win) {
+    await refreshRunningWindows();
+    win = windowOfCharacter(charId);
+  }
+  if (!win) {
+    toast(`Окно игры «${char.nick || charId}» уже закрыто`, 'info');
+    renderCharacters();
+    return;
+  }
+  btn.disabled = true;
+  try {
+    const { focusClient } = await import('../launcher/launch.js');
+    if (!(await focusClient(win.pid))) {
+      toast('Windows не дала переключиться на окно игры: запустите Твиноферму от администратора', 'error');
+    }
+  } catch (error) {
+    await refreshRunningWindows();
+    if (!windowOfCharacter(charId)) {
+      toast(`Окно игры «${char.nick || charId}» уже закрыто`, 'info');
+      renderCharacters();
+      return;
+    }
+    toast(`Не удалось переключиться на окно: ${String(error?.message || error)}`, 'error');
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 /**
@@ -745,6 +775,8 @@ function generateCardHTML(char, { archived = false } = {}) {
   const passMasked = maskText(char.contacts?.password);
   const hasEmail = !!char.contacts?.email;
   const hasPass = !!char.contacts?.password;
+  // Режим стримера: контакты видны только маской, глаз и копирование убраны
+  const hideContacts = streamerMode();
 
   const passes = char.dungeonPasses || {};
   const passesHtml = PASS_TYPES.map(pt => {
@@ -795,6 +827,8 @@ function generateCardHTML(char, { archived = false } = {}) {
   const selectBox = selecting
     ? `<span class="select-box" title="Выбрать"><input type="checkbox" class="char-select" tabindex="-1" ${selected ? 'checked' : ''}/></span>`
     : '';
+  // Окно уже открыто — кнопка «Играть» становится переходом в него, а не вторым запуском
+  const runningWindow = archived ? null : windowOfCharacter(char.id);
 
   return `
       <article class="card character-card clickable-card${selected ? ' is-selected' : ''}${archived ? ' archived-character-card' : ''}" data-char-id="${escapeHtml(char.id)}" style="--state-c:${statusColor}">
@@ -806,7 +840,7 @@ function generateCardHTML(char, { archived = false } = {}) {
               ${avatarContent}
             </div>
             <div class="char-ident">
-              <h3 class="char-nick">${escapeHtml(char.nick)}</h3>
+              <h3 class="char-nick">${escapeHtml(displayNick(char.nick))}</h3>
               <div class="char-facts">
                 <span class="char-fact char-class">${escapeHtml(char.class)}</span>
                 <span class="char-fact char-level">Ур. ${char.level}${levelBonusLabel(char) ? ` <b class="char-bu" title="Бонус к уровню">${levelBonusLabel(char)}</b>` : ''}</span>
@@ -851,16 +885,20 @@ function generateCardHTML(char, { archived = false } = {}) {
               <div class="contact-row-mini${hasEmail ? '' : ' is-empty'}">
                  <span class="muted contact-key">EMAIL</span>
                  <div class="contact-row-actions">
-                    <span class="contact-value mini-copy-trigger" data-type="email" title="Нажмите, чтобы скопировать" data-original="${escapeHtml(char.contacts?.email || '')}">${hasEmail ? emailMasked : '—'}</span>
-                    <button class="icon-btn mini-toggle-eye" data-target="email" type="button" title="Показать/Скрыть">${EYE_SVG_OPEN}</button>
+                    <span class="contact-value mini-copy-trigger${hideContacts ? ' is-locked' : ''}" data-type="email"
+                          title="${hideContacts ? 'Скрыто в режиме стримера' : 'Нажмите, чтобы скопировать'}"
+                          ${hideContacts ? '' : `data-original="${escapeHtml(char.contacts?.email || '')}"`}>${hasEmail ? emailMasked : '—'}</span>
+                    ${hideContacts ? '' : `<button class="icon-btn mini-toggle-eye" data-target="email" type="button" title="Показать/Скрыть">${EYE_SVG_OPEN}</button>`}
                  </div>
               </div>
 
               <div class="contact-row-mini${hasPass ? '' : ' is-empty'}">
                  <span class="muted contact-key">PASS</span>
                  <div class="contact-row-actions">
-                    <span class="contact-value mini-copy-trigger" data-type="password" title="Нажмите, чтобы скопировать" data-original="${escapeHtml(char.contacts?.password || '')}">${hasPass ? passMasked : '—'}</span>
-                    <button class="icon-btn mini-toggle-eye" data-target="password" type="button" title="Показать/Скрыть">${EYE_SVG_OPEN}</button>
+                    <span class="contact-value mini-copy-trigger${hideContacts ? ' is-locked' : ''}" data-type="password"
+                          title="${hideContacts ? 'Скрыто в режиме стримера' : 'Нажмите, чтобы скопировать'}"
+                          ${hideContacts ? '' : `data-original="${escapeHtml(char.contacts?.password || '')}"`}>${hasPass ? passMasked : '—'}</span>
+                    ${hideContacts ? '' : `<button class="icon-btn mini-toggle-eye" data-target="password" type="button" title="Показать/Скрыть">${EYE_SVG_OPEN}</button>`}
                  </div>
               </div>
            </div>
@@ -874,13 +912,23 @@ function generateCardHTML(char, { archived = false } = {}) {
 
            <!-- Правая часть: компактные кнопки — запуск игры и вход на сайт (подписи — во всплывающих подсказках) -->
            <div class="card-actions">
-              <button class="card-act play${hasGameCenterPath(char) ? '' : ' is-unset'}"
-                      type="button"
-                      data-action="launch"
-                      aria-label="Играть"
-                      title="${hasGameCenterPath(char) ? 'Играть: запустить игру для этого персонажа' : 'Играть: сначала укажите GameCenter (откроется карточка)'}">
-                 <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M7 4.5v15l12.5-7.5z" fill="currentColor"/></svg>
-              </button>
+              ${
+                runningWindow
+                  ? `<button class="card-act play is-running"
+                           type="button"
+                           data-action="focus-window"
+                           aria-label="Перейти в окно игры"
+                           title="Перейти в окно игры: ${escapeHtml(displayNick(char.nick))} уже запущен">
+                     <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M4 12h13M12 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                   </button>`
+                  : `<button class="card-act play${hasGameCenterPath(char) ? '' : ' is-unset'}"
+                           type="button"
+                           data-action="launch"
+                           aria-label="Играть"
+                           title="${hasGameCenterPath(char) ? 'Играть: запустить игру для этого персонажа' : 'Играть: сначала укажите GameCenter (откроется карточка)'}">
+                     <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M7 4.5v15l12.5-7.5z" fill="currentColor"/></svg>
+                   </button>`
+              }
                <button id="btn-open-site-${char.id}"
                        class="card-act${checkingAuth ? ' is-disabled' : ''}"
                        type="button"
@@ -1173,6 +1221,7 @@ function bindCharacterEvents(container, { archived = false } = {}) {
       const id = act.closest('[data-char-id]')?.dataset.charId;
       try {
         if (act.dataset.action === 'launch') await window.handleLaunchChar(id);
+        else if (act.dataset.action === 'focus-window') await focusCharacterWindow(id, act);
         else if (act.dataset.action === 'site') window.handleOpenSite(id);
       } catch (error) {
         toast(`Не удалось выполнить действие: ${error?.message || error}`, 'error');

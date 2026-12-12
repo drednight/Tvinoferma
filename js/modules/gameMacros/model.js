@@ -188,6 +188,8 @@ export function normalizeGameMacros(input = {}) {
     otherWidth: size(legacySizes ? undefined : input.otherWidth, 2560),
     otherHeight: size(legacySizes ? undefined : input.otherHeight, 1400),
     partyId: String(input.partyId || '').slice(0, 200),
+    partyHotkey: chord(input.partyHotkey),
+    partyHotkeyPartyId: String(input.partyHotkeyPartyId || '').slice(0, 200),
     leaders,
     commands,
     profiles,

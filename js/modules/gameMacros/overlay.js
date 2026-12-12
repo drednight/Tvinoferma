@@ -695,6 +695,12 @@ async function init() {
       return;
     void partyRequest('party-launch');
   };
+  const assembleButton = document.getElementById('party-assemble');
+  if (assembleButton)
+    assembleButton.onclick = () => {
+      if (partyBusy || !document.getElementById('party-select').value) return;
+      void partyRequest('party-assemble');
+    };
   const closeButton = document.getElementById('party-close-all');
   const closeDropdown = document.getElementById('close-dropdown');
   const closeWindows = mode => {

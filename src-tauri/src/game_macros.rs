@@ -350,7 +350,7 @@ pub fn game_macro_navigate(
         return Err("Untrusted window".into());
     }
     match action.as_str() {
-        "party-refresh" | "party-launch" | "party-close-all" | "party-redecorate" => app
+        "party-refresh" | "party-launch" | "party-close-all" | "party-redecorate" | "party-assemble" => app
             .emit_to(
                 "main",
                 "game-overlay-party",

@@ -831,6 +831,15 @@
             <p class="muted" id="parser-health-config"></p>
             <button type="button" class="btn small" data-health-copy="all">📋 Скопировать диагностику</button>
           </div>
+          <div class="health-selectors">
+            <h4>Селекторы парсеров</h4>
+            <p class="muted" id="selectors-status">Проверка…</p>
+            <div class="row gap">
+              <button type="button" class="btn small" data-selectors-update title="Скачать обновлённые селекторы из GitHub без обновления приложения">⬆ Обновить с GitHub</button>
+              <button type="button" class="btn small ghost" data-selectors-reset title="Удалить обновлённый файл и вернуть встроенные селекторы">↩ Вернуть встроенные</button>
+            </div>
+            <p class="muted">Если сайт изменил вёрстку, обновлённый файл можно получить без новой версии приложения. Скачивается только JSON с GitHub; формат проверяется.</p>
+          </div>
         </details>
             </div>
           </div>
@@ -1003,6 +1012,28 @@
               <p class="muted" id="vault-status">Проверка…</p>
             </div>
             <label class="switch-row"><input type="checkbox" data-setting="security.useVault" /> Включено</label>
+          </div>
+          <div class="settings-checks" style="margin-top: 12px;">
+            <label title="Контакты показываются только маской: глаз «Показать» и копирование по клику отключаются. Данные не меняются — режим влияет только на экран.">
+              <input type="checkbox" data-setting="privacy.streamerMode" /> 🎥 Режим стримера: скрывать email, пароли, телефоны и recovery-почту на экране
+            </label>
+            <label style="margin-left: 24px;" title="Ники тоже маскируются — удобно, если экран показывают зрителям. Включается только вместе с режимом стримера.">
+              <input type="checkbox" data-setting="privacy.maskNicks" /> Скрывать ники персонажей
+            </label>
+          </div>
+          <div class="settings-checks" style="margin-top: 12px;">
+            <label>Правила сервера — название:
+              <input class="input" data-setting="serverRules.name" placeholder="Например: The Classic PW" />
+            </label>
+            <label title="Если правила сервера запрещают координатные клики и автоматизацию, приложение заблокирует сборку пати и клики по точкам.">
+              Координатные клики и сборка пати:
+              <select class="select" data-setting="serverRules.clicks" data-value-type="string">
+                <option value="unknown">не проверены</option>
+                <option value="allowed">разрешены</option>
+                <option value="prohibited">запрещены</option>
+              </select>
+            </label>
+            <p class="muted" style="margin: 0;">Это ручная отметка, а не встроенный каталог серверов. При «запрещены» сборка пати и клики по точкам блокируются; клавиатурные команды остаются доступны.</p>
           </div>
         </details>
             </div>

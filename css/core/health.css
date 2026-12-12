@@ -130,3 +130,21 @@
   max-width: 100%;
   white-space: normal;
 }
+
+/* Обновляемые селекторы: отдельный блок под таблицей парсеров */
+.health-selectors {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.health-selectors h4 {
+  margin: 0 0 4px;
+  font-size: 0.86rem;
+}
+.health-selectors .row {
+  margin: 8px 0;
+}
+.health-selectors p {
+  margin: 0 0 6px;
+  font-size: 0.78rem;
+}

@@ -29,6 +29,7 @@ import { resolveUpdateMode } from './desktop/updateSchedule.js';
 import { subscribeUpdate, setUpdateState } from './desktop/updateState.js';
 import { initUpdateUi } from './desktop/updateUi.js';
 import { initParserHealthUi } from './settings/parserHealthUi.js';
+import { initSelectorsPanel } from './settings/selectorsPanel.js';
 import { startFreshnessTicker } from './core/freshness.js';
 import {
   bindCharacters,
@@ -549,6 +550,7 @@ export async function boot() {
     // 10. Обновления: обязательная тихая проверка при каждом запуске; дополнительные проверки по расписанию
     initUpdateUi();
     initParserHealthUi();
+    initSelectorsPanel();
     startFreshnessTicker(() => state.settings); // «5 мин назад» пересчитывается раз в минуту
     // Время последней успешной проверки хранится в настройках, чтобы расписание переживало перезапуск
     const savedCheck = state.settings?.updates?.lastCheckedAt;

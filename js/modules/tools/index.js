@@ -118,8 +118,12 @@ export function renderTools() {
         <!-- Обновление стоит в шапке: список окон меняется сам, а кнопка его обновления —
              не действие над окнами, а обновление самого списка. В общей кучке с «закрыть
              всё» она выглядела так же важно, как действия, которые окна ломают. -->
-        <button type="button" class="btn ghost small" data-tools-act="refresh-windows"
-                title="Спросить у игры, какие окна запущены прямо сейчас">🔄 Обновить</button>
+        <div class="row gap">
+          <button type="button" class="btn ghost small" data-tools-act="preview-windows"
+                  title="Сделать разовые снимки запущенных окон">🖼 Превью</button>
+          <button type="button" class="btn ghost small" data-tools-act="refresh-windows"
+                  title="Спросить у игры, какие окна запущены прямо сейчас">🔄 Обновить</button>
+        </div>
       </header>
       <div class="tools-row" data-tools-windows>
         <p class="muted">Проверяем запущенные окна…</p>
@@ -151,6 +155,8 @@ function fillWindows() {
           <b title="${escapeHtml(rowLabel(r))}">${escapeHtml(rowLabel(r))}</b>
           <small class="muted">${escapeHtml(uptimeText(r.uptimeMs))}${r.elevated ? ' · админ' : ''}</small>
         </span>
+        <button type="button" class="btn ghost small" data-tools-act="focus-window" data-pid="${r.pid}"
+                title="Перейти в окно игры">↗ Перейти</button>
         <button type="button" class="btn ghost small" data-tools-act="close-one-window" data-pid="${r.pid}"
                 title="Закрыть это окно игры">🛑 Закрыть</button>
       </li>`
@@ -204,6 +210,9 @@ export function bindTools() {
       // упасть само. Без кнопки сверить список можно было только закрытием окна — то есть
       // цена проверки «какие окна открыты» была в потерянном окне.
       await refreshWindowsButton(act);
+    } else if (act.dataset.toolsAct === 'preview-windows') {
+      const { openWindowPreview } = await import('../launcher/windowPreview.js');
+      openWindowPreview();
     } else if (act.dataset.toolsAct === 'gc-binding') {
       // То же окно, что и «Настройки → Запуск игры» и карточка персонажа: одна реализация,
       // чтобы правила привязки и входов не расходились между разделами
@@ -215,6 +224,20 @@ export function bindTools() {
     } else if (act.dataset.toolsAct === 'close-all-windows') {
       const { closeAllGameWindows } = await import('../launcher/partyLaunch.js');
       await closeAllGameWindows({ confirm: true });
+    } else if (act.dataset.toolsAct === 'focus-window') {
+      const pid = Number(act.dataset.pid);
+      if (!pid) return;
+      const { focusClient } = await import('../launcher/launch.js');
+      act.disabled = true;
+      try {
+        if (!(await focusClient(pid))) {
+          toast('Windows не дала переключиться на окно игры: запустите Твиноферму от администратора', 'error');
+        }
+      } catch (error) {
+        toast(`Не удалось переключиться на окно: ${String(error?.message || error)}`, 'error');
+      } finally {
+        act.disabled = false;
+      }
     } else if (act.dataset.toolsAct === 'close-one-window') {
       const pid = Number(act.dataset.pid);
       if (!pid) return;

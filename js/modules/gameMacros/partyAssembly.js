@@ -13,8 +13,12 @@ import { state } from '../../core/state.js';
 import { escapeHtml } from '../../core/utils.js';
 import { persist } from '../../core/storage.js';
 import { openOverlay } from '../marathons/overlay.js';
-import { config, runPartyAssembly, stop, pickPoint } from './runtime.js';
+import { runningWindows } from '../launcher/runningWindows.js';
+import { config, runPartyAssembly, stop, pickPoint, configure } from './runtime.js';
 import { partyAssemblyPlan, PARTY_POINT_NAMES } from './partyPlan.js';
+import { openKeyboardPicker } from './keyboardPicker.js';
+import { normalizeGameMacros } from './model.js';
+import { coordinateClicksAllowed, serverRulesLabel } from '../../core/serverRules.js';
 
 const ROLES = [
   { id: 'party', label: 'Кнопка, открывающая окно пати', hint: 'Та самая кнопка рядом с мини-картой/панелью' },
@@ -50,6 +54,7 @@ export function openPartyAssemblyDialog(partyId) {
   const party = state.parties.find(item => item.id === partyId);
   if (!party) return;
   const cfg = config();
+  const clicksAllowed = coordinateClicksAllowed();
   const { leader, invites: others } = partyAssemblyPlan(state, party.id, cfg);
   const points = cfg.points || [];
   const selected = Object.fromEntries(ROLES.map(role => [role.id, guessRole(role.id, points)]));
@@ -65,6 +70,14 @@ export function openPartyAssemblyDialog(partyId) {
   });
 
   const calibrationMembers = [leader, ...others].filter(Boolean);
+  // Проверка перед запуском по последнему списку окон: кого сейчас нет — будет пропущен.
+  const runningIds = new Set(
+    runningWindows()
+      .filter(row => row.known)
+      .map(row => row.charId)
+  );
+  const missing = others.filter(char => !runningIds.has(char.id));
+  const leaderRunning = !!leader && runningIds.has(leader.id);
   const pointsBlock = `<div class="pa-points">${ROLES.map(
     role => `<div class="pa-point"><span>${escapeHtml(role.label)}<small>${escapeHtml(role.hint)}</small></span>
           <div class="pa-point-control">
@@ -82,7 +95,11 @@ export function openPartyAssemblyDialog(partyId) {
       <p class="pa-summary">
         ПЛ: <b>${leader ? escapeHtml(leader.nick) : 'не назначен'}</b>.
         Пригласить: <b>${others.length}</b> ${others.length === 1 ? 'участника' : 'участников'}.
+        Окно ПЛ: <b>${leaderRunning ? 'запущено' : 'не запущено'}</b>.
       </p>
+      ${leader && !leaderRunning ? '<div class="pa-warning">Окно ПЛ не найдено среди запущенных. Запустите его и нажмите «Обновить» в «Инструментах → Окна игры».</div>' : ''}
+      ${missing.length ? `<div class="pa-warning">Окна не запущены: ${missing.map(char => escapeHtml(char.nick)).join(', ')}. Эти участники будут пропущены.</div>` : ''}
+      ${clicksAllowed ? '' : `<div class="pa-warning">Правила сервера отмечены как «${escapeHtml(serverRulesLabel())}». Сборка пати и координатные клики заблокированы. Измените это в «Настройки → Безопасность».</div>`}
       ${leader ? '' : '<div class="pa-warning">В настройках пати не назначен ПЛ. Без него сборка невозможна.</div>'}
       ${others.length ? '' : '<div class="pa-warning">В пати нет участников, кроме ПЛ.</div>'}
       <p class="muted">Ники берутся из карточек персонажей; ПЛ не приглашается. Кнопки ищутся по сохранённым точкам — калибровка проверяет размер окна и DPI. Окно пати должно оставаться открытым до конца сборки.</p>
@@ -97,6 +114,11 @@ export function openPartyAssemblyDialog(partyId) {
       }
       ${pointsBlock}
       <p class="muted">Кнопка «Задать» открывает прицел в игре. Названия уже готовы: «Пати: кнопка открытия», «Пати: поле ника», «Пати: отправить приглашение», «Пати: иконка !», «Пати: кнопка Да».</p>
+      <label class="pa-delay">Горячая клавиша сборки:
+        <input class="input" data-party-hotkey readonly value="${escapeHtml(cfg.partyHotkey || '')}" placeholder="не задана" />
+        <button type="button" class="btn ghost small" data-pick-party-hotkey title="Назначить глобальную горячую клавишу для этой пати">⌨ Записать</button>
+        <button type="button" class="btn ghost small" data-clear-party-hotkey>Убрать</button>
+      </label>
       <label class="pa-delay">Пауза между шагами, мс:
         <input class="input setting-num" type="number" min="300" max="5000" step="100" value="1200" data-delay />
       </label>
@@ -105,6 +127,10 @@ export function openPartyAssemblyDialog(partyId) {
           <option value="">С переключением окон (надёжнее)</option>
           <option value="1">В фоне сообщениями (может игнорироваться игрой)</option>
         </select>
+      </label>
+      <label class="pa-consent">
+        <input type="checkbox" data-reopen />
+        Окно пати закрывается при смене фокуса — открывать его заново перед каждым приглашением
       </label>
       <label class="pa-consent">
         <input type="checkbox" data-consent />
@@ -116,7 +142,7 @@ export function openPartyAssemblyDialog(partyId) {
   ov.foot.innerHTML = `
     <button type="button" class="btn ghost" data-close>Закрыть</button>
     <button type="button" class="btn danger" data-stop disabled>Остановить</button>
-    <button type="button" class="btn primary" data-run ${leader && others.length && points.length ? '' : 'disabled'}>Собрать пати</button>`;
+    <button type="button" class="btn primary" data-run ${leader && others.length && points.length && clicksAllowed ? '' : 'disabled'}>Собрать пати</button>`;
   ov.foot.querySelector('[data-close]').onclick = () => ov.close();
 
   const q = selector => ov.body.querySelector(selector);
@@ -138,8 +164,24 @@ export function openPartyAssemblyDialog(partyId) {
     button.disabled = true;
     status.textContent = `Калибровка: ${PARTY_POINT_NAMES[role]}. Наведите прицел в игре.`;
     try {
-      const existing = config().points.find(point => point.name === PARTY_POINT_NAMES[role]);
-      const point = await pickPoint(charId, PARTY_POINT_NAMES[role], existing?.id || null, party.id);
+      const point = await pickPoint(charId, PARTY_POINT_NAMES[role], null, party.id);
+      // Один и тот же размер окна не должен накапливать дубли: оставляем только что снятую
+      // точку, а варианты для других размеров/DPI сохраняются.
+      const pointsNow = config().points;
+      const duplicates = pointsNow.filter(
+        item =>
+          item.name === point.name &&
+          item.width === point.width &&
+          item.height === point.height &&
+          item.dpi === point.dpi &&
+          item.id !== point.id
+      );
+      if (duplicates.length) {
+        state.settings.gameMacros = {
+          ...config(),
+          points: pointsNow.filter(item => item.id === point.id || !duplicates.some(dup => dup.id === item.id))
+        };
+      }
       await persist();
       const select = q(`[data-role="${role}"]`);
       if (select) {
@@ -151,7 +193,7 @@ export function openPartyAssemblyDialog(partyId) {
         option.textContent = `${point.name} · ${point.width}×${point.height} · DPI ${point.dpi}`;
         select.value = point.id;
       }
-      status.textContent = `Точка «${point.name}» сохранена.`;
+      status.textContent = `Точка «${point.name}» сохранена (${point.width}×${point.height}, DPI ${point.dpi}).`;
     } catch (error) {
       status.textContent = error?.message || 'Не удалось задать точку.';
     } finally {
@@ -164,9 +206,43 @@ export function openPartyAssemblyDialog(partyId) {
     status.textContent = 'Остановка запрошена. Уже отправленный ввод отменить нельзя.';
   };
 
+  const savePartyHotkey = async token => {
+    const chord = typeof token === 'string' ? token.trim().toUpperCase() : '';
+    state.settings.gameMacros = normalizeGameMacros({
+      ...config(),
+      partyHotkey: chord,
+      partyHotkeyPartyId: chord ? party.id : ''
+    });
+    await persist();
+    try {
+      await configure();
+    } catch {
+      /* конфликт сочетаний виден в журнале макросов */
+    }
+    const input = q('[data-party-hotkey]');
+    if (input) input.value = chord;
+    status.textContent = chord
+      ? `Горячая клавиша сборки: ${chord}. Она открывает это окно для пати «${party.name}».`
+      : 'Горячая клавиша сборки убрана.';
+  };
+  q('[data-pick-party-hotkey]').onclick = () =>
+    openKeyboardPicker({
+      value: q('[data-party-hotkey]')?.value || '',
+      onChoose: token => {
+        void savePartyHotkey(token);
+      }
+    });
+  q('[data-clear-party-hotkey]').onclick = () => {
+    void savePartyHotkey('');
+  };
+
   runBtn.onclick = async () => {
     if (running) return;
     try {
+      if (!clicksAllowed)
+        throw new Error(
+          'Правила сервера запрещают координатные клики. Измените настройку в «Настройки → Безопасность».'
+        );
       if (!q('[data-consent]').checked) throw new Error('Подтвердите разрешение на клики и ввод текста.');
       const chosen = Object.fromEntries(
         ROLES.map(role => [role.id, String(q(`[data-role="${role.id}"]`)?.value || '')])
@@ -175,6 +251,7 @@ export function openPartyAssemblyDialog(partyId) {
       if (missing.length) throw new Error(`Не выбраны точки: ${missing.map(role => role.label).join(', ')}.`);
       const delayMs = Number(q('[data-delay]').value) || 1200;
       const background = q('[data-background]').value === '1';
+      const reopenParty = q('[data-reopen]').checked;
       running = true;
       runBtn.disabled = true;
       stopBtn.disabled = false;
@@ -182,7 +259,7 @@ export function openPartyAssemblyDialog(partyId) {
       status.textContent = background
         ? 'Сборка идёт. Клики у получателей отправляются в фоне; окно ПЛ остаётся активным.'
         : 'Сборка идёт. Не трогайте мышь и клавиатуру; окна будут переключаться.';
-      await runPartyAssembly(party.id, { points: chosen, delayMs, background });
+      await runPartyAssembly(party.id, { points: chosen, delayMs, background, reopenParty });
       status.textContent = `Готово: приглашено ${others.length}. Проверьте состав в игре.`;
     } catch (error) {
       status.textContent = error?.message || String(error);

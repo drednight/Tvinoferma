@@ -139,6 +139,8 @@ pub fn run() {
         .manage(windows::BrowserSettings::default())
         .manage(external_api::ExternalApiState::default())
         .setup(|app| {
+            // Обновлённые отдельно селекторы: если файл есть и валиден, парсеры используют его
+            parsers::load_selectors_override(app.handle());
             // Регистрируем приложение как источник уведомлений сразу: тогда оно находится
             // в поиске Windows и появляется в «Параметры → Уведомления» ещё до первого уведомления
             notify::register_at_startup();
@@ -324,6 +326,9 @@ pub fn run() {
             // мгновенная остановка выполняющегося скрипта
             parsers::cancel_scope_command,
             parsers::resume_scope_command,
+            parsers::parser_selectors_info,
+            parsers::parser_selectors_fetch,
+            parsers::parser_selectors_reset,
             // запуск GameCenter
             launcher::launcher_check_path,
             launcher::launcher_gc_info,
@@ -351,6 +356,8 @@ pub fn run() {
             launcher::launcher_has_account,
             // список запущенных окон игры и закрытие выбранных
             launcher::launcher_running_details,
+            launcher::launcher_focus_client,
+            launcher::launcher_capture_client,
             game_macros::game_macro_overlay,
             game_macros::game_macro_navigate,
             game_macros::game_macro_overlay_fold,

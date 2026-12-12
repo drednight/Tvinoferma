@@ -127,11 +127,235 @@ const COMMON_JS: &str = include_str!("scripts/common.js");
 const SELECTORS_JSON: &str = include_str!("scripts/selectors.json");
 /// Маркер в `common.js`, вместо которого подставляется `selectors.json`.
 const SELECTORS_MARKER: &str = "{} /*TF_SELECTORS*/";
+/// Файл обновлённых селекторов в папке данных приложения.
+const SELECTORS_FILE: &str = "parser-selectors.json";
+/// Откуда берётся обновление по кнопке: тот же репозиторий, отдельный файл.
+pub const SELECTORS_DEFAULT_URL: &str =
+    "https://raw.githubusercontent.com/drednight/Tvinoferma/main/parser-selectors.json";
+const SELECTORS_MAX_BYTES: usize = 256 * 1024;
+
+/// Загруженные с GitHub селекторы. `None` — используется встроенная версия.
+fn selectors_override() -> &'static Mutex<Option<String>> {
+    static OVERRIDE: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+    OVERRIDE.get_or_init(|| Mutex::new(None))
+}
+
+/// Действующий JSON селекторов: обновлённый файл, если он валиден, иначе встроенный.
+fn active_selectors() -> String {
+    selectors_override()
+        .lock()
+        .ok()
+        .and_then(|value| value.clone())
+        .unwrap_or_else(|| SELECTORS_JSON.to_string())
+}
 
 /// Собирает скрипт для выполнения на странице: `common.js` с подставленным `selectors.json` + сам скрипт.
 pub fn with_common(script: &str) -> String {
-    let common = COMMON_JS.replace(SELECTORS_MARKER, SELECTORS_JSON.trim());
+    let common = COMMON_JS.replace(SELECTORS_MARKER, active_selectors().trim());
     format!("{}\n{}", common, script)
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SelectorsInfo {
+    /// `builtin` — встроенные, `override` — загруженные отдельно
+    source: String,
+    version: u64,
+    bytes: usize,
+    /// Когда файл обновлён, мс с 1970; `None` — встроенные
+    updated_at: Option<u64>,
+    default_url: String,
+}
+
+fn selectors_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    Ok(crate::commands::data_dir(app)?.join(SELECTORS_FILE))
+}
+
+/// Строгая проверка формата: только строки и массивы строк, чтобы обновлённый файл
+/// не мог подсунуть произвольную структуру в `common.js`.
+fn validate_selectors(json: &str) -> Result<(serde_json::Value, u64), String> {
+    if json.len() > SELECTORS_MAX_BYTES {
+        return Err("Файл селекторов слишком большой".into());
+    }
+    let value: serde_json::Value =
+        serde_json::from_str(json).map_err(|_| "Селекторы: это не корректный JSON")?;
+    let object = value.as_object().ok_or("Селекторы: ожидался JSON-объект")?;
+    let version = object
+        .get("version")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or("Селекторы: нет числовой версии")?;
+    for key in ["selectors", "texts", "regex"] {
+        let map = object
+            .get(key)
+            .and_then(serde_json::Value::as_object)
+            .ok_or_else(|| format!("Селекторы: нет раздела {key}"))?;
+        for (name, item) in map {
+            if name.is_empty() || name.len() > 160 || name.starts_with("__") {
+                return Err(format!("Селекторы: недопустимое имя {name}"));
+            }
+            match item {
+                serde_json::Value::String(text) => {
+                    if text.len() > 4000 {
+                        return Err(format!("Селекторы: слишком длинное значение {name}"));
+                    }
+                }
+                serde_json::Value::Array(list) => {
+                    if list.len() > 40 {
+                        return Err(format!("Селекторы: слишком много вариантов {name}"));
+                    }
+                    for entry in list {
+                        match entry.as_str() {
+                            Some(text) if text.len() <= 1000 => {}
+                            _ => {
+                                return Err(format!("Селекторы: в {name} должен быть массив строк"))
+                            }
+                        }
+                    }
+                }
+                _ => return Err(format!("Селекторы: недопустимый тип значения {name}")),
+            }
+        }
+    }
+    Ok((value, version))
+}
+
+fn write_selectors_file(app: &AppHandle, json: &str) -> Result<(), String> {
+    let path = selectors_path(app)?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|_| "Не удалось создать папку данных")?;
+    }
+    let temp = path.with_extension("json.tmp");
+    std::fs::write(&temp, json).map_err(|_| "Не удалось записать селекторы")?;
+    let _ = std::fs::remove_file(&path);
+    std::fs::rename(&temp, &path).map_err(|_| "Не удалось заменить селекторы")?;
+    Ok(())
+}
+
+fn selectors_info(app: &AppHandle) -> Result<SelectorsInfo, String> {
+    let path = selectors_path(app)?;
+    let active = selectors_override()
+        .lock()
+        .ok()
+        .and_then(|value| value.clone());
+    let source = if active.is_some() {
+        "override"
+    } else {
+        "builtin"
+    };
+    let json = active.unwrap_or_else(|| SELECTORS_JSON.to_string());
+    let (_, version) = validate_selectors(&json)?;
+    let updated_at = if source == "override" {
+        std::fs::metadata(&path)
+            .ok()
+            .and_then(|meta| meta.modified().ok())
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|duration| duration.as_millis() as u64)
+    } else {
+        None
+    };
+    Ok(SelectorsInfo {
+        source: source.into(),
+        version,
+        bytes: json.len(),
+        updated_at,
+        default_url: SELECTORS_DEFAULT_URL.into(),
+    })
+}
+
+/// Прочитать сохранённый файл селекторов при старте. Битый или чужой файл просто
+/// игнорируется: приложение продолжает работать на встроенной версии.
+pub fn load_selectors_override(app: &AppHandle) {
+    let Ok(path) = selectors_path(app) else {
+        return;
+    };
+    let Ok(json) = std::fs::read_to_string(path) else {
+        return;
+    };
+    if validate_selectors(&json).is_err() {
+        println!("[PARSERS] parser-selectors.json проигнорирован: неверный формат");
+        return;
+    }
+    if let Ok(mut value) = selectors_override().lock() {
+        *value = Some(json);
+    }
+}
+
+#[tauri::command]
+pub fn parser_selectors_info(app: AppHandle) -> Result<SelectorsInfo, String> {
+    selectors_info(&app)
+}
+
+/// Обновить селекторы из GitHub. Разрешены только GitHub-адреса; содержимое проверяется
+/// по формату, размеру и структуре. Это данные, а не код: в страницу подставляются
+/// только строки-селекторы.
+#[tauri::command]
+pub async fn parser_selectors_fetch(
+    app: AppHandle,
+    url: Option<String>,
+) -> Result<SelectorsInfo, String> {
+    let raw = url.unwrap_or_else(|| SELECTORS_DEFAULT_URL.to_string());
+    let parsed = Url::parse(&raw).map_err(|_| "Некорректный адрес селекторов")?;
+    if parsed.scheme() != "https"
+        || !matches!(
+            parsed.host_str(),
+            Some("raw.githubusercontent.com") | Some("github.com")
+        )
+    {
+        return Err("Селекторы можно обновлять только с GitHub по HTTPS".into());
+    }
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let client = reqwest::Client::builder()
+        .user_agent(concat!("Tvinoferma/", env!("CARGO_PKG_VERSION")))
+        .tls_backend_rustls()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
+        .referer(false)
+        .no_gzip()
+        .no_brotli()
+        .no_deflate()
+        .no_zstd()
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(15))
+        .build()
+        .map_err(|_| "Не удалось создать HTTP-клиент")?;
+    let response = client
+        .get(parsed)
+        .send()
+        .await
+        .map_err(|_| "Не удалось скачать селекторы")?;
+    if !response.status().is_success() {
+        return Err(format!("GitHub ответил {}", response.status().as_u16()));
+    }
+    if response.content_length().unwrap_or(0) as usize > SELECTORS_MAX_BYTES {
+        return Err("Файл селекторов слишком большой".into());
+    }
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|_| "Не удалось прочитать ответ GitHub")?;
+    if bytes.len() > SELECTORS_MAX_BYTES {
+        return Err("Файл селекторов слишком большой".into());
+    }
+    let json = String::from_utf8(bytes.to_vec()).map_err(|_| "Селекторы: не UTF-8")?;
+    let (_, _) = validate_selectors(&json)?;
+    write_selectors_file(&app, &json)?;
+    if let Ok(mut value) = selectors_override().lock() {
+        *value = Some(json);
+    }
+    selectors_info(&app)
+}
+
+/// Вернуть встроенные селекторы и удалить сохранённый файл.
+#[tauri::command]
+pub fn parser_selectors_reset(app: AppHandle) -> Result<SelectorsInfo, String> {
+    if let Ok(path) = selectors_path(&app) {
+        let _ = std::fs::remove_file(path);
+    }
+    if let Ok(mut value) = selectors_override().lock() {
+        *value = None;
+    }
+    selectors_info(&app)
 }
 
 /// Область «без журнала»: сообщения в неё не пишутся ни в консоль, ни в журнал задач (например, чтение «Статуса серверов»).

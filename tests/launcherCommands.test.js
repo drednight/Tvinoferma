@@ -15,6 +15,8 @@ const jsReset = readFileSync('js/settings/factoryReset.js', 'utf8');
 describe('новые команды зарегистрированы в Rust', () => {
   it.each([
     'launcher::launcher_running_details',
+    'launcher::launcher_focus_client',
+    'launcher::launcher_capture_client',
     'launcher::launcher_self_elevated',
     'launcher::launcher_close_clients_pids',
     'launcher::launcher_decorate_clients',
@@ -55,6 +57,16 @@ describe('список окон игры: параметры совпадают'
   it('закрытие выбранных окон принимает список PID', () => {
     expect(rustLauncher).toContain('pub async fn launcher_close_clients_pids(pids: Vec<u32>)');
     expect(jsLaunch).toContain("'launcher_close_clients_pids', { pids }");
+  });
+
+  it('переход в окно принимает PID клиента', () => {
+    expect(rustLauncher).toContain('pub async fn launcher_focus_client(pid: u32)');
+    expect(jsLaunch).toContain("'launcher_focus_client', { pid }");
+  });
+
+  it('снимок окна принимает PID клиента', () => {
+    expect(rustLauncher).toContain('pub async fn launcher_capture_client(pid: u32)');
+    expect(readFileSync('js/modules/launcher/windowPreview.js', 'utf8')).toContain("'launcher_capture_client'");
   });
 });
 

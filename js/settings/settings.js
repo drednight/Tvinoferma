@@ -635,6 +635,11 @@ function bindSettingInputs() {
           })
           .catch(error => console.warn('[EXTERNAL API]', error));
       if (path.startsWith('freshness.')) refreshFreshnessLabels(state.settings); // подсветка устаревших обновляется сразу
+      if (path.startsWith('privacy.')) {
+        // Маска применяется сразу: иначе переключатель выглядел бы сломанным до перезапуска
+        const { renderCharacters } = await import('../modules/characters/list.js');
+        renderCharacters();
+      }
       if (path === 'security.useVault') {
         toast(
           value

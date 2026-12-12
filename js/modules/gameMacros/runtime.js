@@ -19,6 +19,7 @@ import { inputLabel, formatMirrorInput } from './inputTrace.js';
 import { compileComposition, executeComposition, compositionActions } from './composition.js';
 import { listen, emitTo } from '@tauri-apps/api/event';
 import { state } from '../../core/state.js';
+import { coordinateClicksAllowed, serverRulesLabel } from '../../core/serverRules.js';
 import { charactersInPartyOrdered } from '../parties/membership.js';
 import { selectMembersById } from '../launcher/launchSelection.js';
 import {
@@ -290,6 +291,7 @@ async function applyConfig() {
   const bindings = c.enabled
     ? [
         { id: 'stop', chord: 'CTRL+ALT+PAUSE' },
+        ...(c.partyHotkey ? [{ id: 'party-assembly', chord: c.partyHotkey }] : []),
         ...c.commands.filter(row => row.hotkey && commandReady(c, row)).map(row => ({ id: row.id, chord: row.hotkey }))
       ]
     : [];
@@ -678,6 +680,32 @@ export async function run(id, hotkey = false) {
 }
 
 /**
+ * Точка роли для конкретного окна: если сохранённый вариант не совпадает по размеру/DPI,
+ * ищем вариант с тем же именем, откалиброванный под это окно. Так один сценарий работает
+ * на окнах разного размера, если пользователь задал точки для каждого размера.
+ */
+async function partyPointFor(row, point) {
+  const geometry = await act(row, 'client-info');
+  if (!geometry) throw new Error(`Не удалось прочитать размер окна «${row.nick || row.pid}».`);
+  if (point.width === geometry.width && point.height === geometry.height && point.dpi === geometry.dpi) {
+    return point;
+  }
+  const variant = config().points.find(
+    item =>
+      item.name === point.name &&
+      item.width === geometry.width &&
+      item.height === geometry.height &&
+      item.dpi === geometry.dpi
+  );
+  if (!variant) {
+    throw new Error(
+      `Нет точки «${point.name}» для окна ${geometry.width}×${geometry.height} (DPI ${geometry.dpi}). Задайте её для этого размера.`
+    );
+  }
+  return variant;
+}
+
+/**
  * Сборка пати по откалиброванным точкам.
  *
  * Это не команда из редактора: у неё разный сценарий для ПЛ и для каждого участника,
@@ -718,14 +746,34 @@ export async function runPartyAssembly(partyId, setup = {}) {
   const selected = { ...c, partyId };
   const snapshotRows = await listMacroWindows();
   const leader = (await windowTargets({ action: 'leader', target: 'leader' }, selected, snapshotRows))[0];
-  const others = await windowTargets(
-    { action: 'others', target: 'others' },
-    selected,
-    snapshotRows,
-    new Set(c.excludedCommandCharacters || [])
-  );
   if (!leader) throw new Error('Окно ПЛ не распознано.');
-  if (!others.length) throw new Error('В пати нет участников, кроме ПЛ.');
+  const excluded = new Set(c.excludedCommandCharacters || []);
+  const others = [];
+  const skipped = [];
+  for (const char of partyMembers(state, partyId)) {
+    if (char.id === leader.charId || excluded.has(char.id)) continue;
+    try {
+      const [row] = await windowTargets(
+        { action: 'others', target: 'subset', charIds: [char.id] },
+        selected,
+        snapshotRows
+      );
+      if (row) others.push(row);
+      else skipped.push({ nick: char.nick, reason: 'окно не найдено' });
+    } catch (error) {
+      skipped.push({ nick: char.nick, reason: macroErrorText(error) });
+    }
+  }
+  if (!others.length) {
+    const why = skipped.length ? ` Пропущены: ${skipped.map(item => item.nick).join(', ')}.` : '';
+    throw new Error(`В пати нет участников с доступными окнами, кроме ПЛ.${why}`);
+  }
+
+  if (!coordinateClicksAllowed()) {
+    throw new Error(
+      `Правила сервера отмечены как «${serverRulesLabel()}». Сборка пати и координатные клики заблокированы.`
+    );
+  }
 
   const stopRevisionBefore = stopRevision;
   busy = true;
@@ -751,34 +799,58 @@ export async function runPartyAssembly(partyId, setup = {}) {
     registered = false;
     suspended = true;
     log(`Сборка пати «${party.name}»: ПЛ ${leader.nick || leader.pid}, участников ${others.length}.`);
+    if (skipped.length)
+      log(`Пропущены без доступного окна: ${skipped.map(item => `${item.nick} (${item.reason})`).join(', ')}.`);
+    const leaderPoints = {
+      party: await partyPointFor(leader, points.party),
+      nick: await partyPointFor(leader, points.nick),
+      invite: await partyPointFor(leader, points.invite)
+    };
+    const memberPoints = new Map();
+    for (const member of others) {
+      memberPoints.set(member.pid, {
+        notify: await partyPointFor(member, points.notify),
+        accept: await partyPointFor(member, points.accept)
+      });
+    }
+
     await act(leader, 'focus');
-    await act(leader, 'click', { point: points.party });
+    await act(leader, 'click', { point: leaderPoints.party });
     await wait(delayMs);
 
     for (const member of others) {
       await checkpoint();
       log(`Приглашение: ${member.nick || member.pid}.`);
       await act(leader, 'focus');
-      await act(leader, 'click', { point: points.nick });
+      // Некоторые клиенты закрывают окно пати при потере фокуса. Тогда перед каждым
+      // приглашением его нужно открыть заново; если окно остаётся — этот режим не включают.
+      if (setup.reopenParty) {
+        await act(leader, 'click', { point: leaderPoints.party });
+        await wait(delayMs);
+      }
+      await act(leader, 'click', { point: leaderPoints.nick });
       await act(leader, 'key', { key: 'CTRL+A' });
       await act(leader, 'text', { text: String(member.nick || '') });
       await wait(delayMs);
-      await act(leader, 'click', { point: points.invite });
+      await act(leader, 'click', { point: leaderPoints.invite });
       await wait(delayMs);
 
+      const target = memberPoints.get(member.pid);
       if (!setup.background) {
         await act(member, 'focus');
         await wait(delayMs);
       }
-      await act(member, memberClick, { point: points.notify });
+      await act(member, memberClick, { point: target.notify });
       await wait(delayMs);
-      await act(member, memberClick, { point: points.accept });
+      await act(member, memberClick, { point: target.accept });
       await wait(delayMs);
     }
     await checkpoint();
     await act(leader, 'focus').catch(() => {});
     executionState = 'finished';
-    notice = `Пати «${party.name}»: приглашено ${others.length}.`;
+    notice = `Пати «${party.name}»: приглашено ${others.length}.${
+      skipped.length ? ` Пропущены: ${skipped.map(item => item.nick).join(', ')}.` : ''
+    }`;
   } catch (error) {
     executionState = cancelled || stopRevision !== stopRevisionBefore ? 'stopped' : 'failed';
     notice = executionState === 'stopped' ? 'Сборка остановлена.' : `Сборка остановлена: ${macroErrorText(error)}`;
@@ -1306,6 +1378,9 @@ async function executeLegacy(command, c, hotkey = false, restore = true, prepare
     if ((keyboard ? mirrorKeys : mirrorMouse) !== desired) throw new Error('Не удалось изменить режим повтора.');
     return;
   }
+  if (['click', 'follow'].includes(command.action) && !coordinateClicksAllowed()) {
+    throw new Error(`Правила сервера отмечены как «${serverRulesLabel()}». Координатный клик заблокирован.`);
+  }
   if (command.action === 'launch') {
     const party = state.parties.find(p => p.id === (command.partyId || c.partyId));
     if (!party) throw new Error('no party');
@@ -1759,7 +1834,16 @@ export async function initGameMacros() {
   await listen('game-macro-hotkey', event => {
     const id = String(event.payload);
     if (id === 'stop') stop();
-    else if (config().enabled && registered) void run(id, true);
+    else if (id === 'party-assembly') {
+      const partyId = config().partyHotkeyPartyId || config().partyId;
+      if (!partyId) {
+        log('Горячая клавиша сборки пати: сначала выберите пати в настройках макросов.');
+        return;
+      }
+      import('./partyAssembly.js')
+        .then(module => module.openPartyAssemblyDialog(partyId))
+        .catch(() => log('Не удалось открыть сборку пати.'));
+    } else if (config().enabled && registered) void run(id, true);
   });
   await listen('game-overlay-preferences', async event => {
     const p = event.payload;
@@ -2629,6 +2713,22 @@ function toOverlayWindow(row) {
 
 // Native bridge accepts requests only from main/overlay. Resolve IDs against current user data.
 export async function overlayPartyAction(request) {
+  if (request?.action === 'party-assemble') {
+    const partyId = String(request.partyId || config().partyId || '');
+    if (!partyId) {
+      overlayWindowNotice = 'Выберите пати для сборки.';
+      await broadcast();
+      return;
+    }
+    if (busy) {
+      overlayWindowNotice = 'Сначала завершите текущую команду.';
+      await broadcast();
+      return;
+    }
+    const { openPartyAssemblyDialog } = await import('./partyAssembly.js');
+    openPartyAssemblyDialog(partyId);
+    return;
+  }
   if (!['party-refresh', 'party-launch', 'party-close-all', 'party-redecorate'].includes(request?.action)) return;
   if (busy) {
     overlayWindowNotice = 'Сначала завершите текущую команду.';

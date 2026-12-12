@@ -332,6 +332,16 @@ export function closeClientsByPid(pids, deps = {}) {
 }
 
 /**
+ * Переключиться на окно уже запущенного клиента игры.
+ * `false` — окно найдено, но Windows не дала его активировать (обычно игра от администратора).
+ * @param {number} pid
+ * @returns {Promise<boolean>}
+ */
+export function focusClient(pid, deps = {}) {
+  return (deps.invoke || tauriInvoke)('launcher_focus_client', { pid });
+}
+
+/**
  * Меняет название и значок запущенного окна игры по требованию пользователя.
  * Значок класса конвертируется здесь (canvas → RGBA): у Rust не всегда есть PNG рядом с exe,
  * а у окна браузера он точно есть. `clearIcon` — вернуть окну значок файла игры.

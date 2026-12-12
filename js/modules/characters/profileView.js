@@ -5,6 +5,7 @@ import { state, NOTES_MAX_LENGTH } from '../../core/state.js';
 import { mainPartyName, additionalPartiesOf, NO_PARTY_LABEL } from '../parties/membership.js';
 import { persist } from '../../core/storage.js';
 import { escapeHtml } from '../../core/utils.js';
+import { maskText, streamerMode, displayNick } from '../../core/privacy.js';
 import { formatCoins, needsCoinRecheck } from '../../core/coins.js';
 import { mskStamp } from '../../core/msk.js';
 import {
@@ -28,13 +29,6 @@ import { getAuthView, authDetails } from '../sync/authStatus.js';
 import { hasGameCenterPath, loginStatusText, launchContext } from '../launcher/launch.js';
 import { attachedGcs, accountKeysOf } from '../launcher/gameCenters.js';
 
-function maskText(text, length = 8) {
-  if (!text) return '';
-  const str = String(text);
-  if (str.length <= 4) return '••••';
-  return str.substring(0, 2) + '•'.repeat(Math.min(length, str.length - 4)) + str.substring(str.length - 2);
-}
-
 const EYE_SVG_OPEN = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>`;
 const EYE_SVG_CLOSED = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>`;
 
@@ -53,12 +47,17 @@ function gcListText(char) {
  */
 function contactRowHtml(type, label, value) {
   const filled = !!value;
+  // В режиме стримера значение остаётся только маской: ни глаза, ни копирования.
+  const hidden = streamerMode();
   return `
-    <div class="contact-row-profile${filled ? '' : ' is-empty'}">
+    <div class="contact-row-profile${filled ? '' : ' is-empty'}${hidden ? ' is-locked' : ''}">
       <span class="contact-key-profile">${escapeHtml(label)}</span>
       <div class="contact-row-actions">
-        <span class="contact-value profile-copy-trigger" data-type="${type}" data-original="${escapeHtml(value || '')}" title="Скопировать">${filled ? maskText(value) : '—'}</span>
-        <button class="icon-btn profile-toggle-eye" data-target="${type}" title="Показать/Скрыть" aria-label="Показать или скрыть: ${escapeHtml(label)}">${EYE_SVG_OPEN}</button>
+        <span class="contact-value profile-copy-trigger"
+              data-type="${type}"
+              ${hidden ? '' : `data-original="${escapeHtml(value || '')}"`}
+              title="${hidden ? 'Скрыто в режиме стримера' : 'Скопировать'}">${filled ? maskText(value) : '—'}</span>
+        ${hidden ? '' : `<button class="icon-btn profile-toggle-eye" data-target="${type}" title="Показать/Скрыть" aria-label="Показать или скрыть: ${escapeHtml(label)}">${EYE_SVG_OPEN}</button>`}
       </div>
     </div>`;
 }
@@ -150,7 +149,7 @@ export function openCharacterProfile(char, { onClose = () => {} } = {}) {
           </div>
           <div class="pf-head-info">
             <div class="pf-title-row">
-              <h2 class="pf-nick">${escapeHtml(char.nick)}</h2>
+              <h2 class="pf-nick">${escapeHtml(displayNick(char.nick))}</h2>
               <button id="btn-favorite-from-profile" class="pf-favorite${char.favorite ? ' is-active' : ''}" type="button"
                 aria-pressed="${char.favorite ? 'true' : 'false'}"
                 title="${char.favorite ? 'Убрать из избранного' : 'Добавить в избранное'}">${char.favorite ? '★' : '☆'}</button>
@@ -181,7 +180,7 @@ export function openCharacterProfile(char, { onClose = () => {} } = {}) {
             <details class="pf-panel" open>
               <summary class="pf-panel-title">
                 Контактные данные
-                <button type="button" class="btn ghost pf-contacts-all" id="pf-contacts-toggle-all" title="Показать или скрыть сразу все контакты">Показать все</button>
+                ${streamerMode() ? '' : '<button type="button" class="btn ghost pf-contacts-all" id="pf-contacts-toggle-all" title="Показать или скрыть сразу все контакты">Показать все</button>'}
               </summary>
               <p class="muted">Способ входа на сайт: ${char.siteLogin?.mode === 'gamecenter' ? 'GameCenter (эксперимент)' : 'обычный'}</p>
               <div class="pf-contacts">
@@ -321,7 +320,7 @@ export function openCharacterProfile(char, { onClose = () => {} } = {}) {
   `;
 
   showModal({
-    title: `Профиль: ${char.nick}`,
+    title: `Профиль: ${displayNick(char.nick)}`,
     content,
     // Две колонки панелей: обычная ширина окна режет характеристики пополам
     wide: true,
@@ -448,7 +447,7 @@ export function openCharacterProfile(char, { onClose = () => {} } = {}) {
     if (delBtn) {
       delBtn.onclick = async () => {
         const ok = await confirmModal({
-          title: `Удалить персонажа «${char.nick}»?`,
+          title: `Удалить персонажа «${displayNick(char.nick)}»?`,
           text: 'Действие необратимо. Вместе с персонажем удаляются его пароли в хранилище ОС, запомненные входы GameCenter и история монет.',
           okText: 'Удалить персонажа',
           danger: true
@@ -530,7 +529,7 @@ export function openCharacterProfile(char, { onClose = () => {} } = {}) {
         return;
       }
       const { launchGroup } = await import('../launcher/partyLaunch.js');
-      launchGroup(`Запуск игры: ${char.nick}`, [char]);
+      launchGroup(`Запуск игры: ${displayNick(char.nick)}`, [char]);
     });
 
     // История Древних монет (рядом с «Открыть сайт»)

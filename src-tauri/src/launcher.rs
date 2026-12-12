@@ -131,7 +131,40 @@ mod win {
     use std::ffi::c_void;
 
     type Hwnd = *mut c_void;
+    type Hdc = *mut c_void;
+    type Hbitmap = *mut c_void;
     type EnumProc = unsafe extern "system" fn(Hwnd, isize) -> i32;
+
+    #[repr(C)]
+    #[derive(Default, Clone, Copy)]
+    pub struct Rect {
+        pub left: i32,
+        pub top: i32,
+        pub right: i32,
+        pub bottom: i32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct BitmapInfoHeader {
+        size: u32,
+        width: i32,
+        height: i32,
+        planes: u16,
+        bit_count: u16,
+        compression: u32,
+        size_image: u32,
+        x_pels: i32,
+        y_pels: i32,
+        clr_used: u32,
+        clr_important: u32,
+    }
+
+    #[repr(C)]
+    struct BitmapInfo {
+        header: BitmapInfoHeader,
+        colors: [u32; 3],
+    }
 
     #[link(name = "user32")]
     unsafe extern "system" {
@@ -155,12 +188,52 @@ mod win {
         fn GetWindowLongW(hwnd: Hwnd, index: i32) -> i32;
         fn GetWindow(hwnd: Hwnd, cmd: u32) -> Hwnd;
         fn GetAncestor(hwnd: Hwnd, flags: u32) -> Hwnd;
+        // Переключение на окно игры: показать свёрнутое и забрать фокус
+        fn IsWindow(hwnd: Hwnd) -> i32;
+        fn IsIconic(hwnd: Hwnd) -> i32;
+        fn ShowWindow(hwnd: Hwnd, cmd: i32) -> i32;
+        fn SetForegroundWindow(hwnd: Hwnd) -> i32;
+        fn GetForegroundWindow() -> Hwnd;
+        fn BringWindowToTop(hwnd: Hwnd) -> i32;
+        fn AttachThreadInput(id_attach: u32, id_attach_to: u32, attach: i32) -> i32;
         // Значок из ресурсов нашего же exe (идентификатор `RT_GROUP_ICON`). Нужен большому
         // слоту окна: Tauri v2 не ставит `ICON_BIG`, а без него панель задач рисует пустой лист.
         fn LoadIconW(instance: *mut c_void, resource_id: *const u16) -> *mut c_void;
         fn GetModuleHandleW(name: *const u16) -> *mut c_void;
         // Окно сообщения: на старте приложения (до появления своего окна) иначе не сказать
         fn MessageBoxW(hwnd: Hwnd, text: *const u16, caption: *const u16, kind: u32) -> i32;
+        fn PrintWindow(hwnd: Hwnd, hdc: Hdc, flags: u32) -> i32;
+        fn GetWindowDC(hwnd: Hwnd) -> Hdc;
+        fn ReleaseDC(hwnd: Hwnd, hdc: Hdc) -> i32;
+        fn GetClientRect(hwnd: Hwnd, rect: *mut Rect) -> i32;
+    }
+
+    #[link(name = "gdi32")]
+    unsafe extern "system" {
+        fn CreateCompatibleDC(hdc: Hdc) -> Hdc;
+        fn CreateCompatibleBitmap(hdc: Hdc, width: i32, height: i32) -> Hbitmap;
+        fn SelectObject(hdc: Hdc, object: Hbitmap) -> Hbitmap;
+        fn DeleteDC(hdc: Hdc) -> i32;
+        fn GetDIBits(
+            hdc: Hdc,
+            bitmap: Hbitmap,
+            start: u32,
+            lines: u32,
+            bits: *mut c_void,
+            info: *mut BitmapInfo,
+            usage: u32,
+        ) -> i32;
+        fn BitBlt(
+            dst: Hdc,
+            x: i32,
+            y: i32,
+            width: i32,
+            height: i32,
+            src: Hdc,
+            src_x: i32,
+            src_y: i32,
+            rop: u32,
+        ) -> i32;
     }
 
     #[link(name = "kernel32")]
@@ -170,6 +243,8 @@ mod win {
         fn CloseHandle(handle: *mut c_void) -> i32;
         fn GetLastError() -> u32;
         fn GetCurrentProcess() -> *mut c_void;
+        /// Идентификатор текущего потока — для `AttachThreadInput` при переключении на окно игры
+        fn GetCurrentThreadId() -> u32;
         // Ожидание завершения помощника: приложение должно знать код его возврата,
         // иначе отказ в UAC (1223) неотличим от успеха
         fn WaitForSingleObject(handle: *mut c_void, ms: u32) -> u32;
@@ -783,6 +858,160 @@ mod win {
         set_icons(hwnd, small, big)
     }
 
+    /// Вывести окно игры на передний план: развернуть свёрнутое и забрать фокус.
+    ///
+    /// `SetForegroundWindow` разрешает переключение не всем: процесс должен быть активным
+    /// или получить последний ввод. Кнопку нажимает человек, поэтому окно приложения в этот
+    /// момент активно. `AttachThreadInput` снимает второе ограничение — связывает очередь
+    /// ввода нашего потока с потоком окна игры.
+    ///
+    /// `false` — окно найдено, но переключиться не дали: обычно это игра от администратора,
+    /// а приложение запущено без прав.
+    pub fn focus_window(hwnd: usize) -> bool {
+        const SW_SHOW: i32 = 5;
+        const SW_RESTORE: i32 = 9;
+        let h = hwnd as Hwnd;
+        unsafe {
+            if IsWindow(h) == 0 {
+                return false;
+            }
+            if IsIconic(h) != 0 {
+                ShowWindow(h, SW_RESTORE);
+            } else {
+                ShowWindow(h, SW_SHOW);
+            }
+            let target = GetWindowThreadProcessId(h, std::ptr::null_mut());
+            let current = GetCurrentThreadId();
+            let attached =
+                target != 0 && target != current && AttachThreadInput(current, target, 1) != 0;
+            let mut foreground = SetForegroundWindow(h) != 0;
+            if !foreground {
+                BringWindowToTop(h);
+                foreground = GetForegroundWindow() == h;
+            }
+            if attached {
+                AttachThreadInput(current, target, 0);
+            }
+            foreground || GetForegroundWindow() == h
+        }
+    }
+
+    /// Снимок клиентской области окна игры для превью. PNG, максимум 1280 по ширине.
+    ///
+    /// `PrintWindow` работает и для неактивных окон; если он вернул пустой кадр,
+    /// пробуем `BitBlt` с DC окна. Игры на DirectX могут отдать чёрный кадр — это
+    /// ограничение способа, а не ошибка вызова.
+    pub fn capture_window(hwnd: usize) -> Result<(Vec<u8>, u32, u32), String> {
+        const PW_RENDERFULLCONTENT: u32 = 2;
+        const SRCCOPY: u32 = 0x00CC_0020;
+        const CAPTUREBLT: u32 = 0x4000_0000;
+        const DIB_RGB_COLORS: u32 = 0;
+        let h = hwnd as Hwnd;
+        unsafe {
+            if IsWindow(h) == 0 {
+                return Err("Окно игры не найдено".into());
+            }
+            if IsHungAppWindow(h) != 0 {
+                return Err("Окно игры не отвечает".into());
+            }
+            let mut rect = Rect::default();
+            if GetClientRect(h, &mut rect) == 0 {
+                return Err("Не удалось прочитать размер окна".into());
+            }
+            let width = rect.right - rect.left;
+            let height = rect.bottom - rect.top;
+            if !(160..=8000).contains(&width) || !(120..=8000).contains(&height) {
+                return Err("Некорректный размер окна".into());
+            }
+
+            let screen = CreateCompatibleDC(std::ptr::null_mut());
+            if screen.is_null() {
+                return Err("Не удалось создать DC".into());
+            }
+            let bitmap = CreateCompatibleBitmap(screen, width, height);
+            if bitmap.is_null() {
+                let _ = DeleteDC(screen);
+                return Err("Не удалось создать bitmap".into());
+            }
+            let old = SelectObject(screen, bitmap);
+            let mut drawn = PrintWindow(h, screen, PW_RENDERFULLCONTENT) != 0;
+            if !drawn {
+                let window_dc = GetWindowDC(h);
+                if !window_dc.is_null() {
+                    drawn = BitBlt(
+                        screen,
+                        0,
+                        0,
+                        width,
+                        height,
+                        window_dc,
+                        0,
+                        0,
+                        SRCCOPY | CAPTUREBLT,
+                    ) != 0;
+                    let _ = ReleaseDC(h, window_dc);
+                }
+            }
+
+            let mut info = BitmapInfo {
+                header: BitmapInfoHeader {
+                    size: std::mem::size_of::<BitmapInfoHeader>() as u32,
+                    width,
+                    height: -height,
+                    planes: 1,
+                    bit_count: 32,
+                    compression: 0,
+                    size_image: (width * height * 4) as u32,
+                    x_pels: 0,
+                    y_pels: 0,
+                    clr_used: 0,
+                    clr_important: 0,
+                },
+                colors: [0; 3],
+            };
+            let mut buffer = vec![0u8; (width * height * 4) as usize];
+            let lines = GetDIBits(
+                screen,
+                bitmap,
+                0,
+                height as u32,
+                buffer.as_mut_ptr() as *mut c_void,
+                &mut info,
+                DIB_RGB_COLORS,
+            );
+            let _ = SelectObject(screen, old);
+            let _ = DeleteObject(bitmap);
+            let _ = DeleteDC(screen);
+            if lines == 0 || !drawn {
+                return Err("Windows не отдала кадр окна".into());
+            }
+
+            // GDI отдаёт BGRA; image ждёт RGBA. Заодно приводим к превью-размеру.
+            for pixel in buffer.chunks_exact_mut(4) {
+                pixel.swap(0, 2);
+            }
+            let image = image::RgbaImage::from_raw(width as u32, height as u32, buffer)
+                .ok_or("Не удалось собрать изображение")?;
+            let image = if width > 1280 {
+                let target_height = (height as u64 * 1280 / width as u64) as u32;
+                image::imageops::resize(
+                    &image,
+                    1280,
+                    target_height.max(1),
+                    image::imageops::FilterType::Triangle,
+                )
+            } else {
+                image
+            };
+            let (out_width, out_height) = image.dimensions();
+            let mut png = std::io::Cursor::new(Vec::new());
+            image::DynamicImage::ImageRgba8(image)
+                .write_to(&mut png, image::ImageFormat::Png)
+                .map_err(|_| "Не удалось закодировать PNG")?;
+            Ok((png.into_inner(), out_width, out_height))
+        }
+    }
+
     /// Нажатие Enter в окне (сообщения клавиатуры отправляются прямо в окно, фокус не нужен).
     pub fn press_enter(hwnd: usize) {
         const WM_KEYDOWN: u32 = 0x0100;
@@ -978,6 +1207,14 @@ mod win {
     }
     pub fn restore_icons(_hwnd: usize, _small: usize, _big: usize) -> Result<(), u32> {
         Err(1)
+    }
+    /// Переключение на окно игры — только Windows
+    pub fn focus_window(_hwnd: usize) -> bool {
+        false
+    }
+    /// Снимок окна — только Windows
+    pub fn capture_window(_hwnd: usize) -> Result<(Vec<u8>, u32, u32), String> {
+        Err("Только Windows".into())
     }
 }
 
@@ -2890,6 +3127,59 @@ pub async fn launcher_running_details() -> Result<Vec<RunningClient>, String> {
                 })
                 .collect(),
         )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Вывести окно запущенного клиента игры на передний план.
+///
+/// Принимает PID, а не `hwnd`: дескриптор окна приходит в интерфейс только для показа,
+/// и доверять произвольному числу из JS не нужно. Сначала проверяем, что PID — клиент игры,
+/// потом ищем главное окно тем же перебором, что и список окон.
+///
+/// `true` — окно стало активным; `false` — Windows переключиться не дала (обычно игра
+/// запущена от администратора, а приложение — нет).
+#[tauri::command]
+pub async fn launcher_focus_client(pid: u32) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let clients = client_processes()?;
+        if !clients.iter().any(|(_, p)| *p == pid) {
+            return Err("Запущенный клиент игры с таким PID не найден".to_string());
+        }
+        let windows = win::main_windows_by_pid(&[pid]);
+        let (hwnd, _) = windows
+            .get(&pid)
+            .ok_or_else(|| "У клиента игры нет главного окна".to_string())?;
+        Ok::<bool, String>(win::focus_window(*hwnd))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Снимок окна клиента для превью.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowCapture {
+    pub png: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Сделать PNG-снимок клиентской области запущенного клиента игры.
+#[tauri::command]
+pub async fn launcher_capture_client(pid: u32) -> Result<WindowCapture, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let clients = client_processes()?;
+        if !clients.iter().any(|(_, p)| *p == pid) {
+            return Err("Запущенный клиент игры с таким PID не найден".to_string());
+        }
+        let windows = win::main_windows_by_pid(&[pid]);
+        let (hwnd, _) = windows
+            .get(&pid)
+            .ok_or_else(|| "У клиента игры нет главного окна".to_string())?;
+        let (png, width, height) = win::capture_window(*hwnd)?;
+        Ok(WindowCapture { png, width, height })
     })
     .await
     .map_err(|e| e.to_string())?

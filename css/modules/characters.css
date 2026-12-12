@@ -393,6 +393,16 @@
   background: transparent;
   border: 1px dashed var(--border-strong);
 }
+/* Окно персонажа уже запущено: та же кнопка ведёт в него, а не открывает второе */
+.card-act.play.is-running {
+  color: var(--accent);
+  background: var(--accent-soft, rgba(110, 142, 248, 0.14));
+  border-color: var(--accent-line, rgba(110, 142, 248, 0.42));
+}
+.card-act.play.is-running:hover:not(:disabled) {
+  background: rgba(110, 142, 248, 0.26);
+  border-color: var(--accent);
+}
 /* Закрыть окно игры: кнопка появляется у персонажа, чьё окно сейчас запущено */
 .card-act.close-game-window-action {
   color: var(--danger);
@@ -626,4 +636,9 @@
 .pf-play:hover {
   filter: brightness(1.08);
   border-color: transparent;
+}
+
+/* Режим стримера: значение нельзя раскрыть или скопировать по клику */
+.contact-value.is-locked {
+  cursor: default;
 }

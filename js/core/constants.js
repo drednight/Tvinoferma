@@ -109,7 +109,18 @@ export const DEFAULT_SETTINGS = {
     maskEmailByDefault: true,
     maskPasswordByDefault: true,
     maskRecoveryEmailByDefault: true,
-    maskPhoneByDefault: true
+    maskPhoneByDefault: true,
+    // Режим стримера: контакты показываются только маской, раскрыть их в интерфейсе нельзя
+    streamerMode: false,
+    // Дополнительно маскировать ники персонажей (только вместе с режимом стримера)
+    maskNicks: false
+  },
+  // Правила сервера, которые пользователь отмечает вручную. Блокируют координатные клики,
+  // если сервер их запрещает. Это не встроенный каталог серверов, а защита от случайного запуска.
+  serverRules: {
+    name: '',
+    clicks: 'unknown',
+    notes: ''
   },
   autosave: {
     enabled: true,
