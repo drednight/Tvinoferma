@@ -64,7 +64,7 @@ state.json на диске (commands/state.rs) + пароли в хранили�
 (`launcher_pick_gamecenter`) и повышения прав.
 | `scripts/*.js` | Скрипты, которые внедряются в страницы сайта (`include_str!`). Только читают DOM |
 | `scripts/selectors.json` | Все селекторы, тексты («Вы не авторизованы») и регулярные выражения парсеров: имя → список «основной, запасные…» |
-| `scripts/common.js` | Общий слой `window.__TF`: поиск по списку селекторов, проверка «Проверки безопасности». Перед каждым скриптом `parsers.rs` (`with_common`) подставляет в него `selectors.json` |
+| `scripts/common.js` | Общий слой `window.__TF`: поиск по списку селекторов, проверка «Проверки безопасности». Перед каждым скриптом `parsers.rs` (`with_common`) подставляет в него `selectors.json`. Обновление без релиза и откат: [SELECTORS.md](SELECTORS.md) |
 | `automation/`, `injection.rs` | Заготовки (Issues #25, #26, #54), не подключены |
 
 ## Интерфейс (`js/`)

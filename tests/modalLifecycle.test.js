@@ -57,6 +57,20 @@ describe('жизненный цикл модальных окон', () => {
     expect(document.querySelector('.tf-overlay')).toBeNull();
   });
 
+  it('окно объявляется диалогом и возвращает фокус после закрытия', () => {
+    const trigger = document.createElement('button');
+    trigger.textContent = 'Открыть';
+    document.body.appendChild(trigger);
+    trigger.focus();
+    const overlay = openOverlay({ title: 'Сборка пати' });
+    expect(overlay.el.getAttribute('role')).toBe('dialog');
+    expect(overlay.el.getAttribute('aria-modal')).toBe('true');
+    expect(overlay.el.getAttribute('aria-label')).toBe('Сборка пати');
+    expect(document.activeElement).toBe(overlay.el.querySelector('.tf-close'));
+    overlay.close();
+    expect(document.activeElement).toBe(trigger);
+  });
+
   it('Escape закрывает только верхнее окно, а повторный close безопасен', () => {
     const first = vi.fn(),
       second = vi.fn();

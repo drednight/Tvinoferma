@@ -304,6 +304,15 @@ export function openPartyAssemblyDialog(partyId) {
     preflight.innerHTML = `<ul>${rows.map(row => `<li>${row}</li>`).join('')}</ul>`;
     runBtn.disabled = info.blocking.length > 0 || running;
   };
+  // Любая смена точки делает старую проверку недействительной: она относилась к другому
+  // набору координат. Возвращаем кнопку «Собрать» в исходное состояние, чтобы нельзя было
+  // запустить сборку по устаревшему «Проверка пройдена».
+  ov.body.addEventListener('change', event => {
+    if (!(event.target instanceof Element) || !event.target.closest('[data-role]')) return;
+    if (preflight) preflight.hidden = true;
+    const chosen = readPoints();
+    runBtn.disabled = running || !leader || !others.length || ROLES.some(role => !chosen[role.id]);
+  });
   checkBtn.onclick = async () => {
     if (running || checkBtn.disabled) return;
     checkBtn.disabled = true;

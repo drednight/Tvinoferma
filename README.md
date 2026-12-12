@@ -461,6 +461,7 @@ cargo clippy      # линтер Rust
 Документация:
 
 - Как устроено приложение: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+- Обновление селекторов парсеров и откат: [docs/SELECTORS.md](docs/SELECTORS.md).
 - Как выпустить версию: [docs/RELEASE.md](docs/RELEASE.md).
 - Интерфейс и его изменения: [docs/UI-REDESIGN.md](docs/UI-REDESIGN.md).
 - План развития: [ROADMAP.md](ROADMAP.md).
