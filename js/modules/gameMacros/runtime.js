@@ -727,6 +727,96 @@ async function partyPointFor(row, point) {
  * @param {string} partyId
  * @param {{ points: Record<string,string>, delayMs?: number }} setup
  */
+/**
+ * Проверка сборки пати без нажатий: окна, точки под текущую геометрию, кого пропустим.
+ * Возвращает `blocking` — причины, при которых запуск точно не пройдёт.
+ */
+export async function inspectPartyAssembly(partyId, setup = {}) {
+  if (busy || paused || mirroring || mirrorPending || mirrorKeys || mirrorMouse)
+    throw new Error('Завершите текущую команду, снимите паузу и выключите повтор.');
+  const c = config();
+  const party = state.parties.find(item => item.id === partyId);
+  if (!party) throw new Error('Пати не найдена.');
+  const leaderId = c.leaders[partyId];
+  if (!leaderId) throw new Error('В настройках этой пати назначьте ПЛ.');
+
+  const roleNames = {
+    party: 'кнопка пати',
+    nick: 'поле ника',
+    invite: 'кнопка приглашения',
+    notify: 'иконка приглашения',
+    accept: 'кнопка «Да»'
+  };
+  const chosen = {};
+  const blocking = [];
+  for (const [role, label] of Object.entries(roleNames)) {
+    const point = c.points.find(item => item.id === String(setup.points?.[role] || ''));
+    if (!validPoint(point)) blocking.push(`Не выбрана точка: ${label}.`);
+    else chosen[role] = point;
+  }
+
+  const selected = { ...c, partyId };
+  const snapshotRows = await listMacroWindows();
+  let leader = null;
+  try {
+    leader = (await windowTargets({ action: 'leader', target: 'leader' }, selected, snapshotRows))[0];
+  } catch (error) {
+    blocking.push(`Окно ПЛ: ${macroErrorText(error)}`);
+  }
+  if (!leader) blocking.push('Окно ПЛ не найдено.');
+
+  const excluded = new Set(c.excludedCommandCharacters || []);
+  const others = [];
+  const skipped = [];
+  for (const char of partyMembers(state, partyId)) {
+    if (char.id === leaderId) continue;
+    if (excluded.has(char.id)) {
+      skipped.push({ nick: char.nick, reason: 'исключён в настройках макросов' });
+      continue;
+    }
+    try {
+      const [row] = await windowTargets(
+        { action: 'others', target: 'subset', charIds: [char.id] },
+        selected,
+        snapshotRows
+      );
+      if (row) others.push(row);
+      else skipped.push({ nick: char.nick, reason: 'окно не найдено' });
+    } catch (error) {
+      skipped.push({ nick: char.nick, reason: macroErrorText(error) });
+    }
+  }
+  if (!others.length) blocking.push('В пати нет участников с доступными окнами, кроме ПЛ.');
+
+  const checks = [];
+  if (leader) {
+    for (const role of ['party', 'nick', 'invite']) {
+      if (!chosen[role]) continue;
+      try {
+        checks.push({ role, ok: true, point: await partyPointFor(leader, chosen[role]), nick: leader.nick });
+      } catch (error) {
+        const reason = macroErrorText(error);
+        checks.push({ role, ok: false, error: reason, nick: leader.nick });
+        blocking.push(`${roleNames[role]}: ${reason}`);
+      }
+    }
+  }
+  for (const member of others) {
+    for (const role of ['notify', 'accept']) {
+      if (!chosen[role]) continue;
+      try {
+        checks.push({ role, ok: true, point: await partyPointFor(member, chosen[role]), nick: member.nick });
+      } catch (error) {
+        const reason = macroErrorText(error);
+        checks.push({ role, ok: false, error: reason, nick: member.nick });
+        blocking.push(`${member.nick} · ${roleNames[role]}: ${reason}`);
+      }
+    }
+  }
+
+  return { party, leader, leaderId, others, skipped, chosen, checks, blocking };
+}
+
 export async function runPartyAssembly(partyId, setup = {}) {
   if (busy || paused || mirroring || mirrorPending || mirrorKeys || mirrorMouse)
     throw new Error('Завершите текущую команду, снимите паузу и выключите повтор.');
@@ -782,6 +872,8 @@ export async function runPartyAssembly(partyId, setup = {}) {
   }
 
   const stopRevisionBefore = stopRevision;
+  const startedAt = performance.now();
+  let invited = 0;
   busy = true;
   cancelled = false;
   notice = '';
@@ -850,13 +942,16 @@ export async function runPartyAssembly(partyId, setup = {}) {
       await wait(delayMs);
       await act(member, memberClick, { point: target.accept });
       await wait(delayMs);
+      invited += 1;
     }
     await checkpoint();
     await act(leader, 'focus').catch(() => {});
+    const elapsedMs = Math.round(performance.now() - startedAt);
     executionState = 'finished';
-    notice = `Пати «${party.name}»: приглашено ${others.length}.${
+    notice = `Пати «${party.name}»: приглашено ${invited} за ${(elapsedMs / 1000).toFixed(1)} с.${
       skipped.length ? ` Пропущены: ${skipped.map(item => item.nick).join(', ')}.` : ''
     }`;
+    return { invited, skipped, elapsedMs };
   } catch (error) {
     executionState = cancelled || stopRevision !== stopRevisionBefore ? 'stopped' : 'failed';
     notice = executionState === 'stopped' ? 'Сборка остановлена.' : `Сборка остановлена: ${macroErrorText(error)}`;

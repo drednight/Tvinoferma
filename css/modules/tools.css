@@ -2344,3 +2344,26 @@
   flex: 1;
   min-width: 0;
 }
+
+/* Проверка перед сборкой пати: окна, точки, пропущенные */
+.pa-preflight {
+  margin: 10px 0;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font-size: 0.8rem;
+}
+.pa-preflight ul {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.pa-preflight-bad {
+  color: var(--danger);
+}
+.pa-preflight-ok {
+  color: var(--success);
+}

@@ -14,7 +14,7 @@ import { escapeHtml } from '../../core/utils.js';
 import { persist } from '../../core/storage.js';
 import { openOverlay } from '../marathons/overlay.js';
 import { runningWindows } from '../launcher/runningWindows.js';
-import { config, runPartyAssembly, stop, pickPoint, configure } from './runtime.js';
+import { config, runPartyAssembly, stop, pickPoint, configure, snapshot, inspectPartyAssembly } from './runtime.js';
 import { partyAssemblyPlan, PARTY_POINT_NAMES } from './partyPlan.js';
 import { openKeyboardPicker } from './keyboardPicker.js';
 import { normalizeGameMacros } from './model.js';
@@ -110,6 +110,7 @@ export function openPartyAssemblyDialog(partyId) {
           : ''
       }
       ${pointsBlock}
+      <div class="pa-preflight" data-preflight hidden></div>
       <p class="muted">Кнопка «Задать» открывает прицел в игре. Названия уже готовы: «Пати: кнопка открытия», «Пати: поле ника», «Пати: отправить приглашение», «Пати: иконка !», «Пати: кнопка Да».</p>
       <label class="pa-delay">Горячая клавиша сборки:
         <input class="input" data-party-hotkey readonly value="${escapeHtml(cfg.partyHotkey || '')}" placeholder="не задана" />
@@ -139,6 +140,7 @@ export function openPartyAssemblyDialog(partyId) {
   ov.foot.innerHTML = `
     <button type="button" class="btn ghost" data-close>Закрыть</button>
     <button type="button" class="btn danger" data-stop disabled>Остановить</button>
+    <button type="button" class="btn secondary" data-check>🔎 Проверить</button>
     <button type="button" class="btn primary" data-run ${leader && others.length && points.length ? '' : 'disabled'}>Собрать пати</button>`;
   ov.foot.querySelector('[data-close]').onclick = () => ov.close();
 
@@ -218,9 +220,16 @@ export function openPartyAssemblyDialog(partyId) {
     }
     const input = q('[data-party-hotkey]');
     if (input) input.value = chord;
-    status.textContent = chord
-      ? `Горячая клавиша сборки: ${chord}. Она открывает это окно для пати «${party.name}».`
-      : 'Горячая клавиша сборки убрана.';
+    const macros = snapshot();
+    if (!chord) {
+      status.textContent = 'Горячая клавиша сборки убрана.';
+    } else if (!macros.hotkeysEnabled) {
+      status.textContent = `Клавиша ${chord} сохранена, но макросы и горячие клавиши выключены в настройках.`;
+    } else if (macros.hotkeyFailures.includes(chord)) {
+      status.textContent = `Клавиша ${chord} занята другой программой или игрой. Выберите другую.`;
+    } else {
+      status.textContent = `Горячая клавиша сборки: ${chord}. Она открывает это окно для пати «${party.name}».`;
+    }
   };
   q('[data-pick-party-hotkey]').onclick = () =>
     openKeyboardPicker({
@@ -233,13 +242,66 @@ export function openPartyAssemblyDialog(partyId) {
     void savePartyHotkey('');
   };
 
+  const readPoints = () =>
+    Object.fromEntries(ROLES.map(role => [role.id, String(q(`[data-role="${role.id}"]`)?.value || '')]));
+  const checkBtn = ov.foot.querySelector('[data-check]');
+  const preflight = q('[data-preflight]');
+  const renderPreflight = info => {
+    if (!preflight) return;
+    preflight.hidden = false;
+    const rows = [];
+    rows.push(`Окно ПЛ: <b>${info.leader ? escapeHtml(info.leader.nick) : 'не найдено'}</b>.`);
+    rows.push(
+      info.others.length
+        ? `Участники: <b>${info.others.length}</b> — ${info.others.map(member => escapeHtml(member.nick)).join(', ')}.`
+        : 'Участников с доступными окнами нет.'
+    );
+    if (info.skipped.length) {
+      rows.push(
+        `Пропущены: ${info.skipped.map(item => `${escapeHtml(item.nick)} (${escapeHtml(item.reason)})`).join(', ')}.`
+      );
+    }
+    const bad = info.checks.filter(check => !check.ok);
+    if (bad.length) {
+      rows.push(
+        `Точки не подходят: ${bad
+          .map(check => `${escapeHtml(check.nick)} · ${escapeHtml(check.role)}: ${escapeHtml(check.error)}`)
+          .join('; ')}.`
+      );
+    } else if (info.checks.length) {
+      rows.push(`Точки проверены для ${info.checks.length} окон и ролей.`);
+    }
+    if (info.blocking.length) {
+      rows.push(
+        `<span class="pa-preflight-bad">Запуск заблокирован: ${info.blocking.map(escapeHtml).join('; ')}.</span>`
+      );
+    } else {
+      rows.push('<span class="pa-preflight-ok">Проверка пройдена: можно собирать пати.</span>');
+    }
+    preflight.innerHTML = `<ul>${rows.map(row => `<li>${row}</li>`).join('')}</ul>`;
+    runBtn.disabled = info.blocking.length > 0 || running;
+  };
+  checkBtn.onclick = async () => {
+    if (running || checkBtn.disabled) return;
+    checkBtn.disabled = true;
+    if (preflight) preflight.hidden = true;
+    status.textContent = 'Проверяем окна и точки…';
+    try {
+      const info = await inspectPartyAssembly(party.id, { points: readPoints() });
+      renderPreflight(info);
+      status.textContent = info.blocking.length ? 'Проверка нашла блокирующие причины.' : 'Проверка пройдена.';
+    } catch (error) {
+      status.textContent = error?.message || String(error);
+    } finally {
+      checkBtn.disabled = false;
+    }
+  };
+
   runBtn.onclick = async () => {
     if (running) return;
     try {
       if (!q('[data-consent]').checked) throw new Error('Подтвердите разрешение на клики и ввод текста.');
-      const chosen = Object.fromEntries(
-        ROLES.map(role => [role.id, String(q(`[data-role="${role.id}"]`)?.value || '')])
-      );
+      const chosen = readPoints();
       const missing = ROLES.filter(role => !chosen[role.id]);
       if (missing.length) throw new Error(`Не выбраны точки: ${missing.map(role => role.label).join(', ')}.`);
       const delayMs = Number(q('[data-delay]').value) || 1200;
@@ -252,8 +314,12 @@ export function openPartyAssemblyDialog(partyId) {
       status.textContent = background
         ? 'Сборка идёт. Клики у получателей отправляются в фоне; окно ПЛ остаётся активным.'
         : 'Сборка идёт. Не трогайте мышь и клавиатуру; окна будут переключаться.';
-      await runPartyAssembly(party.id, { points: chosen, delayMs, background, reopenParty });
-      status.textContent = `Готово: приглашено ${others.length}. Проверьте состав в игре.`;
+      const result = await runPartyAssembly(party.id, { points: chosen, delayMs, background, reopenParty });
+      status.textContent = `Готово: приглашено ${result?.invited ?? others.length} за ${(
+        (result?.elapsedMs ?? 0) / 1000
+      ).toFixed(1)} с.${
+        result?.skipped?.length ? ` Пропущены: ${result.skipped.map(item => item.nick).join(', ')}.` : ''
+      } Проверьте состав в игре.`;
     } catch (error) {
       status.textContent = error?.message || String(error);
     } finally {

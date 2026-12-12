@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, beforeAll, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fixture, parseSitePage } from './helpers/pageScript.js';
 import { parseNewsHtml } from '../js/modules/marathons/newsParser.js';
@@ -106,7 +106,14 @@ describe('объединение новости и страницы отмето
   });
   let merged;
   beforeAll(() => {
-    merged = mergeSiteAndNews({ news: newsRaw, site: siteRaw() });
+    // Фикстура — марафон 2026 года. Без заморозки в декабре 2026 страница отметок
+    // получает 2027 год, и тест начинает честно предупреждать о расхождении сроков.
+    vi.useFakeTimers({ now: new Date('2026-05-29T12:00:00+03:00') });
+    try {
+      merged = mergeSiteAndNews({ news: newsRaw, site: siteRaw() });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('только один источник — отдаётся как есть', () => {

@@ -911,6 +911,9 @@ mod win {
             if IsWindow(h) == 0 {
                 return Err("Окно игры не найдено".into());
             }
+            if IsIconic(h) != 0 {
+                return Err("Окно свёрнуто — разверните его для превью".into());
+            }
             if IsHungAppWindow(h) != 0 {
                 return Err("Окно игры не отвечает".into());
             }
