@@ -12,6 +12,8 @@
     "tauri": "tauri",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:fast": "vitest run --exclude \"tests/cloudInitialSetup*.integration.test.js\"",
+    "test:cloud": "vitest run \"tests/cloudInitialSetup*.integration.test.js\"",
     "test:coverage": "vitest run --coverage",
     "version:bump": "node scripts/bump-version.mjs",
     "docs:api-examples": "node scripts/build-external-api-examples.mjs",
