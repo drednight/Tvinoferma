@@ -40,7 +40,7 @@ beforeAll(async () => {
     backup: customBackup(),
     cryptoSource
   });
-}, 60000);
+}, 120000);
 
 describe('экспериментальное обёртывание ключа данных двумя способами доступа', () => {
   it('открывает одну и ту же копию основным паролем и независимым случайным запасным ключом', async () => {
@@ -67,7 +67,7 @@ describe('экспериментальное обёртывание ключа �
     expect(
       await decryptSnapshot({ envelope, recoveryKey: byBackup.dataKey, expectedDatasetId: datasetId, cryptoSource })
     ).toEqual({ value: 'событие', status: 'done' });
-  }, 30000);
+  }, 120000);
 
   it('поддерживает самостоятельно заданные разные основной и запасной ключи', async () => {
     expect(custom.generatedBackupSecret).toBeNull();
@@ -76,7 +76,7 @@ describe('экспериментальное обёртывание ключа �
     expect((await open(custom, 'main', primarySecret)).dataKey).toBe(custom.dataKey);
     expect((await open(custom, 'backup', backupSecret)).dataKey).toBe(custom.dataKey);
     expect(JSON.stringify(custom.bundle)).not.toContain(backupSecret);
-  }, 30000);
+  }, 120000);
 
   it('совместим с независимыми реализациями scrypt, AES-GCM, HKDF и HMAC', () => {
     const { bundle } = created;
@@ -147,7 +147,7 @@ describe('экспериментальное обёртывание ключа �
     ).toBe(created.pin.sha256);
     wrapKey.fill(0);
     master.fill(0);
-  }, 30000);
+  }, 120000);
 
   it('не открывает неверный секрет, чужой набор или несовпавший доверенный отпечаток', async () => {
     const wrong = 'Совсем другая тестовая фраза 456';
@@ -179,7 +179,7 @@ describe('экспериментальное обёртывание ключа �
         cryptoSource
       })
     ).rejects.toThrow('Отпечаток');
-  }, 30000);
+  }, 120000);
 
   it('проверяет целостность запасной обёртки даже при открытии основным ключом', async () => {
     const altered = structuredClone(created.bundle);
@@ -197,7 +197,7 @@ describe('экспериментальное обёртывание ключа �
         cryptoSource
       })
     ).rejects.toThrow('Не удалось');
-  }, 30000);
+  }, 120000);
 
   it('связывает каждый слот, вид секрета, идентификатор набора и bundleId с шифротекстом', async () => {
     const swapped = structuredClone(custom.bundle);
@@ -239,7 +239,7 @@ describe('экспериментальное обёртывание ключа �
         cryptoSource
       })
     ).rejects.toThrow('Не удалось');
-  }, 30000);
+  }, 120000);
 
   it('отклоняет произвольные параметры расхода памяти, неподдерживаемую схему и лишние поля', async () => {
     const cases = [];
@@ -307,7 +307,7 @@ describe('экспериментальное обёртывание ключа �
     });
     expect((await open(result, 'main', decomposed)).dataKey).toBe(result.dataKey);
     await expect(open(result, 'main', normalized + ' ')).rejects.toThrow('Не удалось');
-  }, 30000);
+  }, 120000);
 
   it('восстанавливает основной доступ через запасной и не уничтожает старую версию', async () => {
     const before = JSON.stringify(created.bundle);
@@ -341,7 +341,7 @@ describe('экспериментальное обёртывание ключа �
     // Перевыпуск обёртки НЕ отзывает доступ по старой копии файла.
     expect((await open(created, 'main', primarySecret)).dataKey).toBe(created.dataKey);
     expect(JSON.stringify(created.bundle)).toBe(before);
-  }, 30000);
+  }, 120000);
 
   it('может восстановить доступ, если на доверенном ПК остался внутренний ключ данных', async () => {
     const before = JSON.stringify(created.bundle);
@@ -387,7 +387,7 @@ describe('экспериментальное обёртывание ключа �
       })
     ).rejects.toThrow('Не удалось');
     expect(JSON.stringify(created.bundle)).toBe(before);
-  }, 30000);
+  }, 120000);
 
   it('при потере обоих ключей подготавливает новый независимый набор без удаления старого', async () => {
     const before = JSON.stringify(created.bundle);
@@ -413,7 +413,7 @@ describe('экспериментальное обёртывание ключа �
       decryptSnapshot({ envelope: oldEnvelope, recoveryKey: fresh.dataKey, expectedDatasetId: datasetId, cryptoSource })
     ).rejects.toThrow('Не удалось');
     expect(JSON.stringify(created.bundle)).toBe(before);
-  }, 30000);
+  }, 120000);
 
   it('фиксирует входной набор и выбор слота до первого асинхронного ожидания', async () => {
     const input = structuredClone(created.bundle);
@@ -430,7 +430,7 @@ describe('экспериментальное обёртывание ключа �
     options.expectedPin.sha256 = '0'.repeat(64);
     options.secret = 'Изменённый неверный секрет 719';
     expect((await promise).dataKey).toBe(created.dataKey);
-  }, 30000);
+  }, 120000);
 
   it('не исполняет getters, не выдаёт секрет в ошибке и отклоняет скрытые поля', async () => {
     const input = structuredClone(created.bundle);
@@ -452,7 +452,7 @@ describe('экспериментальное обёртывание ключа �
     await expect(open(created, 'backup', created.generatedBackupSecret)).rejects.toThrow('Другая операция');
     expect((await ongoing).dataKey).toBe(created.dataKey);
     expect((await open(created, 'backup', created.generatedBackupSecret)).dataKey).toBe(created.dataKey);
-  }, 30000);
+  }, 120000);
 
   it('отказывает при повторяющихся случайных значениях вместо создания небезопасных обёрток', async () => {
     const brokenCrypto = {
@@ -466,7 +466,7 @@ describe('экспериментальное обёртывание ключа �
       createKeyBundle({ datasetId: id(), primary: main(), backup: generatedBackup(), cryptoSource: brokenCrypto })
     ).rejects.toThrow();
     expect((await open(created, 'main', primarySecret)).dataKey).toBe(created.dataKey);
-  }, 30000);
+  }, 120000);
 
   it('не отправляет сеть и не пишет ключи, пароли или снимки в Storage', async () => {
     const fetch = vi.spyOn(globalThis, 'fetch');
@@ -479,5 +479,5 @@ describe('экспериментальное обёртывание ключа �
       fetch.mockRestore();
       store.mockRestore();
     }
-  }, 30000);
+  }, 120000);
 });

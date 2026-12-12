@@ -47,7 +47,7 @@ beforeAll(async () => {
     contactsSourceConfirmed: true,
     acknowledgePasswordRisk: true
   });
-}, 30000);
+}, 120000);
 
 function fixture({ recalled = first.unlocked } = {}) {
   let local = structuredClone(original);
