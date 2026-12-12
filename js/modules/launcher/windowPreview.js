@@ -11,16 +11,19 @@ import { toast } from '../../core/ui.js';
 
 export function openWindowPreview() {
   const urls = new Set();
+  let liveTimer = null;
   const ov = openOverlay({
     title: '🖼 Превью окон игры',
     wide: true,
     onClose: () => {
+      if (liveTimer) clearInterval(liveTimer);
+      liveTimer = null;
       urls.forEach(url => URL.revokeObjectURL(url));
       urls.clear();
     }
   });
   ov.body.innerHTML = `<p class="muted" data-wp-status>Готовим снимки…</p><div class="wp-grid" data-wp-grid></div>`;
-  ov.foot.innerHTML = `<button type="button" class="btn ghost" data-wp-refresh>🔄 Обновить снимки</button><button type="button" class="btn" data-wp-close>Закрыть</button>`;
+  ov.foot.innerHTML = `<button type="button" class="btn ghost" data-wp-live>⏱ Автообновление: выкл</button><button type="button" class="btn ghost" data-wp-refresh>🔄 Обновить снимки</button><button type="button" class="btn" data-wp-close>Закрыть</button>`;
   const status = ov.body.querySelector('[data-wp-status]');
   const grid = ov.body.querySelector('[data-wp-grid]');
   let busy = false;
@@ -66,6 +69,20 @@ export function openWindowPreview() {
   ov.foot.querySelector('[data-wp-close]').onclick = () => ov.close();
   ov.foot.querySelector('[data-wp-refresh]').onclick = () => {
     void load().catch(error => toast(String(error?.message || error), 'error'));
+  };
+  const liveButton = ov.foot.querySelector('[data-wp-live]');
+  liveButton.onclick = () => {
+    if (liveTimer) {
+      clearInterval(liveTimer);
+      liveTimer = null;
+      liveButton.textContent = '⏱ Автообновление: выкл';
+      return;
+    }
+    liveButton.textContent = '⏱ Автообновление: каждые 5 с';
+    void load().catch(error => toast(String(error?.message || error), 'error'));
+    liveTimer = setInterval(() => {
+      void load().catch(error => toast(String(error?.message || error), 'error'));
+    }, 5000);
   };
   void load().catch(error => {
     status.textContent = String(error?.message || error);
