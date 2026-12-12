@@ -1898,3 +1898,56 @@ it('keeps a composite hotkey blocked outside a recognized foreground game even w
   expect(runtime.snapshot().notice).toContain('Горячая команда пропущена');
   await runtime.disableKeyboardMirror();
 });
+
+describe('проверка сборки пати', () => {
+  const points = [
+    { id: 'p1', name: 'Пати: кнопка открытия', uiScale: 'Ручная', x: 10, y: 10, width: 1920, height: 1080, dpi: 96 },
+    { id: 'p2', name: 'Пати: поле ника', uiScale: 'Ручная', x: 20, y: 20, width: 1920, height: 1080, dpi: 96 },
+    {
+      id: 'p3',
+      name: 'Пати: отправить приглашение',
+      uiScale: 'Ручная',
+      x: 30,
+      y: 30,
+      width: 1920,
+      height: 1080,
+      dpi: 96
+    },
+    { id: 'p4', name: 'Пати: иконка !', uiScale: 'Ручная', x: 40, y: 40, width: 1920, height: 1080, dpi: 96 },
+    { id: 'p5', name: 'Пати: кнопка Да', uiScale: 'Ручная', x: 50, y: 50, width: 1920, height: 1080, dpi: 96 }
+  ];
+
+  it('показывает участников и проверяет точки, не нажимая в игре', async () => {
+    state.parties = [{ id: 'p', name: 'Пати' }];
+    state.characters = [
+      { id: 'a', nick: 'Alpha', class: 'Жрец', partyIds: ['p'] },
+      { id: 'b', nick: 'Beta', class: 'Воин', partyIds: ['p'] }
+    ];
+    state.settings.gameMacros.points = points;
+    const beta = { ...client, pid: 20, hwnd: 200, startedAt: 2000, title: 'Beta — Воин' };
+    invoke.mockImplementation(async (command, args) => {
+      if (command === 'launcher_running_details') return [client, beta];
+      if (command === 'game_macro_action' && args.action === 'client-info')
+        return { width: 1920, height: 1080, dpi: 96 };
+      return null;
+    });
+    const info = await runtime.inspectPartyAssembly('p', {
+      points: { party: 'p1', nick: 'p2', invite: 'p3', notify: 'p4', accept: 'p5' }
+    });
+    expect(info.blocking).toEqual([]);
+    expect(info.leader.nick).toBe('Alpha');
+    expect(info.others.map(row => row.nick)).toEqual(['Beta']);
+    expect(info.checks).toHaveLength(5);
+    expect(
+      invoke.mock.calls.some(
+        ([command, args]) => command === 'game_macro_action' && ['focus', 'click', 'text', 'key'].includes(args?.action)
+      )
+    ).toBe(false);
+  });
+
+  it('без выбранных точек перечисляет блокирующие причины', async () => {
+    state.parties = [{ id: 'p', name: 'Пати' }];
+    const info = await runtime.inspectPartyAssembly('p', { points: {} });
+    expect(info.blocking.join(' ')).toContain('Не выбрана точка');
+  });
+});
