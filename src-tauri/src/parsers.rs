@@ -189,6 +189,9 @@ fn validate_selectors(json: &str) -> Result<(serde_json::Value, u64), String> {
             .get(key)
             .and_then(serde_json::Value::as_object)
             .ok_or_else(|| format!("Селекторы: нет раздела {key}"))?;
+        if map.is_empty() {
+            return Err(format!("Селекторы: пустой раздел {key}"));
+        }
         for (name, item) in map {
             if name.is_empty() || name.len() > 160 || name.starts_with("__") {
                 return Err(format!("Селекторы: недопустимое имя {name}"));
@@ -285,16 +288,13 @@ pub fn parser_selectors_info(app: AppHandle) -> Result<SelectorsInfo, String> {
     selectors_info(&app)
 }
 
-/// Обновить селекторы из GitHub. Разрешены только GitHub-адреса; содержимое проверяется
-/// по формату, размеру и структуре. Это данные, а не код: в страницу подставляются
-/// только строки-селекторы.
-#[tauri::command]
-pub async fn parser_selectors_fetch(
-    app: AppHandle,
-    url: Option<String>,
-) -> Result<SelectorsInfo, String> {
-    let raw = url.unwrap_or_else(|| SELECTORS_DEFAULT_URL.to_string());
-    let parsed = Url::parse(&raw).map_err(|_| "Некорректный адрес селекторов")?;
+/// Разрешённый источник селекторов: только GitHub по HTTPS.
+///
+/// Проверяется именно разобранный `host`, а не подстрока в строке: `github.com@evil.tld`,
+/// `raw.githubusercontent.com.evil.tld` и обычный `http://` должны отвергаться, даже если
+/// адрес выглядит похоже.
+fn selectors_source_url(raw: &str) -> Result<Url, String> {
+    let parsed = Url::parse(raw).map_err(|_| "Некорректный адрес селекторов")?;
     if parsed.scheme() != "https"
         || !matches!(
             parsed.host_str(),
@@ -303,6 +303,33 @@ pub async fn parser_selectors_fetch(
     {
         return Err("Селекторы можно обновлять только с GitHub по HTTPS".into());
     }
+    Ok(parsed)
+}
+
+/// Версия встроенного файла: обновление не может откатить селекторы ниже неё.
+fn builtin_selectors_version() -> Result<u64, String> {
+    validate_selectors(SELECTORS_JSON).map(|(_, version)| version)
+}
+
+/// Обновление принимается, только если его версия не ниже встроенной.
+fn check_selectors_version(candidate: u64, builtin: u64) -> Result<(), String> {
+    if candidate < builtin {
+        return Err("Версия селекторов ниже встроенной: обновление отменено".into());
+    }
+    Ok(())
+}
+
+/// Обновить селекторы из GitHub. Разрешены только GitHub-адреса; содержимое проверяется
+/// по формату, размеру и структуре. Это данные, а не код: в страницу подставляются
+/// только строки-селекторы. Версия ниже встроенной не принимается — иначе старый файл
+/// мог бы молча откатить рабочие селекторы.
+#[tauri::command]
+pub async fn parser_selectors_fetch(
+    app: AppHandle,
+    url: Option<String>,
+) -> Result<SelectorsInfo, String> {
+    let raw = url.unwrap_or_else(|| SELECTORS_DEFAULT_URL.to_string());
+    let parsed = selectors_source_url(&raw)?;
     let _ = rustls::crypto::ring::default_provider().install_default();
     let client = reqwest::Client::builder()
         .user_agent(concat!("Tvinoferma/", env!("CARGO_PKG_VERSION")))
@@ -338,7 +365,8 @@ pub async fn parser_selectors_fetch(
         return Err("Файл селекторов слишком большой".into());
     }
     let json = String::from_utf8(bytes.to_vec()).map_err(|_| "Селекторы: не UTF-8")?;
-    let (_, _) = validate_selectors(&json)?;
+    let (_, version) = validate_selectors(&json)?;
+    check_selectors_version(version, builtin_selectors_version()?)?;
     write_selectors_file(&app, &json)?;
     if let Ok(mut value) = selectors_override().lock() {
         *value = Some(json);
@@ -580,9 +608,68 @@ pub async fn eval_and_wait(
 #[cfg(test)]
 mod tests {
     use super::{
-        is_ready, read_hash_payload, soft_timeout_result, with_common, SELECTORS_JSON,
+        builtin_selectors_version, check_selectors_version, is_ready, read_hash_payload,
+        selectors_source_url, soft_timeout_result, validate_selectors, with_common, SELECTORS_JSON,
         SELECTORS_MARKER,
     };
+
+    const MINIMAL_SELECTORS: &str = r##"{
+        "version": 1,
+        "selectors": {"a": ["#a"]},
+        "texts": {"b": "текст"},
+        "regex": {"c": "^x$"}
+    }"##;
+
+    #[test]
+    fn selectors_validation_rejects_broken_files() {
+        assert!(validate_selectors(MINIMAL_SELECTORS).is_ok());
+        assert!(validate_selectors("не json").is_err());
+        assert!(validate_selectors("[]").is_err());
+        assert!(validate_selectors(r#"{"selectors":{},"texts":{},"regex":{}}"#).is_err());
+        assert!(validate_selectors(
+            r#"{"version":1,"selectors":{},"texts":{},"regex":{}}"#
+        )
+        .is_err());
+        assert!(validate_selectors(
+            r#"{"version":1,"selectors":{"a":1},"texts":{"b":"x"},"regex":{"c":"x"}}"#
+        )
+        .is_err());
+        assert!(validate_selectors(
+            r#"{"version":1,"selectors":{"a":["x",2]},"texts":{"b":"x"},"regex":{"c":"x"}}"#
+        )
+        .is_err());
+        assert!(validate_selectors(
+            r#"{"version":1,"selectors":{"__x":["a"]},"texts":{"b":"x"},"regex":{"c":"x"}}"#
+        )
+        .is_err());
+        assert!(validate_selectors(&format!("{MINIMAL_SELECTORS} ")).is_ok());
+        assert!(validate_selectors(&" ".repeat(super::SELECTORS_MAX_BYTES + 1)).is_err());
+    }
+
+    #[test]
+    fn selectors_update_accepts_only_github_https() {
+        assert!(selectors_source_url("https://raw.githubusercontent.com/drednight/Tvinoferma/main/parser-selectors.json").is_ok());
+        assert!(selectors_source_url("https://github.com/drednight/Tvinoferma").is_ok());
+        assert!(selectors_source_url("http://raw.githubusercontent.com/a/b").is_err());
+        assert!(selectors_source_url("https://raw.githubusercontent.com.evil.tld/a/b").is_err());
+        assert!(selectors_source_url("https://github.com@evil.tld/a/b").is_err());
+        assert!(selectors_source_url("https://example.com/a/b").is_err());
+        assert!(selectors_source_url("не адрес").is_err());
+    }
+
+    #[test]
+    fn builtin_version_is_positive_and_matches_file() {
+        let (_, version) = validate_selectors(SELECTORS_JSON).expect("встроенные селекторы верны");
+        assert_eq!(builtin_selectors_version().unwrap(), version);
+        assert!(version >= 1);
+    }
+
+    #[test]
+    fn selectors_update_cannot_roll_back_below_builtin() {
+        assert!(check_selectors_version(2, 1).is_ok());
+        assert!(check_selectors_version(1, 1).is_ok());
+        assert!(check_selectors_version(0, 1).is_err());
+    }
 
     #[test]
     fn ready_state_read_from_hash() {

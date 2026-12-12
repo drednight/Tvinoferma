@@ -3,6 +3,10 @@ import { beforeEach, describe, expect, it as baseIt, vi } from 'vitest';
 import { createHash, webcrypto } from 'node:crypto';
 
 const it = baseIt;
+// Эти наборы намеренно выполняют настоящий scrypt/AES-GCM. Когда Vitest запускает
+// несколько таких файлов сразу, общий threadpool перегружен, и один тест может идти
+// дольше общего лимита 30 с. Это не зависание: даём тяжёлым наборам отдельный запас.
+vi.setConfig({ testTimeout: 120000, hookTimeout: 120000 });
 const STORAGE_KEY = 'tvinoferma_state_v1';
 const clientIds = {
   google: '123456789-fake_client.apps.googleusercontent.com',
