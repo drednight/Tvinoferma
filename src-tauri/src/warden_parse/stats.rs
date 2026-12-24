@@ -129,29 +129,42 @@ fn launch_snapshot(snaps: &[Snapshot]) -> Option<SelfStats> {
     Some(last.stats.clone())
 }
 
-/// Насколько снимок похож на бафнутый относительно стартового: бафы обычно
-/// поднимают сразу несколько общих показателей (HP, MP, крит, дух, уклонение),
-/// а не только ПА/ПЗ/атаку/защиту от смены сета.
+/// Заметный рост значения относительно стартового снимка: больше чем на 2%
+/// (но не меньше чем на единицу), чтобы не считать шумом округление.
+fn increased(value: u32, baseline: u32) -> bool {
+    value > baseline.saturating_add((baseline / 50).max(1))
+}
+
+/// Насколько снимок похож на бафнутый относительно стартового: баф обычно
+/// поднимает сразу несколько характеристик. Учитываем все показатели из
+/// `SelfStats`, кроме уровня: он меняется от прокачки, а не от бафа.
 fn buff_score(stats: &SelfStats, base: &SelfStats) -> u8 {
     let mut score = 0u8;
-    let grew = |value: u32, baseline: u32, divisor: u32| {
-        value > baseline.saturating_add((baseline / divisor).max(1))
+    let mut check = |value: u32, baseline: u32| {
+        if increased(value, baseline) {
+            score += 1;
+        }
     };
-    if grew(stats.hp, base.hp, 50) {
-        score += 1;
-    }
-    if grew(stats.mp, base.mp, 50) {
-        score += 1;
-    }
-    if stats.crit_chance > base.crit_chance.saturating_add(1) {
-        score += 1;
-    }
-    if grew(stats.morale, base.morale, 50) {
-        score += 1;
-    }
-    if grew(stats.evasion, base.evasion, 50) {
-        score += 1;
-    }
+    check(stats.endurance, base.endurance);
+    check(stats.intelligence, base.intelligence);
+    check(stats.strength, base.strength);
+    check(stats.agility, base.agility);
+    check(stats.hp, base.hp);
+    check(stats.mp, base.mp);
+    check(stats.level_bonus, base.level_bonus);
+    check(stats.phys_attack, base.phys_attack);
+    check(stats.phys_defense, base.phys_defense);
+    check(stats.mag_attack, base.mag_attack);
+    check(stats.crit_chance, base.crit_chance);
+    check(stats.evasion, base.evasion);
+    check(stats.accuracy, base.accuracy);
+    check(stats.pa, base.pa);
+    check(stats.pz, base.pz);
+    check(stats.morale, base.morale);
+    check(stats.phys_penetration, base.phys_penetration);
+    check(stats.mag_penetration, base.mag_penetration);
+    check(stats.pve_pa, base.pve_pa);
+    check(stats.pve_pz, base.pve_pz);
     score
 }
 
@@ -228,6 +241,10 @@ mod tests {
         put(&mut fields, 192, evasion);
         put(&mut fields, 392, 72);
         fields
+    }
+
+    fn set_field(fields: &mut [u8], off: usize, value: u32) {
+        fields[2 + off..2 + off + 4].copy_from_slice(&value.to_le_bytes());
     }
 
     fn push_snapshot(s2c: &mut Vec<u8>, fields: &[u8], offset: usize) -> Pkt {
@@ -331,5 +348,27 @@ mod tests {
         assert_eq!(sets.pa.pa, 700);
         assert_eq!(sets.pa.phys_attack, 120000);
         assert_eq!(sets.pz.pz, 650);
+    }
+
+    #[test]
+    fn rejects_buffed_snapshot_by_other_tracked_stats() {
+        let base_fields = fields_with(50000, 500, 400, 50, 5000, 5000, 100000);
+        // HP/MP/крит/дух/уклонение не изменились, но выросли ПА, ПЗ,
+        // маг. атака, меткость и выносливость — это тоже признаки бафа.
+        let mut buffed_fields = fields_with(50000, 700, 650, 50, 5000, 5000, 100000);
+        set_field(&mut buffed_fields, 48, 200);
+        set_field(&mut buffed_fields, 100, 50000);
+        set_field(&mut buffed_fields, 160, 30000);
+        set_field(&mut buffed_fields, 164, 40000);
+        let mut s2c = Vec::new();
+        let packets = vec![
+            push_snapshot(&mut s2c, &base_fields, 0),
+            push_snapshot(&mut s2c, &buffed_fields, 400_000),
+        ];
+        let (base, sets) = extract_full(&s2c, &packets);
+        assert_eq!(base.expect("база").hp, 50000);
+        let sets = sets.expect("сеты");
+        assert_eq!(sets.pa.pa, 500, "бафнутый ПА не должен попадать в сет");
+        assert_eq!(sets.pz.pz, 400, "бафнутый ПЗ не должен попадать в сет");
     }
 }
