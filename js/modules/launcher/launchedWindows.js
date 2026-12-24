@@ -85,6 +85,37 @@ export function forgetLaunched(pid) {
   }
 }
 
+/** Все известные привязки PID → id персонажа (для сопоставления с разбором Warden). */
+export function launchedOwners() {
+  const all = readAll();
+  const out = {};
+  for (const [pid, rec] of Object.entries(all)) {
+    if (rec?.charId) out[String(pid)] = String(rec.charId);
+  }
+  return out;
+}
+
+/** После смены id персонажа переносит привязки его окон на новый id. */
+export function renameLaunchedCharacter(oldId, newId) {
+  const from = String(oldId || '');
+  const to = String(newId || '');
+  if (!from || !to || from === to) return;
+  const all = readAll();
+  let changed = false;
+  for (const rec of Object.values(all)) {
+    if (!rec || typeof rec !== 'object') continue;
+    if (rec.charId === from) {
+      rec.charId = to;
+      changed = true;
+    }
+    if (rec.launchCharId === from) {
+      rec.launchCharId = to;
+      changed = true;
+    }
+  }
+  if (changed) writeAll(all);
+}
+
 /**
  * Кому принадлежат окна по памяти запусков.
  *

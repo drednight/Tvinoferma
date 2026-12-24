@@ -35,6 +35,12 @@ export async function beginAutoCapture() {
   if (!autoCaptureAllowed() || !isTauri()) return false;
   try {
     await warden.wardenAutoCaptureBegin();
+    try {
+      const { ensureWardenLiveSync } = await import('./liveSync.js');
+      ensureWardenLiveSync();
+    } catch {
+      /* слежение за сводкой не должно мешать запуску игры */
+    }
     return true;
   } catch (error) {
     warnOnce(error);

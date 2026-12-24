@@ -38,6 +38,25 @@ export async function setWardenAutoCapture(enabled) {
   return next;
 }
 
+export function wardenSyncOptions() {
+  const w = wardenSettings();
+  return {
+    syncPasses: w.syncPasses !== false,
+    syncNick: w.syncNick === true
+  };
+}
+
+export async function setWardenSyncOptions(patch = {}) {
+  const current = wardenSyncOptions();
+  const next = {
+    syncPasses: patch.syncPasses === undefined ? current.syncPasses : patch.syncPasses === true,
+    syncNick: patch.syncNick === undefined ? current.syncNick : patch.syncNick === true
+  };
+  state.settings.warden = { ...wardenSettings(), ...next };
+  await persist();
+  return next;
+}
+
 export async function activateWarden() {
   return setWardenEnabled(true);
 }

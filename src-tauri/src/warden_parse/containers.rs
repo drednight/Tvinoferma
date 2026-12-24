@@ -262,12 +262,24 @@ pub fn extract(s2c: &[u8], packets: &[Pkt]) -> Vec<Entry> {
         let data_len =
             u32::from_le_bytes([payload[4], payload[5], payload[6], payload[7]]) as usize;
         let count = u32::from_le_bytes([payload[8], payload[9], payload[10], payload[11]]) as usize;
-        if data_len + 8 != plen || capacity == 0 || count == 0 {
+        if data_len + 8 != plen || capacity == 0 {
+            continue;
+        }
+        if count == 0 {
+            // Полный снимок пустого контейнера: старые слоты этого вида больше не заняты.
+            latest.retain(|&(entry_kind, _), _| entry_kind != kind);
             continue;
         }
         let data = &payload[12..];
         let base = p.body + q + 12;
-        for c in extract_payload(data, capacity, count) {
+        let records = extract_payload(data, capacity, count);
+        if records.len() == count {
+            // Команда 43 присылает состояние контейнера целиком: слоты, которых
+            // больше нет в новом снимке (например, израсходованные самоцветы),
+            // должны исчезнуть из последнего результата.
+            latest.retain(|&(entry_kind, _), _| entry_kind != kind);
+        }
+        for c in records {
             let entry = Entry {
                 kind,
                 slot: c.slot,
@@ -545,5 +557,26 @@ mod tests {
         assert_eq!(tables[0].name, "склад_ресурсов");
         assert_eq!(tables[0].rows.len(), 1);
         assert_eq!(tables[0].rows[0].cells[3].text, "7");
+    }
+
+    #[test]
+    fn full_snapshot_removes_consumed_items() {
+        let mut s2c = Vec::new();
+        let first = payload(
+            0,
+            96,
+            &[
+                record(1, 50410, 0, 0x4013, 5, 0),
+                record(2, 54687, 0, 0x4013, 3, 0),
+            ],
+            &[],
+        );
+        let second = payload(0, 96, &[record(2, 54687, 0, 0x4013, 1, 0)], &[]);
+        let p1 = packet(&mut s2c, &first);
+        let p2 = packet(&mut s2c, &second);
+        let entries = extract(&s2c, &[p1, p2]);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].slot, 2);
+        assert_eq!(entries[0].count, 1);
     }
 }

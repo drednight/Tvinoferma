@@ -17,6 +17,7 @@ pub const GEM_ARMOR: u32 = 70020;
 pub struct GemSnapshot {
     pub character_id: u32,
     pub character: String,
+    pub pid: Option<u32>,
     pub session: String,
     pub started: i64,
     pub has_inventory: bool,
@@ -83,6 +84,24 @@ fn stream_paths(dir: &Path) -> Vec<(usize, PathBuf)> {
         .map(|(_, idx, path)| (idx, path))
         .collect();
     out.sort_by_key(|(idx, _)| *idx);
+    out
+}
+
+fn stream_pids(dir: &Path) -> BTreeMap<usize, u32> {
+    let text = std::fs::read_to_string(dir.join("расшифровка").join("stream_pids.txt"))
+        .unwrap_or_default();
+    let mut out = BTreeMap::new();
+    for line in text.lines() {
+        let mut parts = line.split_whitespace();
+        let (Some(idx), Some(pid)) = (parts.next(), parts.next()) else {
+            continue;
+        };
+        if let (Ok(idx), Ok(pid)) = (idx.parse::<usize>(), pid.parse::<u32>()) {
+            if pid != 0 {
+                out.insert(idx, pid);
+            }
+        }
+    }
     out
 }
 
@@ -167,6 +186,7 @@ pub fn scan_dir(dir: &Path) -> Vec<GemSnapshot> {
     let session = name;
     let streams = stream_paths(dir);
     let stream_count = streams.len();
+    let pids = stream_pids(dir);
     let mut per_char: BTreeMap<u32, GemSnapshot> = BTreeMap::new();
     for (idx, path) in streams {
         let Ok(data) = std::fs::read(&path) else {
@@ -193,6 +213,7 @@ pub fn scan_dir(dir: &Path) -> Vec<GemSnapshot> {
         let snap = GemSnapshot {
             character_id: observer,
             character,
+            pid: pids.get(&idx).copied(),
             session: label,
             started,
             has_inventory,

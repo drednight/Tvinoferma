@@ -703,6 +703,8 @@ export async function launchCharacters(characters, opts = {}, deps = {}) {
       onDone: (entry, done, total) => {
         if (entry.result?.cancelled) return;
         const { character } = entry.item;
+        const launchedPid = entry.result?.info?.clientPid ? Number(entry.result.info.clientPid) : 0;
+        if (!entry.error && launchedPid > 0) rememberLaunched(launchedPid, character.id);
         onDone?.(
           {
             id: character.id,

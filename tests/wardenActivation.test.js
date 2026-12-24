@@ -12,19 +12,39 @@ const page = readFileSync('js/modules/warden/page.js', 'utf8');
 
 describe('Warden: скрытая активация через пробный промокод', () => {
   it('по умолчанию страница Warden выключена и сохраняется после нормализации', () => {
-    expect(DEFAULT_SETTINGS.warden).toEqual({ enabled: false, autoCapture: false });
-    expect(normalizeState({}).settings.warden).toEqual({ enabled: false, autoCapture: false });
+    expect(DEFAULT_SETTINGS.warden).toEqual({
+      enabled: false,
+      autoCapture: false,
+      syncPasses: true,
+      syncNick: false
+    });
+    expect(normalizeState({}).settings.warden).toEqual({
+      enabled: false,
+      autoCapture: false,
+      syncPasses: true,
+      syncNick: false
+    });
     expect(normalizeState({ settings: { warden: { enabled: true } } }).settings.warden).toEqual({
       enabled: true,
-      autoCapture: false
+      autoCapture: false,
+      syncPasses: true,
+      syncNick: false
     });
-    expect(normalizeState({ settings: { warden: { enabled: true, autoCapture: true } } }).settings.warden).toEqual({
+    expect(
+      normalizeState({ settings: { warden: { enabled: true, autoCapture: true, syncNick: true } } }).settings.warden
+    ).toEqual({
       enabled: true,
-      autoCapture: true
+      autoCapture: true,
+      syncPasses: true,
+      syncNick: true
     });
-    expect(normalizeState({ settings: { warden: { enabled: false, autoCapture: true } } }).settings.warden).toEqual({
+    expect(
+      normalizeState({ settings: { warden: { enabled: false, autoCapture: true, syncPasses: false } } }).settings.warden
+    ).toEqual({
       enabled: false,
-      autoCapture: false
+      autoCapture: false,
+      syncPasses: false,
+      syncNick: false
     });
   });
 
@@ -54,5 +74,12 @@ describe('Warden: скрытая активация через пробный п
     expect(page).toMatch(/data-w-relaunch-admin/);
     expect(page).toMatch(/warden_capture_open_failed/);
     expect(page).toMatch(/toast\(message, 'error'\)/);
+  });
+
+  it('на странице есть галочки обновления проходок и смены ника по игре', () => {
+    expect(page).toMatch(/data-w-sync-passes/);
+    expect(page).toMatch(/data-w-sync-nick/);
+    expect(page).toMatch(/setWardenSyncOptions/);
+    expect(page).toMatch(/syncWardenNow/);
   });
 });

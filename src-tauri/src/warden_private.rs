@@ -16,6 +16,100 @@ const SERVER_PORT: u16 = 29000;
 const AUTO_CAPTURE_STOP_GRACE: Duration = Duration::from_secs(30);
 const AUTO_CAPTURE_POLL: Duration = Duration::from_millis(500);
 
+#[cfg(windows)]
+mod tcp_owner {
+    use super::SERVER_PORT;
+    use std::os::raw::c_void;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct MibTcpRowOwnerPid {
+        state: u32,
+        local_addr: u32,
+        local_port: u32,
+        remote_addr: u32,
+        remote_port: u32,
+        owning_pid: u32,
+    }
+
+    #[link(name = "iphlpapi")]
+    unsafe extern "system" {
+        fn GetExtendedTcpTable(
+            table: *mut c_void,
+            size: *mut u32,
+            order: i32,
+            af: u32,
+            table_class: u32,
+            reserved: u32,
+        ) -> u32;
+    }
+
+    const AF_INET: u32 = 2;
+    const TCP_TABLE_OWNER_PID_ALL: u32 = 5;
+    const NO_ERROR: u32 = 0;
+    const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
+
+    /// PID процесса, которому принадлежит локальный TCP-порт (клиент игры).
+    pub fn owner_pid(local_port: u16) -> Option<u32> {
+        unsafe {
+            let mut size = 0u32;
+            let mut ret = GetExtendedTcpTable(
+                std::ptr::null_mut(),
+                &mut size,
+                0,
+                AF_INET,
+                TCP_TABLE_OWNER_PID_ALL,
+                0,
+            );
+            if (ret != ERROR_INSUFFICIENT_BUFFER && ret != NO_ERROR) || size < 4 {
+                return None;
+            }
+            let mut buf = vec![0u8; size as usize];
+            ret = GetExtendedTcpTable(
+                buf.as_mut_ptr() as *mut c_void,
+                &mut size,
+                0,
+                AF_INET,
+                TCP_TABLE_OWNER_PID_ALL,
+                0,
+            );
+            if ret != NO_ERROR {
+                return None;
+            }
+            let count = u32::from_ne_bytes(buf.get(0..4)?.try_into().ok()?) as usize;
+            let row_size = std::mem::size_of::<MibTcpRowOwnerPid>();
+            let mut fallback = None;
+            for i in 0..count {
+                let off = 4 + i * row_size;
+                if off + row_size > buf.len() {
+                    break;
+                }
+                let row =
+                    std::ptr::read_unaligned(buf.as_ptr().add(off) as *const MibTcpRowOwnerPid);
+                let local = u16::from_be(row.local_port as u16);
+                if local != local_port {
+                    continue;
+                }
+                let remote = u16::from_be(row.remote_port as u16);
+                if remote == SERVER_PORT {
+                    return Some(row.owning_pid);
+                }
+                if fallback.is_none() && row.owning_pid != 0 {
+                    fallback = Some(row.owning_pid);
+                }
+            }
+            fallback
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod tcp_owner {
+    pub fn owner_pid(_local_port: u16) -> Option<u32> {
+        None
+    }
+}
+
 struct CaptureHandle {
     stop: Arc<AtomicBool>,
     threads: Vec<JoinHandle<()>>,
@@ -177,6 +271,8 @@ struct WardenStreamSink {
     dir: PathBuf,
     files: BTreeMap<String, File>,
     conns: BTreeMap<String, usize>,
+    pids: BTreeMap<usize, u32>,
+    map_pids: bool,
     packets: Arc<Mutex<u64>>,
 }
 
@@ -190,14 +286,34 @@ impl WardenStreamSink {
         self.conns.insert(key, i);
         i
     }
+
+    fn note_pid(&mut self, idx: usize, local_port: u16) {
+        if !self.map_pids || self.pids.contains_key(&idx) {
+            return;
+        }
+        let Some(pid) = tcp_owner::owner_pid(local_port) else {
+            return;
+        };
+        if pid == 0 || pid == std::process::id() {
+            return;
+        }
+        self.pids.insert(idx, pid);
+        let text: String = self
+            .pids
+            .iter()
+            .map(|(idx, pid)| format!("{idx}\t{pid}\n"))
+            .collect();
+        let _ = fs::write(self.dir.join("stream_pids.txt"), text);
+    }
 }
 
 impl pwcap::Sink for WardenStreamSink {
     fn on_stream(&mut self, conn: &pwcap::ConnKey, name: &str, data: &[u8]) {
         let idx = self.index(conn);
         let key = format!("{name}_{idx}");
+        let _ = fs::create_dir_all(&self.dir);
+        self.note_pid(idx, conn.client_port);
         if !self.files.contains_key(&key) {
-            let _ = fs::create_dir_all(&self.dir);
             if let Ok(file) = OpenOptions::new()
                 .create(true)
                 .append(true)
@@ -234,6 +350,8 @@ fn live_decoder_loop(
         dir: streams_dir,
         files: BTreeMap::new(),
         conns: BTreeMap::new(),
+        pids: BTreeMap::new(),
+        map_pids: true,
         packets: decoded_packets,
     }));
     let mut deriver = pwkeys::LiveDeriver::new();
@@ -686,6 +804,9 @@ pub fn decode_recording(recording_dir: &Path) -> Result<WardenDecodeResult, Stri
         dir: decoded_dir.clone(),
         files: BTreeMap::new(),
         conns: BTreeMap::new(),
+        pids: BTreeMap::new(),
+        // При разборе старого pcap текущая таблица TCP уже не относится к записи.
+        map_pids: false,
         packets: packets.clone(),
     }));
     let mut reader = PcapInput::open(&pcap)?;
@@ -720,6 +841,14 @@ pub fn decode_recording(recording_dir: &Path) -> Result<WardenDecodeResult, Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn tcp_owner_pid_finds_current_process_by_local_port() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        assert_eq!(tcp_owner::owner_pid(port), Some(std::process::id()));
+    }
 
     #[test]
     fn auto_capture_stops_after_thirty_seconds_without_clients() {

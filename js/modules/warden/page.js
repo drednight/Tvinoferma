@@ -7,7 +7,20 @@ import { escapeHtml } from '../../core/utils.js';
 import { toast } from '../../core/ui.js';
 import { state } from '../../core/state.js';
 import { applySections } from '../../core/sections.js';
-import { setWardenEnabled, wardenAutoCapture, setWardenAutoCapture } from './state.js';
+import {
+  setWardenEnabled,
+  wardenAutoCapture,
+  setWardenAutoCapture,
+  wardenSyncOptions,
+  setWardenSyncOptions
+} from './state.js';
+import {
+  ensureWardenLiveSync,
+  onWardenSummary,
+  syncWardenNow,
+  applyWardenSummary,
+  matchWardenCharacters
+} from './liveSync.js';
 import * as warden from './client.js';
 
 const ERROR_TEXT = {
@@ -73,15 +86,23 @@ function uploadText(u) {
 }
 
 function charactersHtml(summary) {
-  const rows = Array.isArray(summary?.characters) ? summary.characters : [];
+  const rows = matchWardenCharacters(summary);
   if (!rows.length) return '<p class="muted">Персонажи и проходки ещё не расшифрованы.</p>';
   return `<table style="width:100%;border-collapse:collapse;font-size:12px">
-    <thead><tr><th style="text-align:left">Ник</th><th>ID</th><th>Оружие</th><th>Реликвия</th><th>Доспех</th><th style="text-align:left">Примечание</th></tr></thead>
+    <thead><tr><th style="text-align:left">Ник в игре</th><th>ID</th><th>PID</th><th style="text-align:left">Персонаж Твинофермы</th><th>Оружие</th><th>Реликвия</th><th>Доспех</th><th style="text-align:left">Примечание</th></tr></thead>
     <tbody>${rows
       .map(
         c => `<tr>
           <td><b>${escapeHtml(c.character || '—')}</b></td>
           <td class="muted">${escapeHtml(String(c.character_id ?? ''))}</td>
+          <td class="muted">${c.pid != null ? escapeHtml(String(c.pid)) : '—'}</td>
+          <td>${
+            c.appCharacter
+              ? `<b>${escapeHtml(c.appCharacter.nick)}</b> <span class="muted">${escapeHtml(String(c.appCharacter.id))}${
+                  c.matchedBy === 'pid' ? ' · по PID' : ' · по нику'
+                }</span>`
+              : '<span class="muted">не найден</span>'
+          }</td>
           <td style="text-align:center">${c.has_inventory ? Number(c.weapon ?? 0) : '—'}</td>
           <td style="text-align:center">${c.has_inventory ? Number(c.relic ?? 0) : '—'}</td>
           <td style="text-align:center">${c.has_inventory ? Number(c.armor ?? 0) : '—'}</td>
@@ -163,9 +184,15 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
   const footEl = wrapper.querySelector('[data-w-foot]');
   root.replaceChildren(wrapper);
 
+  const offSummary = onWardenSummary(next => {
+    if (!alive()) return;
+    summary = next;
+    render();
+  });
   const cleanup = () => {
     if (closed) return;
     closed = true;
+    offSummary();
     if (poll) clearInterval(poll);
     poll = null;
     abort.abort();
@@ -225,10 +252,16 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
         </section>`);
     } else {
       body.push(captureHtml());
+      const sync = wardenSyncOptions();
       body.push(`
         <section class="warden-card">
           <h4>Ники и проходки (самоцветы грёз)</h4>
           <p class="muted">${summary?.recording ? `Запись: <b>${escapeHtml(summary.recording)}</b>` : 'Последняя запись'}</p>
+          <div class="warden-sync-options">
+            <label class="warden-check"><input type="checkbox" data-w-sync-passes ${sync.syncPasses ? 'checked' : ''}/> Обновлять проходки персонажам по записи</label>
+            <label class="warden-check"><input type="checkbox" data-w-sync-nick ${sync.syncNick ? 'checked' : ''}/> Менять ник на точный ник из игры</label>
+            <p class="muted">Обновляются только персонажи, которых удалось сопоставить: по PID запущенного клиента, иначе по точному нику. Значения сохраняются по мере поступления пакетов и перед остановкой записи.</p>
+          </div>
           ${charactersHtml(summary)}
         </section>`);
       body.push(`
@@ -283,12 +316,6 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
         uploadStatus = up;
         if (wasRunning !== !!cap?.running) render();
         else updateLive();
-        if (cap?.running && pollTick % 2 === 0) {
-          const next = await warden.wardenSummary().catch(() => summary);
-          if (!alive() || busy) return;
-          summary = next;
-          render();
-        }
       } catch {
         /* повторим на следующем тике */
       }
@@ -318,6 +345,8 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
       if (upCfg && typeof upCfg === 'object') uploadConfig = upCfg;
       uploadStatus = upStatus;
       summary = sum;
+      if (cap?.running) ensureWardenLiveSync();
+      void applyWardenSummary(sum).catch(() => {});
     } catch (error) {
       if (!alive()) return;
       setNote(errorText(error));
@@ -361,6 +390,22 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
       });
     } else if (t.matches?.('[data-w-upload-auto]')) {
       uploadConfig.autoSend = t.checked;
+    } else if (t.matches?.('[data-w-sync-passes]')) {
+      const enabled = t.checked;
+      void act(event, async () => {
+        await setWardenSyncOptions({ syncPasses: enabled });
+        setNote(enabled ? 'Обновление проходок включено.' : 'Обновление проходок выключено.', 'ok');
+        if (enabled) await applyWardenSummary(summary, { syncPasses: true });
+        render();
+      });
+    } else if (t.matches?.('[data-w-sync-nick]')) {
+      const enabled = t.checked;
+      void act(event, async () => {
+        await setWardenSyncOptions({ syncNick: enabled });
+        setNote(enabled ? 'Смена ника по игре включена.' : 'Смена ника по игре выключена.', 'ok');
+        if (enabled) await applyWardenSummary(summary, { syncNick: true });
+        render();
+      });
     }
   });
 
@@ -409,14 +454,17 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
         if (!ips.length) throw new Error('Выберите хотя бы один сетевой адрес');
         capture = await warden.wardenCaptureStart({ ips, name: captureName.trim() || null });
         setNote('Запись запущена.', 'ok');
+        ensureWardenLiveSync();
         await refresh();
       });
       return;
     }
     if (target.dataset.wCaptureStop !== undefined) {
       void act(event, async () => {
-        await warden.wardenCaptureStop();
+        const stopped = await warden.wardenCaptureStop();
+        const name = stopped?.recording || capture?.recording || null;
         setNote('Запись остановлена.', 'ok');
+        await syncWardenNow(name);
         await refresh();
       });
       return;
