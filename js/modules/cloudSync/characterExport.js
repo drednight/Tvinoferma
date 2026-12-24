@@ -37,7 +37,8 @@ const LOCAL = [
   'lastLoginCheck',
   'lastLoginReason',
   'statsSets',
-  'skyExp'
+  'skyExp',
+  'skyDailyExp'
 ];
 const STATS = Object.keys(DEFAULT_STATS);
 // Реальные поля старых DEFAULT_STATS (bb141ee…8f7c318). Удалены из

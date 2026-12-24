@@ -20,6 +20,9 @@ export const REALM_EXP_TABLE = [
   6408024, 6608024, 6808024, 7008024, 7208024, 7408024, 7608024, 7808024, 0
 ];
 
+/** Дневной лимит дополнительного духовного знания по небесам (10 небес). */
+export const SKY_DAILY_CAPS = [4000, 8000, 12000, 16000, 20000, 30000, 50000, 90000, 110000, 130000];
+
 /**
  * Преобразовать уровень неба Warden (1…100) в название неба и подуровень.
  * @returns {{ name: string, level: number } | null}
@@ -70,4 +73,32 @@ export function skyProgress(sky, exp) {
   const remaining = Math.max(0, required - current);
   const percent = Math.min(100, Math.max(0, (current / required) * 100));
   return { realm, required, current, remaining, percent, max: false, next };
+}
+
+/**
+ * Дневной прогресс дополнительного духовного знания (вторая шкала в игре).
+ * Лимит зависит от текущего неба (10 небес).
+ *
+ * @param {{ name?: string|null, level?: number|null } | null | undefined} sky
+ * @param {number|null|undefined} dailyExp
+ */
+export function skyDailyProgress(sky, dailyExp) {
+  const realm = realmLevelFromSky(sky);
+  if (!realm) return null;
+  const cap = Number(SKY_DAILY_CAPS[Math.floor((realm - 1) / 10)]) || 0;
+  if (cap <= 0) return null;
+  const raw = Number(dailyExp);
+  const current =
+    dailyExp !== null && dailyExp !== undefined && dailyExp !== '' && Number.isFinite(raw)
+      ? Math.max(0, Math.floor(raw))
+      : null;
+  if (current === null) {
+    return { cap, current: null, remaining: cap, percent: 0 };
+  }
+  return {
+    cap,
+    current,
+    remaining: Math.max(0, cap - current),
+    percent: Math.min(100, Math.max(0, (current / cap) * 100))
+  };
 }

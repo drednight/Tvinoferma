@@ -234,7 +234,20 @@ async function applyWardenSummaryInner(summary, options = {}) {
         character.skyExp = null;
         changed = true;
       }
-      if (skyChanged || hasExp) character.updatedAt = now;
+      const rawDaily = row.realm.receiveExp;
+      const hasDaily =
+        rawDaily !== null && rawDaily !== undefined && rawDaily !== '' && Number.isFinite(Number(rawDaily));
+      if (hasDaily) {
+        const daily = Math.max(0, Math.trunc(Number(rawDaily)));
+        if (character.skyDailyExp !== daily) {
+          character.skyDailyExp = daily;
+          changed = true;
+        }
+      } else if (skyChanged && character.skyDailyExp != null) {
+        character.skyDailyExp = null;
+        changed = true;
+      }
+      if (skyChanged || hasExp || hasDaily) character.updatedAt = now;
     }
     if (syncNick && validGameNick(row.character)) {
       const nextNick = String(row.character).trim();

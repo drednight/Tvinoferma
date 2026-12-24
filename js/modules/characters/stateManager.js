@@ -48,6 +48,7 @@ export function createEmptyCharacter() {
     level: 1,
     sky: { name: null, level: null },
     skyExp: null,
+    skyDailyExp: null,
     contacts: { email: '', password: '', recoveryEmail: '', phone: '' },
     siteLogin: { mode: 'standard' },
     launch: {

@@ -3,6 +3,8 @@ import { normalizeCharacter } from '../js/core/state/character.js';
 import {
   REALM_EXP_TABLE,
   REALM_LEVEL_MAX,
+  SKY_DAILY_CAPS,
+  skyDailyProgress,
   skyFromRealmLevel,
   realmLevelFromSky,
   skyProgress
@@ -61,9 +63,24 @@ describe('небо и прогресс духовного знания', () => {
     expect(max).toMatchObject({ realm: 100, max: true, percent: 100, remaining: 0, next: null });
   });
 
+  it('дневной прогресс дополнительного духовного знания зависит от неба', () => {
+    expect(SKY_DAILY_CAPS).toHaveLength(10);
+    const first = skyDailyProgress({ name: 'Тайное небо', level: 1 }, 1500);
+    expect(first).toMatchObject({ cap: 4000, current: 1500, remaining: 2500 });
+    expect(first.percent).toBeCloseTo((1500 / 4000) * 100, 5);
+    const last = skyDailyProgress({ name: 'Небо предела', level: 10 }, 200000);
+    expect(last).toMatchObject({ cap: 130000, current: 200000, remaining: 0, percent: 100 });
+    expect(skyDailyProgress({ name: 'Тайное небо', level: 1 }, null).current).toBeNull();
+  });
+
   it('духовное знание сохраняется в нормализованной карточке', () => {
-    const char = normalizeCharacter({ sky: { name: 'Тайное небо', level: 2 }, skyExp: '500' });
+    const char = normalizeCharacter({
+      sky: { name: 'Тайное небо', level: 2 },
+      skyExp: '500',
+      skyDailyExp: '120'
+    });
     expect(char.skyExp).toBe(500);
+    expect(char.skyDailyExp).toBe(120);
     expect(normalizeCharacter({ skyExp: null }).skyExp).toBeNull();
     expect(normalizeCharacter({ skyExp: 'мусор' }).skyExp).toBeNull();
   });

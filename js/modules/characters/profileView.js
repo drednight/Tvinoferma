@@ -22,7 +22,7 @@ import { getClassIconSrc } from '../../core/constants.js';
 import { openCharacterForm } from './formEditor.js';
 import { levelBonusLabel } from './stateManager.js';
 import { statChange, statChangeAt, statsChangeLog, statsComparison, statsHistory } from './statsHistory.js';
-import { skyProgress } from './skyProgress.js';
+import { skyDailyProgress, skyProgress } from './skyProgress.js';
 import { ALL_FIELDS } from '../../data/characterFields.js';
 import { showCharactersWithTag } from './list.js';
 import { openSyncHelper, refreshBalanceFor, refreshAuthFor } from '../sync/syncManager.js';
@@ -159,7 +159,8 @@ export function openCharacterProfile(char, { onClose = () => {} } = {}) {
 
   const statsSets = char.statsSets || {};
   const skyProg = skyProgress(sky, char.skyExp);
-  const skyProgressHtml =
+  const skyDaily = skyDailyProgress(sky, char.skyDailyExp);
+  const mainSkyHtml =
     skyProg && (skyProg.current !== null || skyProg.max)
       ? (() => {
           const pct = Math.max(0, Math.min(100, Number(skyProg.percent) || 0));
@@ -169,13 +170,32 @@ export function openCharacterProfile(char, { onClose = () => {} } = {}) {
           const note = skyProg.max
             ? 'Выше уровней неба нет'
             : `До «${escapeHtml(skyProg.next?.name || '')}${skyProg.next?.level ? ` (ур. ${skyProg.next.level})` : ''}»: осталось ${skyProg.remaining.toLocaleString('ru-RU')} ДЗ`;
-          return `<div class="pf-sky-progress">
+          return `<div class="pf-sky-progress-row">
             <div class="pf-sky-progress-head"><span>${escapeHtml(head)}</span><span>${pct.toFixed(0)}%</span></div>
             <div class="pf-sky-progress-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${skyProg.required}" aria-valuenow="${skyProg.current ?? 0}" aria-label="Прогресс уровня неба"><span style="width:${pct.toFixed(1)}%"></span></div>
             <div class="pf-sky-progress-note">${note}</div>
           </div>`;
         })()
       : '';
+  const dailySkyHtml =
+    skyDaily && skyDaily.current !== null
+      ? (() => {
+          const pct = Math.max(0, Math.min(100, Number(skyDaily.percent) || 0));
+          const current = skyDaily.current.toLocaleString('ru-RU');
+          const cap = skyDaily.cap.toLocaleString('ru-RU');
+          const note =
+            skyDaily.remaining > 0
+              ? `Осталось ${skyDaily.remaining.toLocaleString('ru-RU')} ДЗ до дневного лимита`
+              : 'Дневной лимит достигнут';
+          return `<div class="pf-sky-progress-row is-daily">
+            <div class="pf-sky-progress-head"><span>Доп. ДЗ за сегодня: ${current} / ${cap}</span><span>${pct.toFixed(0)}%</span></div>
+            <div class="pf-sky-progress-bar is-daily" role="progressbar" aria-valuemin="0" aria-valuemax="${skyDaily.cap}" aria-valuenow="${skyDaily.current}" aria-label="Дополнительное духовное знание за сегодня"><span style="width:${pct.toFixed(1)}%"></span></div>
+            <div class="pf-sky-progress-note">${note}</div>
+          </div>`;
+        })()
+      : '';
+  const skyProgressHtml =
+    mainSkyHtml || dailySkyHtml ? `<div class="pf-sky-progress">${mainSkyHtml}${dailySkyHtml}</div>` : '';
   const setKeys = [
     ['pa', 'Показатель атаки (ПА)'],
     ['pz', 'Показатель защиты (ПЗ)'],

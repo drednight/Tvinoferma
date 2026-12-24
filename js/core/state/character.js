@@ -184,6 +184,7 @@ export function normalizeCharacter(input = {}) {
     statsHistory: normalizeStatsHistory(input.statsHistory),
     statsSets: normalizeStatsSets(input.statsSets),
     skyExp: normalizeSkyExp(input.skyExp),
+    skyDailyExp: normalizeSkyExp(input.skyDailyExp),
     tags: normalizeTags(input.tags),
 
     ancientCoins: roundCoins(Number(input.ancientCoins) || 0),

@@ -203,6 +203,7 @@ describe('Warden: обновление проходок по записи', () =
     });
     expect(state.characters[0].sky).toEqual({ name: 'Небо ясности', level: 5 });
     expect(state.characters[0].skyExp).toBe(1234);
+    expect(state.characters[0].skyDailyExp).toBe(55);
     expect(mocks.persist).toHaveBeenCalled();
 
     // Смена уровня неба пересчитывает название неба и подуровень.
@@ -235,6 +236,7 @@ describe('Warden: обновление проходок по записи', () =
     });
     expect(state.characters[0].sky).toBeUndefined();
     expect(state.characters[0].skyExp).toBeUndefined();
+    expect(state.characters[0].skyDailyExp).toBeUndefined();
     expect(mocks.persist).not.toHaveBeenCalled();
   });
 });

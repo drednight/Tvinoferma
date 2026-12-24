@@ -93,6 +93,8 @@
   color: var(--text-dim);
 }
 .pf-sky-progress {
+  display: grid;
+  gap: 7px;
   margin-top: 8px;
   max-width: 430px;
   font-size: 0.78rem;
@@ -122,6 +124,12 @@
   border-radius: inherit;
   background: linear-gradient(90deg, var(--accent), var(--gold));
   transition: width 0.2s;
+}
+.pf-sky-progress-bar.is-daily {
+  height: 5px;
+}
+.pf-sky-progress-bar.is-daily > span {
+  background: var(--accent);
 }
 .pf-sky-progress-note {
   margin-top: 4px;

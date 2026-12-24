@@ -404,6 +404,7 @@ export function openCharacterForm(char = null) {
           // Прогресс неба относится к старому уровню неба; после ручной смены
           // неба его нужно снять до новой записи Warden.
           skyExp: skyChanged ? null : (currentChar.skyExp ?? null),
+          skyDailyExp: skyChanged ? null : (currentChar.skyDailyExp ?? null),
           siteLogin: { mode: formData.get('site-gamecenter') ? 'gamecenter' : 'standard' },
           contacts: {
             email: getSafeStr('contact-email'),
