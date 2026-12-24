@@ -44,6 +44,7 @@ import { launchBlocker } from './gcSettingsModal.js';
 import { launchPreflight, shouldShowPreflight, preflightLog, availableFixes } from './preflight.js';
 import { openPreflight } from './preflightDialog.js';
 import { recordLaunchRun } from './launchLog.js';
+import { startWardenRecording } from './warden.js';
 
 let activeLaunches = 0; // сколько запусков сейчас идёт (включая ожидание очереди)
 
@@ -430,6 +431,18 @@ export async function launchGroup(title, characters, opts = {}) {
       task.log(
         `GameCenter «${gcName}» — у ${group.count} из ${group.total}: запускаем из него, у остальных — из доступного`
       );
+    }
+
+    // Запись в PW Warden — до запуска клиентов, чтобы поймать рукопожатие.
+    if (state.settings?.launcher?.recordWithWarden !== false) {
+      const warden = await startWardenRecording();
+      if (!warden?.ok) {
+        task.log(`PW Warden: запись не запущена — ${warden?.error || 'недоступен'}`, 'warn');
+      } else if (warden.already) {
+        task.log('PW Warden: запись уже идёт, продолжаю её.', 'info');
+      } else {
+        task.log('PW Warden: запись начата.', 'info');
+      }
     }
 
     const firstPass = await launchCharacters(

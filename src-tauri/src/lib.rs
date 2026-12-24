@@ -73,6 +73,7 @@ mod stats_ocr;
 mod tray;
 mod vault;
 mod warden;
+mod warden_link;
 #[cfg(feature = "warden-private")]
 mod warden_private;
 mod windows;
@@ -411,6 +412,9 @@ pub fn run() {
             warden::warden_capture_status,
             warden::warden_capture_devices,
             warden::warden_decode_recording,
+            // Пульт внешнего PW Warden: запуск записи с запуском персонажей.
+            warden_link::warden_link_capture_start,
+            warden_link::warden_link_capture_status,
         ])
         .build(context)
         .expect("error while building tauri application")
