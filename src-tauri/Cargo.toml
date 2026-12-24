@@ -23,6 +23,9 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 acceptance = []
 # Shared test builds deliberately use the stable data and vault namespaces.
 acceptance-shared = ["acceptance"]
+# Скрытый приватный модуль Warden (чтение/экспорт pcap+ключей). По умолчанию выключен
+# и не имеет публичного UI/маршрутов; собирается только явным `--features warden-private`.
+warden-private = ["dep:pwcap", "dep:pwkeys", "dep:age"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -43,6 +46,11 @@ urlencoding = "2.1"
 # Хранилище учётных данных ОС: Windows Credential Manager / macOS Keychain / Secret Service (Linux)
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }
 aes-gcm = "0.11"
+# Скрытый движок Warden подключается только приватной сборкой (`warden-private`).
+pwcap = { package = "pw-capture", path = "vendor/pwcap", optional = true }
+pwkeys = { path = "vendor/pwkeys", optional = true }
+# Шифрование архивов для добровольной отправки записей (формат age, X25519).
+age = { version = "0.13", default-features = false, features = ["legacy"], optional = true }
 
 # Разбор скриншота с характеристиками персонажа: встроенный в Windows распознаватель текста.
 # Windows.Media.Ocr знает русский язык, доустанавливать ничего не нужно; на других системах

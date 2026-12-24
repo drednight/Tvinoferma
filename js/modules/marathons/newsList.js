@@ -3,8 +3,8 @@
 // чистые функции разбора и фильтра, чтобы найти новость о марафоне и не вставлять ссылку руками.
 
 export const NEWS_ORIGIN = 'https://pwonline.ru';
-/** Сколько страниц архива просматриваем (свежие марафоны всегда на первых страницах). */
-export const NEWS_LIST_PAGES = 3;
+/** Сколько страниц архива просматриваем: последние 12 страниц ≈ 180 событий / несколько лет. */
+export const NEWS_LIST_PAGES = 12;
 
 export const newsListUrl = (page = 1) =>
   `${NEWS_ORIGIN}/news.php?archive=news&type=event&page=${Math.max(1, Number(page) || 1)}`;

@@ -1,0 +1,144 @@
+/* css/modules/warden.css — скрытая страница Warden (активируется фразой в пробном промокоде). */
+
+.warden-page {
+  display: grid;
+  gap: 12px;
+}
+
+.warden-card {
+  padding: 12px 14px;
+  border: 1px solid var(--border, #d8ddd8);
+  border-radius: var(--radius-sm, 8px);
+  background: var(--surface-1, transparent);
+}
+
+.warden-card h4,
+.warden-card h5 {
+  margin: 0 0 8px;
+}
+
+.warden-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.warden-card-head h4 {
+  margin: 0;
+}
+
+.warden-row {
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 8px;
+}
+
+.warden-grow {
+  flex: 1 1 280px;
+  min-width: 180px;
+}
+
+.warden-ok,
+.warden-rec-on {
+  color: var(--ok, #2f7d32);
+}
+
+.warden-cap-status {
+  margin: 8px 0;
+  font-size: 0.9rem;
+}
+
+.warden-devices,
+.warden-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 8px 0;
+  font-size: 0.85rem;
+}
+
+.warden-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.warden-list {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.warden-rec {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border, #d8ddd8);
+  border-radius: var(--radius-sm, 6px);
+}
+
+.warden-rec.is-selected {
+  border-color: var(--accent, #3f7fd8);
+  background: var(--surface-2, rgba(63, 127, 216, 0.08));
+}
+
+.warden-rec-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.warden-badges span {
+  padding: 1px 6px;
+  border: 1px solid var(--border, #d8ddd8);
+  border-radius: 999px;
+  color: var(--muted, #68736b);
+}
+
+.warden-details {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border, #d8ddd8);
+}
+
+.warden-files {
+  margin: 6px 0;
+  padding-left: 18px;
+  font-size: 0.9rem;
+}
+
+.warden-desc {
+  max-height: 160px;
+  overflow: auto;
+  padding: 8px 10px;
+  border: 1px solid var(--border, #d8ddd8);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--surface-2, rgba(0, 0, 0, 0.04));
+  white-space: pre-wrap;
+}
+
+.warden-export {
+  margin-top: 10px;
+}
+
+.warden-encryption {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border, #d8ddd8);
+}
+
+.warden-key {
+  flex: 1 1 320px;
+  padding: 5px 8px;
+  border: 1px solid var(--border, #d8ddd8);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--surface-2, rgba(0, 0, 0, 0.04));
+  font-size: 0.78rem;
+  word-break: break-all;
+}

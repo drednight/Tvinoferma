@@ -271,9 +271,12 @@ export async function loadNewsPage(url, { dock = false, onTask } = {}) {
       `  ${q.title}: цель ${q.goal}${q.weekly ? ' (еженедельно)' : ''}, награды ${(q.rewards || []).map(r => `${r.threshold}→<svg class="ic" aria-hidden="true"><use href="#i-coin"/></svg>${r.rewardCoins}`).join(', ') || '—'}`
     )
   );
-  if (!parsed.quests.length) {
-    task.finish('В новости не найдена таблица заданий', 'error');
+  if (!parsed.quests.length && !parsed.stages.length) {
+    task.finish('В новости не найдены этапы и таблица заданий', 'error');
     return { marathon: null, error: 'no_quests', task };
+  }
+  if (!parsed.quests.length) {
+    task.log('В новости нет таблицы заданий — этапы и сроки взяты из новости, задания добавьте вручную.', 'warn');
   }
   return { marathon: parsed, error: null, task };
 }

@@ -219,11 +219,7 @@ export function openMarathonWizard(opts = {}) {
             ${n.error ? `<p class="tf-warn">Не удалось разобрать новость: ${escapeHtml(n.error)}</p>` : ''}
           </div>
 
-          <!-- Блок «Страница отметок» (поиск марафонов на сайте и загрузка заданий) временно скрыт:
-               функция не удалена — поиск, разбор страницы и загрузка заданий работают как
-               прежде, и марафоны, созданные раньше, по-прежнему сверяются с сайтом. Чтобы
-               вернуть блок, достаточно убрать класс tf-hidden. -->
-          <div class="tf-src-block tf-hidden ${hasSite ? 'is-loaded' : ''}">
+          <div class="tf-src-block ${hasSite ? 'is-loaded' : ''}">
             <h4>🌐 Страница отметок <small class="muted">— supermarathon.php / supermarathon2.php: названия заданий как на сайте, проверка новости</small></h4>
             ${
               scanner
@@ -601,6 +597,7 @@ export function openMarathonWizard(opts = {}) {
         }
         ${warns.length ? `<ul class="tf-compare">${warns.map(x => `<li class="tf-warn">⚠ ${escapeHtml(x.text)}</li>`).join('')}</ul>` : P.news && P.site ? '<p class="tf-ok tf-small">Сверка новости со страницей отметок: расхождений нет.</p>' : ''}
         ${infos.length ? `<details class="tf-small"><summary class="muted">Подробности сверки (${infos.length})</summary><ul class="tf-compare">${infos.map(x => `<li class="muted">${escapeHtml(x.text)}</li>`).join('')}</ul></details>` : ''}
+        ${raw.activity ? '<p class="tf-warn">⚠ В новости нет таблицы заданий: этапы и сроки перенесены, задания добавьте вручную на следующем шаге.</p>' : ''}
         <div class="tf-news-preview">${raw.stages
           .map(
             st => `
@@ -860,7 +857,8 @@ export function openMarathonWizard(opts = {}) {
         </div>
       </div>
       <div class="toolbar"><h4>Задания (${d.tasks.length})</h4><button type="button" class="btn small" data-act="add-task">+ Задание</button></div>
-      <div class="tf-task-list">${d.tasks.map((t, i) => taskRow(d, t, i)).join('') || '<p class="muted">Нет заданий.</p>'}</div>`;
+      ${raw?.activity ? '<p class="tf-warn">В новости нет таблицы заданий — этапы и сроки перенесены, задания добавьте вручную кнопкой «+ Задание».</p>' : ''}
+      <div class="tf-task-list">${d.tasks.map((t, i) => taskRow(d, t, i)).join('') || `<p class="muted">${raw?.activity ? 'Заданий пока нет — добавьте вручную.' : 'Нет заданий.'}</p>`}</div>`;
 
     bindTabs();
     ov.body.querySelectorAll('input[name="split"]').forEach(
@@ -1465,7 +1463,7 @@ export function openMarathonWizard(opts = {}) {
         const name = d.title || d.source?.stageName || 'марафон';
         if (!d.title.trim()) return 'Укажите название марафона.';
         if (!d.startDate || !d.endDate || d.startDate > d.endDate) return `«${name}»: проверьте даты.`;
-        if (!d.tasks.length) return `«${name}»: нужно хотя бы одно задание.`;
+        if (!d.tasks.length && !W.site.raw?.activity) return `«${name}»: нужно хотя бы одно задание.`;
         const bad = d.tasks.find(t => t.targetChecks > totalActiveDays(d, t));
         if (bad) return `«${name}»: цель «${bad.title}» больше доступных дней.`;
       }

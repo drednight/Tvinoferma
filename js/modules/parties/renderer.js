@@ -23,6 +23,7 @@ import { launchBlocker } from '../launcher/gcSettingsModal.js';
 import { getClassIconSrc } from '../../core/constants.js';
 import { runningWindows, onRunningWindows } from '../launcher/runningWindows.js';
 import { toast } from '../../core/ui.js';
+import { PARTY_ASSEMBLY_ENABLED } from '../gameMacros/features.js';
 
 // Функции цвета живут в color.js: ими пользуются ещё и список персонажей и окно настроек.
 // `partyHue` реэкспортируется — на него ссылаются тесты (viewsRedesign).
@@ -157,9 +158,9 @@ function partyCardHtml(name, members) {
       .map(r => r.charId)
   );
   const hasRunning = !!party && activeMembers.some(m => runningIds.has(m.id));
-  // Сборка пати нужна, только когда назначен ПЛ и есть кого приглашать.
+  // Сборка пати нужна, только когда функция включена, назначен ПЛ и есть кого приглашать.
   const partyLeaderId = state.settings.gameMacros?.leaders?.[party?.id] || '';
-  const canAssemble = !!party && !!partyLeaderId && activeMembers.length > 1;
+  const canAssemble = PARTY_ASSEMBLY_ENABLED && !!party && !!partyLeaderId && activeMembers.length > 1;
 
   return `
         <article class="party-card-modern pt-card ${isExpanded ? 'is-expanded' : ''} ${isDraggable ? '' : 'is-none'}" data-party-name="${escapeHtml(name)}" style="${style}">
@@ -178,7 +179,7 @@ function partyCardHtml(name, members) {
             </div>
             <div class="pt-actions">
                 <button class="pt-btn pt-btn-launch launch-party-action-btn" type="button" data-party-name="${escapeHtml(name)}" ${activeMembers.length ? '' : 'disabled'}
-                        title="${launchReady ? 'Запустить игру для активных участников по очереди (GameCenter выбирается по большинству участников)' : activeMembers.length ? `Готовы к запуску: ${launchReady} из ${activeMembers.length}. Остальным нужен GameCenter и запомненный вход — откроется экран проверки` : 'В пати нет активных персонажей'}">
+                        title="${launchReady ? 'Запустить игру для активных участников по очереди (GameCenter выбирается по большинству участников)' : activeMembers.length ? `Готовы к запуску: ${launchReady} из ${activeMembers.length}. Остальным нужен GameCenter и запомненный вход — проблемные окна будут пропущены, причина в журнале` : 'В пати нет активных персонажей'}">
                     ▶ Запустить <small>${launchReady}/${activeMembers.length}</small>
                 </button>
                 ${hasRunning ? `<button class="pt-btn pt-btn-icon sign-party-action-btn" type="button" data-party-name="${escapeHtml(name)}" title="Подписать окна игры этой пати: вернуть название «Ник — Класс» и значок класса" aria-label="Подписать окна игры пати">🔖</button>` : ''}
@@ -515,6 +516,7 @@ function bindPartyEvents(container) {
     const assembleBtn = target.closest('.assemble-party-action-btn');
     if (assembleBtn) {
       e.stopPropagation();
+      if (!PARTY_ASSEMBLY_ENABLED) return;
       const partyId = assembleBtn.dataset.partyId;
       if (partyId) import('../gameMacros/partyAssembly.js').then(m => m.openPartyAssemblyDialog(partyId));
       return;

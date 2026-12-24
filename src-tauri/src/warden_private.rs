@@ -1,0 +1,532 @@
+//! Приватная реализация Warden: живой захват порта 29000, вывод ключей,
+//! расшифровка записанного pcap. Компилируется только с `warden-private`.
+
+use crate::warden::{WardenCaptureStatus, WardenDecodeResult, DECODED_DIR, KEYS_FILE, PCAP_FILE};
+use std::collections::{BTreeMap, HashSet};
+use std::fs::{self, File, OpenOptions};
+use std::io::{BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+const SERVER_PORT: u16 = 29000;
+
+struct CaptureHandle {
+    stop: Arc<AtomicBool>,
+    threads: Vec<JoinHandle<()>>,
+    live_thread: JoinHandle<()>,
+    writer: Arc<Mutex<pwcap::pcapio::PcapWriter<std::io::BufWriter<File>>>>,
+    recording_dir: PathBuf,
+    recording_name: String,
+    pcap: PathBuf,
+    packets: Arc<AtomicU64>,
+    bytes: Arc<AtomicU64>,
+    skipped: Arc<AtomicU64>,
+    keys: Arc<Mutex<usize>>,
+    decoded_packets: Arc<Mutex<u64>>,
+    started: Instant,
+}
+
+static CAPTURE: Mutex<Option<CaptureHandle>> = Mutex::new(None);
+
+fn now_ts() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0)
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn merge_key_lines(dst: &Path, lines: impl IntoIterator<Item = String>) -> Result<usize, String> {
+    let mut text = fs::read_to_string(dst).unwrap_or_default();
+    let mut known: HashSet<String> = text
+        .lines()
+        .filter_map(|line| line.strip_prefix("conn="))
+        .filter_map(|rest| rest.split('|').next())
+        .map(str::to_string)
+        .collect();
+    let mut added = 0usize;
+    for line in lines {
+        let Some(conn) = line
+            .strip_prefix("conn=")
+            .and_then(|rest| rest.split('|').next())
+            .map(str::to_string)
+        else {
+            continue;
+        };
+        if known.insert(conn) {
+            if !text.is_empty() && !text.ends_with('\n') {
+                text.push('\n');
+            }
+            text.push_str(&line);
+            text.push('\n');
+            added += 1;
+        }
+    }
+    if added > 0 {
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent).map_err(|_| "warden_keys_write_failed".to_string())?;
+        }
+        fs::write(dst, text).map_err(|_| "warden_keys_write_failed".to_string())?;
+    }
+    Ok(added)
+}
+
+fn key_line(key: &pwkeys::DerivedKey) -> String {
+    format!(
+        "conn={}|kc={}|ks={}",
+        key.conn,
+        pwkeys::hex(&key.kc),
+        pwkeys::hex(&key.ks)
+    )
+}
+
+struct WardenStreamSink {
+    dir: PathBuf,
+    files: BTreeMap<String, File>,
+    conns: BTreeMap<String, usize>,
+    packets: Arc<Mutex<u64>>,
+}
+
+impl WardenStreamSink {
+    fn index(&mut self, conn: &pwcap::ConnKey) -> usize {
+        let key = pwcap::net::conn_str(conn);
+        if let Some(i) = self.conns.get(&key) {
+            return *i;
+        }
+        let i = self.conns.len() + 1;
+        self.conns.insert(key, i);
+        i
+    }
+}
+
+impl pwcap::Sink for WardenStreamSink {
+    fn on_stream(&mut self, conn: &pwcap::ConnKey, name: &str, data: &[u8]) {
+        let idx = self.index(conn);
+        let key = format!("{name}_{idx}");
+        if !self.files.contains_key(&key) {
+            let _ = fs::create_dir_all(&self.dir);
+            if let Ok(file) = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(self.dir.join(format!("{key}.bin")))
+            {
+                self.files.insert(key.clone(), file);
+            }
+        }
+        if let Some(file) = self.files.get_mut(&key) {
+            let _ = file.write_all(data);
+        }
+    }
+
+    fn on_packet(&mut self, _conn: &pwcap::ConnKey, _pkt: &pwcap::Packet) {
+        if let Ok(mut n) = self.packets.lock() {
+            *n += 1;
+        }
+    }
+}
+
+/// Фоновый декодер живой записи: выводит ключи из рукопожатий и складывает
+/// расшифрованные потоки в `<запись>/расшифровка/` во время захвата.
+fn live_decoder_loop(
+    rx: mpsc::Receiver<(f64, Vec<u8>)>,
+    keys_path: PathBuf,
+    streams_dir: PathBuf,
+    stop: Arc<AtomicBool>,
+    keys_count: Arc<Mutex<usize>>,
+    decoded_packets: Arc<Mutex<u64>>,
+) {
+    let store = pwcap::KeyStore::new(Some(&keys_path.display().to_string()));
+    let mut engine = pwcap::Engine::new(Some(store), SERVER_PORT);
+    engine.add_sink(Box::new(WardenStreamSink {
+        dir: streams_dir,
+        files: BTreeMap::new(),
+        conns: BTreeMap::new(),
+        packets: decoded_packets,
+    }));
+    let mut deriver = pwkeys::LiveDeriver::new();
+    let mut key_pairs: HashSet<([u8; 16], [u8; 16])> = HashSet::new();
+    let mut frames = 0u64;
+    loop {
+        if stop.load(Ordering::SeqCst) {
+            break;
+        }
+        match rx.recv_timeout(Duration::from_millis(150)) {
+            Ok((ts, data)) => {
+                frames += 1;
+                if let Some(seg) = pwcap::net::parse_frame(&data, 101, ts) {
+                    let fresh = deriver.feed(&seg);
+                    if !fresh.is_empty() {
+                        let mut lines = Vec::new();
+                        for key in &fresh {
+                            if key_pairs.insert((key.kc, key.ks)) {
+                                if let Ok(mut count) = keys_count.lock() {
+                                    *count = key_pairs.len();
+                                }
+                            }
+                            lines.push(key_line(key));
+                        }
+                        let _ = merge_key_lines(&keys_path, lines.clone());
+                        if let Some(store) = engine.keystore_mut() {
+                            for line in &lines {
+                                store.add_line(line);
+                            }
+                        }
+                        engine.poll();
+                    }
+                    engine.feed_segment(&seg);
+                    if frames % 256 == 0 {
+                        engine.poll();
+                    }
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => engine.poll(),
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    engine.close();
+}
+
+fn parse_ipv4(value: &str) -> Option<[u8; 4]> {
+    value
+        .trim()
+        .parse::<std::net::Ipv4Addr>()
+        .ok()
+        .map(|ip| ip.octets())
+}
+
+pub fn is_admin() -> bool {
+    pwcap::capture::is_admin()
+}
+
+pub fn devices() -> Vec<String> {
+    pwcap::capture::local_ipv4s()
+        .iter()
+        .map(|ip| pwcap::net::ip_str(*ip))
+        .collect()
+}
+
+pub fn capture_status() -> Result<WardenCaptureStatus, String> {
+    let guard = CAPTURE.lock().map_err(|_| "warden_state_unavailable")?;
+    let admin = is_admin();
+    if let Some(h) = guard.as_ref() {
+        Ok(WardenCaptureStatus {
+            running: true,
+            admin,
+            recording: Some(h.recording_name.clone()),
+            pcap: h.pcap.display().to_string(),
+            keys: h.recording_dir.join(KEYS_FILE).display().to_string(),
+            packets: h.packets.load(Ordering::Relaxed),
+            bytes: h.bytes.load(Ordering::Relaxed),
+            skipped: h.skipped.load(Ordering::Relaxed),
+            seconds: h.started.elapsed().as_secs_f64(),
+            keys_count: h.keys.lock().map(|n| *n).unwrap_or(0),
+            decoded_packets: h.decoded_packets.lock().map(|n| *n).unwrap_or(0),
+        })
+    } else {
+        Ok(WardenCaptureStatus {
+            running: false,
+            admin,
+            recording: None,
+            pcap: String::new(),
+            keys: String::new(),
+            packets: 0,
+            bytes: 0,
+            skipped: 0,
+            seconds: 0.0,
+            keys_count: 0,
+            decoded_packets: 0,
+        })
+    }
+}
+
+pub fn start_capture(
+    recording_dir: &Path,
+    recording_name: &str,
+    ips: &[String],
+) -> Result<WardenCaptureStatus, String> {
+    let mut guard = CAPTURE.lock().map_err(|_| "warden_state_unavailable")?;
+    if guard.is_some() {
+        return Err("warden_capture_busy".to_string());
+    }
+    if !pwcap::capture::is_admin() {
+        return Err("warden_admin_required".to_string());
+    }
+    let targets: Vec<[u8; 4]> = if ips.is_empty() {
+        pwcap::capture::local_ipv4s()
+    } else {
+        ips.iter().filter_map(|s| parse_ipv4(s)).collect()
+    };
+    if targets.is_empty() {
+        return Err("warden_no_ipv4".to_string());
+    }
+    let Some(parent) = recording_dir.parent() else {
+        return Err("warden_recording_write_failed".to_string());
+    };
+    fs::create_dir_all(parent).map_err(|_| "warden_recording_write_failed".to_string())?;
+    if recording_dir.exists() {
+        return Err("warden_recording_exists".to_string());
+    }
+    fs::create_dir_all(recording_dir).map_err(|_| "warden_recording_write_failed".to_string())?;
+    let streams_dir = recording_dir.join(DECODED_DIR);
+    fs::create_dir_all(&streams_dir).map_err(|_| "warden_recording_write_failed".to_string())?;
+    let keys_path = recording_dir.join(KEYS_FILE);
+    let _ = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&keys_path);
+
+    // Правило брандмауэра нужно до открытия сокетов, иначе входящие пакеты
+    // (в том числе рукопожатие) могут не дойти.
+    pwcap::capture::refresh_firewall_rule();
+    let mut caps = Vec::new();
+    let mut errors = Vec::new();
+    for ip in targets {
+        match pwcap::capture::RawCapture::open(ip) {
+            Ok(cap) => caps.push(cap),
+            Err(e) => errors.push(format!("{}: {e}", pwcap::net::ip_str(ip))),
+        }
+    }
+    if caps.is_empty() {
+        return Err(format!("warden_capture_open_failed: {}", errors.join("; ")));
+    }
+    let _ = fs::write(
+        recording_dir.join("session_start.txt"),
+        now_secs().to_string(),
+    );
+    let pcap = recording_dir.join(PCAP_FILE);
+    let writer = pwcap::pcapio::PcapWriter::create(&pcap.display().to_string(), 101)
+        .map_err(|e| format!("warden_pcap_write_failed: {e}"))?;
+    let writer = Arc::new(Mutex::new(writer));
+    let stop = Arc::new(AtomicBool::new(false));
+    let packets = Arc::new(AtomicU64::new(0));
+    let bytes = Arc::new(AtomicU64::new(0));
+    let skipped = Arc::new(AtomicU64::new(0));
+    let keys_count = Arc::new(Mutex::new(0usize));
+    let decoded_packets = Arc::new(Mutex::new(0u64));
+    let started = Instant::now();
+    let (tx, rx) = mpsc::channel::<(f64, Vec<u8>)>();
+    let live_thread = {
+        let keys_path = keys_path.clone();
+        let streams_dir = streams_dir.clone();
+        let stop = stop.clone();
+        let keys_count = keys_count.clone();
+        let decoded_packets = decoded_packets.clone();
+        std::thread::spawn(move || {
+            live_decoder_loop(
+                rx,
+                keys_path,
+                streams_dir,
+                stop,
+                keys_count,
+                decoded_packets,
+            );
+        })
+    };
+    let mut threads = Vec::new();
+    for mut cap in caps {
+        let writer = writer.clone();
+        let stop = stop.clone();
+        let packets = packets.clone();
+        let bytes = bytes.clone();
+        let skipped = skipped.clone();
+        let tx = tx.clone();
+        threads.push(std::thread::spawn(move || {
+            let mut buf = vec![0u8; 65536];
+            while !stop.load(Ordering::SeqCst) {
+                match cap.recv(&mut buf) {
+                    Ok(Some(n)) => {
+                        if !pwcap::capture::is_game_packet(&buf[..n]) {
+                            skipped.fetch_add(1, Ordering::Relaxed);
+                            continue;
+                        }
+                        packets.fetch_add(1, Ordering::Relaxed);
+                        bytes.fetch_add(n as u64, Ordering::Relaxed);
+                        let ts = now_ts();
+                        if let Ok(mut w) = writer.lock() {
+                            let _ = w.write_packet(ts, &buf[..n]);
+                        }
+                        let _ = tx.send((ts, buf[..n].to_vec()));
+                    }
+                    Ok(None) => continue,
+                    Err(_) => break,
+                }
+            }
+        }));
+    }
+    drop(tx);
+    let status = WardenCaptureStatus {
+        running: true,
+        admin: true,
+        recording: Some(recording_name.to_string()),
+        pcap: pcap.display().to_string(),
+        keys: keys_path.display().to_string(),
+        packets: 0,
+        bytes: 0,
+        skipped: 0,
+        seconds: 0.0,
+        keys_count: 0,
+        decoded_packets: 0,
+    };
+    *guard = Some(CaptureHandle {
+        stop,
+        threads,
+        live_thread,
+        writer,
+        recording_dir: recording_dir.to_path_buf(),
+        recording_name: recording_name.to_string(),
+        pcap,
+        packets,
+        bytes,
+        skipped,
+        keys: keys_count,
+        decoded_packets,
+        started,
+    });
+    Ok(status)
+}
+
+pub fn stop_capture() -> Result<Option<WardenCaptureStatus>, String> {
+    let handle = {
+        let mut guard = CAPTURE.lock().map_err(|_| "warden_state_unavailable")?;
+        guard.take()
+    };
+    let Some(h) = handle else {
+        return Ok(None);
+    };
+    let status = WardenCaptureStatus {
+        running: false,
+        admin: is_admin(),
+        recording: Some(h.recording_name.clone()),
+        pcap: h.pcap.display().to_string(),
+        keys: h.recording_dir.join(KEYS_FILE).display().to_string(),
+        packets: h.packets.load(Ordering::Relaxed),
+        bytes: h.bytes.load(Ordering::Relaxed),
+        skipped: h.skipped.load(Ordering::Relaxed),
+        seconds: h.started.elapsed().as_secs_f64(),
+        keys_count: h.keys.lock().map(|n| *n).unwrap_or(0),
+        decoded_packets: h.decoded_packets.lock().map(|n| *n).unwrap_or(0),
+    };
+    h.stop.store(true, Ordering::SeqCst);
+    for thread in h.threads {
+        let _ = thread.join();
+    }
+    if let Ok(mut writer) = h.writer.lock() {
+        let _ = writer.flush();
+    }
+    let _ = h.live_thread.join();
+    // Дополнительно выводим ключи из файла: на случай, если живой поток
+    // не успел обработать рукопожатие до остановки.
+    if h.pcap.is_file() {
+        let derived = pwkeys::derive(&h.pcap);
+        let _ = merge_key_lines(
+            &h.recording_dir.join(KEYS_FILE),
+            derived.iter().map(key_line),
+        );
+    }
+    Ok(Some(status))
+}
+
+enum PcapInput {
+    Pcap(pwcap::pcapio::PcapReader<BufReader<File>>),
+    Ng(pwcap::pcapio::PcapNgReader<File>),
+}
+
+impl PcapInput {
+    fn open(path: &Path) -> Result<Self, String> {
+        let mut magic = [0u8; 4];
+        File::open(path)
+            .and_then(|mut file| file.read_exact(&mut magic))
+            .map_err(|_| "warden_pcap_unreadable".to_string())?;
+        if magic == [0x0a, 0x0d, 0x0d, 0x0a] {
+            pwcap::pcapio::PcapNgReader::open(&path.display().to_string())
+                .map(PcapInput::Ng)
+                .map_err(|e| e.to_string())
+        } else {
+            pwcap::pcapio::PcapReader::open(&path.display().to_string())
+                .map(PcapInput::Pcap)
+                .map_err(|e| e.to_string())
+        }
+    }
+
+    fn linktype(&self) -> u32 {
+        match self {
+            PcapInput::Pcap(reader) => reader.linktype,
+            PcapInput::Ng(reader) => reader.linktype,
+        }
+    }
+
+    fn next(&mut self) -> Result<Option<(f64, Vec<u8>)>, String> {
+        match self {
+            PcapInput::Pcap(reader) => reader.next_packet().map_err(|e| e.to_string()),
+            PcapInput::Ng(reader) => reader.next_packet().map_err(|e| e.to_string()),
+        }
+    }
+}
+
+fn count_key_lines(path: &Path) -> usize {
+    fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| line.starts_with("conn="))
+        .count()
+}
+
+pub fn decode_recording(recording_dir: &Path) -> Result<WardenDecodeResult, String> {
+    let pcap = recording_dir.join(PCAP_FILE);
+    if !pcap.is_file() {
+        return Err("warden_pcap_missing".to_string());
+    }
+    let keys_path = recording_dir.join(KEYS_FILE);
+    let decoded_dir = recording_dir.join(DECODED_DIR);
+    fs::create_dir_all(&decoded_dir).map_err(|_| "warden_decode_write_failed".to_string())?;
+
+    let derived = pwkeys::derive(&pcap);
+    let derived_n = derived.len();
+    let _ = merge_key_lines(&keys_path, derived.iter().map(key_line));
+
+    let store = pwcap::KeyStore::new(Some(&keys_path.display().to_string()));
+    let mut engine = pwcap::Engine::new(Some(store), SERVER_PORT);
+    let packets = Arc::new(Mutex::new(0u64));
+    engine.add_sink(Box::new(WardenStreamSink {
+        dir: decoded_dir.clone(),
+        files: BTreeMap::new(),
+        conns: BTreeMap::new(),
+        packets: packets.clone(),
+    }));
+    let mut reader = PcapInput::open(&pcap)?;
+    let linktype = reader.linktype();
+    let mut frames = 0u64;
+    while let Some((ts, data)) = reader.next()? {
+        frames += 1;
+        if let Some(seg) = pwcap::net::parse_frame(&data, linktype, ts) {
+            engine.feed_segment(&seg);
+            engine.poll();
+        }
+    }
+    engine.close();
+    let packet_count = packets.lock().map(|n| *n).unwrap_or(0);
+    if packet_count == 0 {
+        return Err("warden_decode_no_packets".to_string());
+    }
+    Ok(WardenDecodeResult {
+        recording: recording_dir
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default()
+            .to_string(),
+        frames,
+        packets: packet_count,
+        keys: count_key_lines(&keys_path),
+        derived_keys: derived_n,
+        decoded_dir: decoded_dir.display().to_string(),
+    })
+}

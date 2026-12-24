@@ -136,11 +136,11 @@ it('does not surface raw native errors containing an authorization URL', async (
   await vi.waitFor(() => expect(document.querySelector('[data-gc-site-status]').textContent).toContain('Не удалось'));
   expect(document.body.textContent).not.toContain('SECRET');
 });
-it('hides manual reserve entirely and places named character site above identity confirmation', async () => {
+it('manual fallback is available and places named character site above identity confirmation', async () => {
   openGameCenterSitePilot(boundChar());
   const manual = document.querySelector('[data-gc-site-url]').closest('details');
-  expect(manual.hidden).toBe(true);
-  expect(manual.hasAttribute('inert')).toBe(true);
+  expect(manual.hidden).toBe(false);
+  expect(manual.hasAttribute('inert')).toBe(false);
   const home = document.querySelector('[data-gc-site-home]');
   expect(manual.contains(home)).toBe(false);
   expect(home.textContent).toContain('A');
@@ -151,4 +151,26 @@ it('hides manual reserve entirely and places named character site above identity
   await vi.waitFor(() =>
     expect(mocks.open).toHaveBeenCalledWith('https://pwonline.ru/', expect.objectContaining({ id: 'a' }))
   );
+});
+it('allows the same saved-login flow for AstrumPlay', async () => {
+  state.settings.launcher = {
+    gameCenters: [
+      {
+        id: 'as-1',
+        name: 'Astrum',
+        path: 'C:\\AstrumPlay\\AstrumPlay.exe',
+        kind: 'astrum'
+      }
+    ],
+    preferredGcId: 'as-1'
+  };
+  const char = {
+    id: 'a',
+    nick: 'A',
+    isLoggedIn: false,
+    launch: { gcIds: ['as-1'], gcAccounts: { 'as-1': { nick: 'A' } } }
+  };
+  openGameCenterSitePilot(char);
+  expect(document.querySelector('[data-gc-site-launcher]').textContent).toContain('Astrum');
+  expect(document.querySelector('[data-gc-site-start]').disabled).toBe(false);
 });

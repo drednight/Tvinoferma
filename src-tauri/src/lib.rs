@@ -72,6 +72,9 @@ mod shortcut;
 mod stats_ocr;
 mod tray;
 mod vault;
+mod warden;
+#[cfg(feature = "warden-private")]
+mod warden_private;
 mod windows;
 
 use std::sync::atomic::Ordering;
@@ -392,6 +395,22 @@ pub fn run() {
             notify::tf_notify,
             notify::tf_notify_check,
             profile::app_build_profile,
+            // Скрытый приватный Warden: в обычной сборке команды возвращают warden_disabled.
+            warden::warden_status,
+            warden::warden_owner_status,
+            warden::warden_owner_setup,
+            warden::warden_owner_unlock,
+            warden::warden_owner_lock,
+            warden::warden_encryption_status,
+            warden::warden_encryption_setup,
+            warden::warden_list_recordings,
+            warden::warden_read_recording,
+            warden::warden_export_recording,
+            warden::warden_capture_start,
+            warden::warden_capture_stop,
+            warden::warden_capture_status,
+            warden::warden_capture_devices,
+            warden::warden_decode_recording,
         ])
         .build(context)
         .expect("error while building tauri application")

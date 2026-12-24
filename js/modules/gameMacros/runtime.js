@@ -20,6 +20,7 @@ import { compileComposition, executeComposition, compositionActions } from './co
 import { listen, emitTo } from '@tauri-apps/api/event';
 import { state } from '../../core/state.js';
 import { recordPartyAssemblyRun } from './partyAssemblyLog.js';
+import { PARTY_ASSEMBLY_ENABLED } from './features.js';
 import { charactersInPartyOrdered } from '../parties/membership.js';
 import { selectMembersById } from '../launcher/launchSelection.js';
 import {
@@ -291,7 +292,7 @@ async function applyConfig() {
   const bindings = c.enabled
     ? [
         { id: 'stop', chord: 'CTRL+ALT+PAUSE' },
-        ...(c.partyHotkey ? [{ id: 'party-assembly', chord: c.partyHotkey }] : []),
+        ...(PARTY_ASSEMBLY_ENABLED && c.partyHotkey ? [{ id: 'party-assembly', chord: c.partyHotkey }] : []),
         ...c.commands.filter(row => row.hotkey && commandReady(c, row)).map(row => ({ id: row.id, chord: row.hotkey }))
       ]
     : [];
@@ -1965,7 +1966,7 @@ export async function initGameMacros() {
   await listen('game-macro-hotkey', event => {
     const id = String(event.payload);
     if (id === 'stop') stop();
-    else if (id === 'party-assembly') {
+    else if (id === 'party-assembly' && PARTY_ASSEMBLY_ENABLED) {
       const partyId = config().partyHotkeyPartyId || config().partyId;
       if (!partyId) {
         log('Горячая клавиша сборки пати: сначала выберите пати в настройках макросов.');
@@ -2847,6 +2848,7 @@ function toOverlayWindow(row) {
 // Native bridge accepts requests only from main/overlay. Resolve IDs against current user data.
 export async function overlayPartyAction(request) {
   if (request?.action === 'party-assemble') {
+    if (!PARTY_ASSEMBLY_ENABLED) return;
     const partyId = String(request.partyId || config().partyId || '');
     if (!partyId) {
       overlayWindowNotice = 'Выберите пати для сборки.';

@@ -178,6 +178,41 @@ function isTaskTable(t) {
   return [...t.rows].some(r => r.closest('table') === t && isHeaderRow(r));
 }
 
+/**
+ * Таблица этапов марафона активности: «Этап | Период» (без таблицы заданий).
+ * Встречается в новостях вроде «Марафон активности на «Капелле»», где задания
+ * заменены условиями активности. Возвращает этапы с датами, если их удалось разобрать.
+ */
+function parseStagePeriods(root, pub) {
+  const out = [];
+  for (const table of root.querySelectorAll('table')) {
+    if ([...table.querySelectorAll('table')].some(t => t !== table)) continue;
+    const rows = [...table.rows].filter(r => r.closest('table') === table);
+    if (rows.length < 2) continue;
+    const head = cellsOf(rows[0]).map(c => norm(c.textContent).toLowerCase());
+    const hasStage = head.some(h => h.startsWith('этап'));
+    const hasPeriod = head.some(h => h.startsWith('период'));
+    if (!hasStage || !hasPeriod) continue;
+    for (const row of rows.slice(1)) {
+      const cells = cellsOf(row).map(c => norm(c.textContent));
+      if (cells.length < 2) continue;
+      const number = (cells[0].match(/\d+/) || [])[0];
+      const range = parseRange(cells[1], pub);
+      if (!range) continue;
+      const n = number || String(out.length + 1);
+      out.push({
+        name: `Этап ${n}`,
+        key: `этап ${n}`,
+        startDate: range.startDate,
+        endDate: range.endDate,
+        guessed: false,
+        bonus: null
+      });
+    }
+  }
+  return out;
+}
+
 function parseTaskRow(tr) {
   const cells = cellsOf(tr);
   if (cells.length < 3) return null;
@@ -284,33 +319,54 @@ export function parseNewsHtml(html, meta = {}) {
     }
   }
   debug.push(`Таблиц заданий: ${sections.length}`);
+  const periodStages = parseStagePeriods(root, pub);
+  const activity = !sections.length && periodStages.length > 0;
 
   const stages = [];
   const allQuests = [];
-  sections.forEach((s, i) => {
-    const h = s.heading || '';
-    const monthInHead = MONTH_NOM.find(m => h.toLowerCase().includes(m));
-    const monthOfEnd = s.range ? MONTH_NOM[Number(s.range.endDate.slice(5, 7)) - 1] : null;
-    const key = monthInHead || (sections.length > 1 ? monthOfEnd || `этап ${i + 1}` : 'весь марафон');
-    const name =
-      sections.length > 1
-        ? cap(h.includes(':') ? h.split(':').pop().trim() : monthInHead || h || `Этап ${i + 1}`)
-        : title;
-    if (!s.range) debug.push(`Сроки для «${name}» не найдены — укажите даты вручную`);
-    stages.push({
-      name,
-      key,
-      startDate: s.range?.startDate || null,
-      endDate: s.range?.endDate || null,
-      guessed: !s.range,
-      bonus: s.bonus
+  if (activity) {
+    // Новый формат «марафон активности»: таблица этапов/периодов есть, таблицы заданий нет.
+    stages.push(...periodStages);
+    debug.push('Формат без таблицы заданий: добавлены этапы и сроки из новости — задания добавьте вручную.');
+  } else {
+    sections.forEach((s, i) => {
+      const h = s.heading || '';
+      const monthInHead = MONTH_NOM.find(m => h.toLowerCase().includes(m));
+      const period = periodStages[i];
+      const range = s.range || period || null;
+      const monthOfEnd = range ? MONTH_NOM[Number(range.endDate.slice(5, 7)) - 1] : null;
+      const key = monthInHead || (sections.length > 1 ? monthOfEnd || `этап ${i + 1}` : 'весь марафон');
+      const name =
+        sections.length > 1
+          ? cap(h.includes(':') ? h.split(':').pop().trim() : monthInHead || h || `Этап ${i + 1}`)
+          : title;
+      if (!range) debug.push(`Сроки для «${name}» не найдены — укажите даты вручную`);
+      stages.push({
+        name,
+        key,
+        startDate: range?.startDate || null,
+        endDate: range?.endDate || null,
+        guessed: !range,
+        bonus: s.bonus
+      });
+      if (s.bonus) debug.push(`«${name}»: бонус за ${s.bonus.needTasks} заданий — ${s.bonus.text}`);
+      s.quests.forEach(q => {
+        if (!q.goalFound) debug.push(`«${q.title}»: не найдено «N раз» в описании — цель поставлена 1, проверьте`);
+        allQuests.push({ ...q, stageKey: key });
+      });
     });
-    if (s.bonus) debug.push(`«${name}»: бонус за ${s.bonus.needTasks} заданий — ${s.bonus.text}`);
-    s.quests.forEach(q => {
-      if (!q.goalFound) debug.push(`«${q.title}»: не найдено «N раз» в описании — цель поставлена 1, проверьте`);
-      allQuests.push({ ...q, stageKey: key });
-    });
-  });
+    if (!stages.length && introRange) {
+      stages.push({
+        name: title,
+        key: 'весь марафон',
+        startDate: introRange.startDate,
+        endDate: introRange.endDate,
+        guessed: false,
+        bonus: null
+      });
+      debug.push('Таблица заданий не найдена: добавлен этап по общим срокам новости — задания добавьте вручную.');
+    }
+  }
 
   // Даты для этапов без сроков: по месяцу из заголовка
   stages.forEach(st => {
@@ -326,5 +382,14 @@ export function parseNewsHtml(html, meta = {}) {
   const descriptionRoot = (root.querySelector('.js-mediator-article') || root).cloneNode(true);
   descriptionRoot.querySelectorAll('script, style, iframe, form, input, button').forEach(node => node.remove());
   const description = norm(descriptionRoot.textContent);
-  return { name: title, description, sourceUrl, newsUrl: meta.newsUrl || null, stages, quests: allQuests, debug };
+  return {
+    name: title,
+    description,
+    sourceUrl,
+    newsUrl: meta.newsUrl || null,
+    stages,
+    quests: allQuests,
+    activity: !sections.length && stages.length > 0,
+    debug
+  };
 }

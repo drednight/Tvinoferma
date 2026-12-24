@@ -19,6 +19,7 @@ import { partyAssemblyPlan, PARTY_POINT_NAMES } from './partyPlan.js';
 import { openKeyboardPicker } from './keyboardPicker.js';
 import { normalizeGameMacros } from './model.js';
 import { readPartyAssemblyLog } from './partyAssemblyLog.js';
+import { PARTY_ASSEMBLY_ENABLED } from './features.js';
 
 const ROLES = [
   { id: 'party', label: 'Кнопка, открывающая окно пати', hint: 'Та самая кнопка рядом с мини-картой/панелью' },
@@ -51,6 +52,7 @@ function guessRole(role, points) {
 }
 
 export function openPartyAssemblyDialog(partyId) {
+  if (!PARTY_ASSEMBLY_ENABLED) return;
   const party = state.parties.find(item => item.id === partyId);
   if (!party) return;
   const cfg = config();

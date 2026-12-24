@@ -220,6 +220,10 @@ export const DEFAULT_SETTINGS = {
   guild: {
     enabled: false
   },
+  // Скрытая страница Warden (включается фразой в «Пробном запуске» промокода).
+  warden: {
+    enabled: false
+  },
   // Запуск игры (Issue: запуск окон)
   launcher: {
     notify: true, // после запуска показать одну строку «Запущено N окон за M» (ошибки показываются всегда)

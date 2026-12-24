@@ -64,8 +64,8 @@ describe('поиск марафонов', () => {
 });
 
 describe('адрес страницы', () => {
-  it('только первые 3 страницы архива событий', () => {
-    expect(NEWS_LIST_PAGES).toBe(3);
+  it('ищет по 12 страницам архива событий, чтобы находить старые марафоны', () => {
+    expect(NEWS_LIST_PAGES).toBe(12);
     expect(newsListUrl(2)).toBe('https://pwonline.ru/news.php?archive=news&type=event&page=2');
     expect(newsListUrl(0)).toContain('page=1');
   });

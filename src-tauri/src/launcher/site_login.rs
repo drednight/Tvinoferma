@@ -69,9 +69,13 @@ fn exchange_uid(value: &str) -> Option<String> {
         return None;
     }
     let url = tauri::Url::parse(value).ok()?;
+    let host_ok = matches!(
+        url.host_str(),
+        Some("auth-ac.vkplay.ru" | "auth.vkplay.ru" | "auth-ac.vk.ru" | "auth.vk.ru")
+    );
     if url.scheme() != "https"
-        || url.host_str() != Some("auth-ac.vkplay.ru")
-        || url.path() != "/oauth2/session/exchange/confirm/init"
+        || !host_ok
+        || url.path().trim_end_matches('/') != "/oauth2/session/exchange/confirm/init"
         || url.port().is_some()
         || !url.username().is_empty()
         || url.password().is_some()
@@ -91,8 +95,12 @@ fn exchange_uid(value: &str) -> Option<String> {
             {
                 uid = Some(value.into_owned())
             }
+            "user_id" => return None,
             "token" if !token && !value.is_empty() && value.len() <= 8192 => token = true,
-            _ => return None,
+            "token" => return None,
+            // VK Play добавляет служебные параметры (например, state/client_id); они не
+            // участвуют в проверке аккаунта и не должны ломать весь перехват перехода.
+            _ => {}
         }
     }
     if token {
@@ -111,6 +119,10 @@ fn browser(name: &str) -> bool {
             | "brave.exe"
             | "opera.exe"
             | "vivaldi.exe"
+            | "browser.exe"
+            | "yandex.exe"
+            | "chromium.exe"
+            | "kometa.exe"
     )
 }
 
@@ -427,10 +439,20 @@ mod tests {
     fn accepts_only_exact_exchange_and_unique_parameters() {
         let good = "https://auth-ac.vkplay.ru/oauth2/session/exchange/confirm/init?token=SYNTHETIC&user_id=123";
         assert_eq!(exchange_uid(good).as_deref(), Some("123"));
+        // Служебные параметры VK Play не мешают перехвату; нужные ключи по-прежнему обязательны и уникальны.
+        assert_eq!(
+            exchange_uid(&format!("{good}&state=abc&client_id=123")).as_deref(),
+            Some("123")
+        );
+        assert_eq!(
+            exchange_uid(&good.replace("auth-ac.vkplay.ru", "auth.vkplay.ru")).as_deref(),
+            Some("123")
+        );
         for invalid in [
             good.replace("https:", "http:"),
             good.replace("auth-ac.vkplay.ru", "auth-ac.vkplay.ru.evil.test"),
             format!("{good}&user_id=123"),
+            format!("{good}&token=SECOND"),
             format!("{good}#fragment"),
             good.replace("user_id=123", "user_id=bad"),
             good.replace("token=SYNTHETIC&", ""),
@@ -441,6 +463,7 @@ mod tests {
     #[test]
     fn browser_filter_and_ids_are_bounded() {
         assert!(browser("ZEN.EXE"));
+        assert!(browser("browser.exe"));
         assert!(!browser("powershell.exe"));
         assert!(valid_id("character_1"));
         assert!(!valid_id("a@b"));

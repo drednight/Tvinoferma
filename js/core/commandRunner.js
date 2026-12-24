@@ -7,6 +7,7 @@
 
 import { state } from './state.js';
 import { toast } from './ui.js';
+import { PARTY_ASSEMBLY_ENABLED } from '../modules/gameMacros/features.js';
 
 const errText = e => String(e?.message || e || 'неизвестная ошибка');
 
@@ -115,6 +116,10 @@ export function createCommandRunner({ switchTab }) {
           return;
         }
         case 'assemble-party': {
+          if (!PARTY_ASSEMBLY_ENABLED) {
+            toast('Сборка пати временно отключена', 'warning');
+            return;
+          }
           const party = state.parties.find(p => p.id === payload);
           if (!party) {
             toast('Пати не найдена', 'error');

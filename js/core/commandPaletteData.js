@@ -7,6 +7,7 @@
 // Список разделов — общий с меню (js/core/sections.js), иначе палитра и меню разошлись бы:
 // раздел скрыт в меню, а в палитре остался (или наоборот).
 import { visibleSections } from './sections.js';
+import { PARTY_ASSEMBLY_ENABLED } from '../modules/gameMacros/features.js';
 
 /** Разряды и регистр не мешают поиску: «Ауразак», «ауразак», «aura» находятся одинаково. */
 export function normalizeQuery(text) {
@@ -276,9 +277,9 @@ export function buildCommands(state, deps = {}) {
         keywords: ['играть', 'запуск', 'группа'],
         run: () => deps.run?.('launch-party', p.name)
       });
-      // Сборка пати возможна только когда назначен ПЛ: без него сценарий не знает,
-      // чьё окно открывать первым. Показываем команду только в этом случае.
-      if (state?.settings?.gameMacros?.leaders?.[p.id]) {
+      // Сборка пати возможна только когда функция включена и назначен ПЛ: без ПЛ сценарий
+      // не знает, чьё окно открывать первым. Показываем команду только в этом случае.
+      if (PARTY_ASSEMBLY_ENABLED && state?.settings?.gameMacros?.leaders?.[p.id]) {
         push({
           id: `party-assemble-${p.id}`,
           title: `🧩 Собрать пати: ${p.name}`,

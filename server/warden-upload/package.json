@@ -1,0 +1,11 @@
+{
+  "name": "warden-upload",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Приёмник добровольных записей PW Warden (S3-совместимое хранилище)",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test server.test.mjs"
+  }
+}

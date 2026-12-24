@@ -18,6 +18,7 @@ import { escapeHtml } from '../../core/utils.js';
 import { toast } from '../../core/ui.js';
 import { runningWindows, onRunningWindows, refreshRunningWindows } from '../launcher/runningWindows.js';
 import { rowLabel, formatUptime } from '../launcher/windowList.js';
+import { wardenEnabled } from '../warden/state.js';
 
 /**
  * Скрипты раздела. `id` совпадает со значением `data-script-action`, которое уже
@@ -133,7 +134,20 @@ export function renderTools() {
         <button type="button" class="btn ghost" data-tools-act="pick-windows" title="Показать все окна игры и закрыть выбранные">🖥️ Показать все окна</button>
         <button type="button" class="btn ghost" data-tools-act="close-all-windows" title="Закрыть все запущенные окна игры">🛑 Закрыть все окна игры</button>
       </div>
-    </section>`;
+    </section>
+    ${
+      wardenEnabled()
+        ? `<section class="tools-block" aria-labelledby="tools-warden-title">
+      <header class="tools-block-head">
+        <h3 id="tools-warden-title">Warden</h3>
+        <p class="muted">Скрытый раздел записей трафика, ключей и расшифровки.</p>
+      </header>
+      <div class="tools-actions">
+        <button type="button" class="btn secondary" data-tools-act="open-warden">Открыть Warden</button>
+      </div>
+    </section>`
+        : ''
+    }`;
   fillWindows();
 }
 
@@ -221,6 +235,9 @@ export function bindTools() {
     } else if (act.dataset.toolsAct === 'pick-windows') {
       const { openWindowPicker } = await import('../launcher/windowPicker.js');
       await openWindowPicker();
+    } else if (act.dataset.toolsAct === 'open-warden') {
+      const { openWardenPage } = await import('../warden/page.js');
+      openWardenPage();
     } else if (act.dataset.toolsAct === 'close-all-windows') {
       const { closeAllGameWindows } = await import('../launcher/partyLaunch.js');
       await closeAllGameWindows({ confirm: true });

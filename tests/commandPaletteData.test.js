@@ -111,13 +111,9 @@ describe('состав команд', () => {
     expect(titles()).toContain('🛑 Закрыть окна пати: Основа');
   });
 
-  it('сборка пати появляется только когда назначен ПЛ', () => {
-    expect(titles()).toContain('🧩 Собрать пати: Основа');
-    const withoutLeader = buildCommands(
-      { ...appState, settings: { gameMacros: { leaders: {} } } },
-      { switchTab: vi.fn(), run: vi.fn() }
-    );
-    expect(withoutLeader.some(c => c.id === 'party-assemble-p1')).toBe(false);
+  it('сборка пати временно отключена и не попадает в палитру', () => {
+    expect(titles()).not.toContain('🧩 Собрать пати: Основа');
+    expect(commands.some(c => c.id === 'party-assemble-p1')).toBe(false);
   });
 
   it('марафоны и папки попадают в список', () => {

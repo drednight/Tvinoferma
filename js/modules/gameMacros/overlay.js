@@ -6,6 +6,7 @@ import { normalizeAppearance, TEXT_PRESETS, KEY_PRESETS, COMMAND_PRESETS } from 
 import { listen, emitTo } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import { PARTY_ASSEMBLY_ENABLED } from './features.js';
 async function init() {
   const current = getCurrentWindow();
   let latestLaunch = null;
@@ -696,11 +697,14 @@ async function init() {
     void partyRequest('party-launch');
   };
   const assembleButton = document.getElementById('party-assemble');
-  if (assembleButton)
-    assembleButton.onclick = () => {
-      if (partyBusy || !document.getElementById('party-select').value) return;
-      void partyRequest('party-assemble');
-    };
+  if (assembleButton) {
+    assembleButton.hidden = !PARTY_ASSEMBLY_ENABLED;
+    if (PARTY_ASSEMBLY_ENABLED)
+      assembleButton.onclick = () => {
+        if (partyBusy || !document.getElementById('party-select').value) return;
+        void partyRequest('party-assemble');
+      };
+  }
   const closeButton = document.getElementById('party-close-all');
   const closeDropdown = document.getElementById('close-dropdown');
   const closeWindows = mode => {
