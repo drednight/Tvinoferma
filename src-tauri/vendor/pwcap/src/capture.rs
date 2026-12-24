@@ -99,6 +99,32 @@ pub fn is_game_packet(pkt: &[u8]) -> bool {
     matches!(tcp_ports(pkt), Some((sp, dp)) if sp == GAME_PORT || dp == GAME_PORT)
 }
 
+/// Относится ли сырой IPv4-пакет к TCP-потоку игры и несёт ли он полезные
+/// данные. Чистые ACK без полезной нагрузки и управляющих флагов не нужны
+/// ни расшифровке, ни pcap: они только раздувают запись.
+pub fn is_useful_game_packet(pkt: &[u8]) -> bool {
+    if !is_game_packet(pkt) || pkt.len() < 40 {
+        return false;
+    }
+    let ihl = ((pkt[0] & 0x0f) as usize) * 4;
+    if ihl < 20 || pkt.len() < ihl + 20 {
+        return false;
+    }
+    let thl = ((pkt[ihl + 12] >> 4) as usize) * 4;
+    if thl < 20 || pkt.len() < ihl + thl {
+        return false;
+    }
+    let total = u16::from_be_bytes([pkt[2], pkt[3]]) as usize;
+    let end = if total > 0 && total <= pkt.len() {
+        total
+    } else {
+        pkt.len()
+    };
+    let payload_len = end.saturating_sub(ihl + thl);
+    let flags = pkt[ihl + 13];
+    payload_len > 0 || flags & 0x07 != 0
+}
+
 /// Порты TCP-пакета. `None` — это не IPv4/TCP или пакет обрезан.
 fn tcp_ports(pkt: &[u8]) -> Option<(u16, u16)> {
     if pkt.len() < 20 || pkt[0] >> 4 != 4 {
@@ -558,6 +584,23 @@ mod tests {
         p[20..22].copy_from_slice(&sport.to_be_bytes());
         p[22..24].copy_from_slice(&dport.to_be_bytes());
         p
+    }
+
+    #[test]
+    fn skips_empty_ack_but_keeps_data_and_control_packets() {
+        let ack = ipv4_tcp(50000, GAME_PORT);
+        assert!(!is_useful_game_packet(&ack));
+
+        let mut syn = ipv4_tcp(50000, GAME_PORT);
+        syn[20 + 12] = 0x50;
+        syn[20 + 13] = crate::net::SYN;
+        assert!(is_useful_game_packet(&syn));
+
+        let mut data = ipv4_tcp(50000, GAME_PORT);
+        data[20 + 12] = 0x50;
+        data.extend_from_slice(&[1, 2, 3, 4]);
+        data[2..4].copy_from_slice(&44u16.to_be_bytes());
+        assert!(is_useful_game_packet(&data));
     }
 
     #[test]

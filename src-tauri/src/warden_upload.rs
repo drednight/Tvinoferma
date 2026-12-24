@@ -2,6 +2,7 @@
 //! шифрует pcap и ключи публичным ключом автора (age X25519) и загружает
 //! по presigned URL, как описано в docs/WARDEN-UPLOAD.md.
 
+use std::io::Read;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -156,38 +157,56 @@ struct PreparedFile {
 }
 
 fn prepare_files(dir: &std::path::Path, public_key: &str) -> Result<Vec<PreparedFile>, String> {
-    let pcap = dir.join(PCAP_FILE);
-    let keys = dir.join(KEYS_FILE);
-    if !pcap.is_file() {
+    let pcap_plain = dir.join(PCAP_FILE);
+    let pcap_gz = dir.join(format!("{PCAP_FILE}.gz"));
+    let pcap = if pcap_plain.is_file() {
+        pcap_plain
+    } else if pcap_gz.is_file() {
+        pcap_gz
+    } else {
         return Err("warden_pcap_missing".to_string());
-    }
+    };
+    let keys = dir.join(KEYS_FILE);
     if !keys.is_file() {
         return Err("warden_keys_missing".to_string());
     }
-    let mut sources: Vec<(&str, &str, &'static str, std::path::PathBuf)> = vec![
-        ("recording.pcap.age", "pcap", "pcap", pcap),
-        ("keys.txt.age", "keys", "keys", keys),
-    ];
+    let mut out = Vec::new();
+    {
+        let plain = if pcap.extension().and_then(|s| s.to_str()) == Some("gz") {
+            let file = std::fs::File::open(&pcap)
+                .map_err(|e| format!("не удалось прочитать {}: {e}", pcap.display()))?;
+            let mut decoder = flate2::read::GzDecoder::new(std::io::BufReader::new(file));
+            let mut bytes = Vec::new();
+            decoder
+                .read_to_end(&mut bytes)
+                .map_err(|e| format!("не удалось распаковать {}: {e}", pcap.display()))?;
+            bytes
+        } else {
+            std::fs::read(&pcap)
+                .map_err(|e| format!("не удалось прочитать {}: {e}", pcap.display()))?
+        };
+        let encrypted = encrypt_for_public_key(public_key, &plain)?;
+        let sha256 = sha256_hex(&encrypted);
+        let size = encrypted.len() as u64;
+        out.push(PreparedFile {
+            name: "recording.pcap.age".to_string(),
+            kind: "pcap",
+            bytes: encrypted,
+            size,
+            sha256,
+        });
+    }
+    let mut sources: Vec<(&str, &'static str, std::path::PathBuf)> =
+        vec![("keys.txt.age", "keys", keys)];
     let description = dir.join("описание.txt");
     if description.is_file() {
-        sources.push((
-            "description.txt.age",
-            "description",
-            "description",
-            description,
-        ));
+        sources.push(("description.txt.age", "description", description));
     }
     let session_start = dir.join("session_start.txt");
     if session_start.is_file() {
-        sources.push((
-            "session_start.txt.age",
-            "session_start",
-            "session_start",
-            session_start,
-        ));
+        sources.push(("session_start.txt.age", "session_start", session_start));
     }
-    let mut out = Vec::new();
-    for (archive_name, _, kind, path) in sources {
+    for (archive_name, kind, path) in sources {
         let plain = std::fs::read(&path)
             .map_err(|e| format!("не удалось прочитать {}: {e}", path.display()))?;
         let encrypted = encrypt_for_public_key(public_key, &plain)?;
@@ -464,7 +483,10 @@ fn latest_recording_name(root: &std::path::Path) -> Option<String> {
         };
         for rec in recs.flatten() {
             let path = rec.path();
-            if !path.is_dir() || !path.join(PCAP_FILE).is_file() {
+            if !path.is_dir()
+                || !(path.join(PCAP_FILE).is_file()
+                    || path.join(format!("{PCAP_FILE}.gz")).is_file())
+            {
                 continue;
             }
             let name = rec.file_name().to_string_lossy().into_owned();

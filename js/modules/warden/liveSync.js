@@ -187,6 +187,19 @@ export function wardenSummaryCache() {
   return cachedSummary;
 }
 
+/** Очистить показанную сводку до новой записи (сама страница вызывает и сброс в Rust). */
+export function clearWardenSummary() {
+  const empty = {
+    ok: true,
+    recording: null,
+    characters: [],
+    arena: { matches: [], sessions: 0, note: 'Записей ещё нет.' }
+  };
+  lastRecordingName = null;
+  publishSummary(empty);
+  return empty;
+}
+
 export function onWardenSummary(fn) {
   summaryListeners.add(fn);
   return () => summaryListeners.delete(fn);

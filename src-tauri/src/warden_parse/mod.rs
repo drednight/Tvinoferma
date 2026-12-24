@@ -10,6 +10,21 @@ pub mod frame;
 pub mod gems;
 pub mod tables;
 
+use std::io::{BufReader, Read};
+use std::path::Path;
+
+/// Прочитать расшифрованный поток: обычный `.bin` или сжатый после остановки `.bin.gz`.
+pub(crate) fn read_stream(path: &Path) -> std::io::Result<Vec<u8>> {
+    let file = std::fs::File::open(path)?;
+    let mut out = Vec::new();
+    if path.extension().and_then(|s| s.to_str()) == Some("gz") {
+        flate2::read::GzDecoder::new(BufReader::new(file)).read_to_end(&mut out)?;
+    } else {
+        BufReader::new(file).read_to_end(&mut out)?;
+    }
+    Ok(out)
+}
+
 /// `ДД.ММ.ГГГГ ЧЧ:ММ:СС` по Москве (UTC+3).
 pub(crate) fn msk_datetime(ts: i64) -> String {
     if ts <= 0 {

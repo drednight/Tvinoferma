@@ -2,6 +2,8 @@
 //! расшифровка записанного pcap. Компилируется только с `warden-private`.
 
 use crate::warden::{WardenCaptureStatus, WardenDecodeResult, DECODED_DIR, KEYS_FILE, PCAP_FILE};
+use flate2::write::GzEncoder;
+use flate2::Compression;
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufReader, Read, Write};
@@ -223,39 +225,55 @@ fn now_secs() -> u64 {
         .unwrap_or(0)
 }
 
+fn key_conn(line: &str) -> Option<&str> {
+    line.strip_prefix("conn=")
+        .and_then(|rest| rest.split('|').next())
+}
+
 fn merge_key_lines(dst: &Path, lines: impl IntoIterator<Item = String>) -> Result<usize, String> {
-    let mut text = fs::read_to_string(dst).unwrap_or_default();
-    let mut known: HashSet<String> = text
-        .lines()
-        .filter_map(|line| line.strip_prefix("conn="))
-        .filter_map(|rest| rest.split('|').next())
-        .map(str::to_string)
-        .collect();
-    let mut added = 0usize;
-    for line in lines {
-        let Some(conn) = line
-            .strip_prefix("conn=")
-            .and_then(|rest| rest.split('|').next())
-            .map(str::to_string)
-        else {
-            continue;
-        };
-        if known.insert(conn) {
-            if !text.is_empty() && !text.ends_with('\n') {
-                text.push('\n');
+    let mut ordered: Vec<(String, String)> = Vec::new();
+    let mut index: BTreeMap<String, usize> = BTreeMap::new();
+    let existing = fs::read_to_string(dst).unwrap_or_default();
+    for line in existing.lines().filter(|line| !line.trim().is_empty()) {
+        if let Some(conn) = key_conn(line) {
+            let conn = conn.to_string();
+            if let Some(&i) = index.get(&conn) {
+                ordered[i].1 = line.to_string();
+            } else {
+                index.insert(conn.clone(), ordered.len());
+                ordered.push((conn, line.to_string()));
             }
-            text.push_str(&line);
-            text.push('\n');
-            added += 1;
+        } else {
+            ordered.push((String::new(), line.to_string()));
         }
     }
-    if added > 0 {
+    let mut changed = 0usize;
+    for line in lines {
+        let Some(conn) = key_conn(&line).map(str::to_string) else {
+            continue;
+        };
+        if let Some(&i) = index.get(&conn) {
+            if ordered[i].1 != line {
+                ordered[i].1 = line;
+                changed += 1;
+            }
+        } else {
+            index.insert(conn.clone(), ordered.len());
+            ordered.push((conn, line));
+            changed += 1;
+        }
+    }
+    if changed > 0 {
         if let Some(parent) = dst.parent() {
             fs::create_dir_all(parent).map_err(|_| "warden_keys_write_failed".to_string())?;
         }
+        let text: String = ordered
+            .into_iter()
+            .map(|(_, line)| format!("{line}\n"))
+            .collect();
         fs::write(dst, text).map_err(|_| "warden_keys_write_failed".to_string())?;
     }
-    Ok(added)
+    Ok(changed)
 }
 
 fn key_line(key: &pwkeys::DerivedKey) -> String {
@@ -340,7 +358,6 @@ fn live_decoder_loop(
     rx: mpsc::Receiver<(f64, Vec<u8>)>,
     keys_path: PathBuf,
     streams_dir: PathBuf,
-    stop: Arc<AtomicBool>,
     keys_count: Arc<Mutex<usize>>,
     decoded_packets: Arc<Mutex<u64>>,
 ) {
@@ -358,9 +375,6 @@ fn live_decoder_loop(
     let mut key_pairs: HashSet<([u8; 16], [u8; 16])> = HashSet::new();
     let mut frames = 0u64;
     loop {
-        if stop.load(Ordering::SeqCst) {
-            break;
-        }
         match rx.recv_timeout(Duration::from_millis(150)) {
             Ok((ts, data)) => {
                 frames += 1;
@@ -613,18 +627,10 @@ pub fn start_capture(
     let live_thread = {
         let keys_path = keys_path.clone();
         let streams_dir = streams_dir.clone();
-        let stop = stop.clone();
         let keys_count = keys_count.clone();
         let decoded_packets = decoded_packets.clone();
         std::thread::spawn(move || {
-            live_decoder_loop(
-                rx,
-                keys_path,
-                streams_dir,
-                stop,
-                keys_count,
-                decoded_packets,
-            );
+            live_decoder_loop(rx, keys_path, streams_dir, keys_count, decoded_packets);
         })
     };
     let mut threads = Vec::new();
@@ -640,7 +646,7 @@ pub fn start_capture(
             while !stop.load(Ordering::SeqCst) {
                 match cap.recv(&mut buf) {
                     Ok(Some(n)) => {
-                        if !pwcap::capture::is_game_packet(&buf[..n]) {
+                        if !pwcap::capture::is_useful_game_packet(&buf[..n]) {
                             skipped.fetch_add(1, Ordering::Relaxed);
                             continue;
                         }
@@ -690,6 +696,47 @@ pub fn start_capture(
     Ok(status)
 }
 
+fn gzip_and_remove(path: &Path) -> Result<u64, String> {
+    if !path.is_file() {
+        return Ok(0);
+    }
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| "warden_archive_failed".to_string())?;
+    let gz_path = path.with_file_name(format!("{name}.gz"));
+    let original_len = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    let src = File::open(path).map_err(|_| "warden_archive_failed".to_string())?;
+    let dst = File::create(&gz_path).map_err(|_| "warden_archive_failed".to_string())?;
+    let mut enc = GzEncoder::new(std::io::BufWriter::new(dst), Compression::new(6));
+    std::io::copy(&mut BufReader::new(src), &mut enc)
+        .map_err(|_| "warden_archive_failed".to_string())?;
+    let mut out = enc
+        .finish()
+        .map_err(|_| "warden_archive_failed".to_string())?;
+    out.flush()
+        .map_err(|_| "warden_archive_failed".to_string())?;
+    let gz_len = fs::metadata(&gz_path).map(|m| m.len()).unwrap_or(0);
+    fs::remove_file(path).map_err(|_| "warden_archive_failed".to_string())?;
+    Ok(original_len.saturating_sub(gz_len))
+}
+
+/// Сжать pcap и расшифрованные потоки после остановки записи. Сжатые файлы
+/// (`*.gz`) читаются разбором и отправкой так же, как исходные.
+fn archive_recording(dir: &Path) -> Result<u64, String> {
+    let mut saved = gzip_and_remove(&dir.join(PCAP_FILE))?;
+    let decoded = dir.join(DECODED_DIR);
+    if let Ok(rd) = fs::read_dir(&decoded) {
+        for entry in rd.flatten() {
+            let path = entry.path();
+            if path.is_file() && path.extension().and_then(|s| s.to_str()) == Some("bin") {
+                saved += gzip_and_remove(&path).unwrap_or(0);
+            }
+        }
+    }
+    Ok(saved)
+}
+
 fn finish_stop_capture(h: CaptureHandle) -> Result<WardenCaptureStatus, String> {
     let status = WardenCaptureStatus {
         running: false,
@@ -721,6 +768,7 @@ fn finish_stop_capture(h: CaptureHandle) -> Result<WardenCaptureStatus, String> 
             derived.iter().map(key_line),
         );
     }
+    let _ = archive_recording(&h.recording_dir);
     Ok(status)
 }
 
@@ -848,6 +896,43 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         assert_eq!(tcp_owner::owner_pid(port), Some(std::process::id()));
+    }
+
+    #[cfg(feature = "warden-private")]
+    #[test]
+    fn archive_recording_gzips_pcap_and_streams() {
+        let dir = std::env::temp_dir().join(format!("tf-warden-arch-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let streams = dir.join(DECODED_DIR);
+        fs::create_dir_all(&streams).unwrap();
+        fs::write(dir.join(PCAP_FILE), vec![7u8; 1024]).unwrap();
+        fs::write(streams.join("s2c_1.bin"), vec![5u8; 2048]).unwrap();
+        let saved = archive_recording(&dir).unwrap();
+        assert!(saved > 0);
+        assert!(!dir.join(PCAP_FILE).exists());
+        assert!(dir.join(format!("{PCAP_FILE}.gz")).is_file());
+        assert!(!streams.join("s2c_1.bin").exists());
+        let gz = streams.join("s2c_1.bin.gz");
+        assert!(gz.is_file());
+        let restored = crate::warden_parse::read_stream(&gz).unwrap();
+        assert_eq!(restored, vec![5u8; 2048]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn merge_key_lines_replaces_key_for_same_connection() {
+        let dir = std::env::temp_dir().join(format!("tf-warden-keys-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("ключи.txt");
+        let wrong = "conn=92.38.244.103:29000-192.168.0.5:60002|kc=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|ks=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        let right = "conn=92.38.244.103:29000-192.168.0.5:60002|kc=11111111111111111111111111111111|ks=22222222222222222222222222222222";
+        fs::write(&path, format!("{wrong}\n")).unwrap();
+        assert_eq!(merge_key_lines(&path, vec![right.to_string()]).unwrap(), 1);
+        let text = fs::read_to_string(&path).unwrap();
+        assert_eq!(text, format!("{right}\n"));
+        assert_eq!(merge_key_lines(&path, vec![right.to_string()]).unwrap(), 0);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -19,6 +19,7 @@ import {
   onWardenSummary,
   syncWardenNow,
   applyWardenSummary,
+  clearWardenSummary,
   matchWardenCharacters
 } from './liveSync.js';
 import * as warden from './client.js';
@@ -226,7 +227,7 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
             <input type="checkbox" role="switch" data-w-auto-capture ${auto ? 'checked' : ''}/>
             <span>Автоматически записывать при запуске персонажа или пати</span>
           </label>
-          <p class="muted">Запись стартует при нажатии «Запустить» и остановится через 30 секунд после закрытия всех клиентов игры, если новых запусков не было. После остановки запись уходит на сервер приёма, если он настроен. Ручная запись этим тумблером не останавливается.</p>
+          <p class="muted">Запись стартует при нажатии «Запустить» и остановится через 30 секунд после закрытия всех клиентов игры, если новых запусков не было. После остановки запись сжимается в <code>.gz</code> для экономии места и уходит на сервер приёма, если он настроен. Ручная запись этим тумблером не останавливается.</p>
         </div>
         <div class="warden-cap-status" data-w-cap-status>${captureText(capture)}</div>
         <div class="warden-devices">${devices.length ? devices.map(ip => `<label class="warden-check"><input type="checkbox" data-w-device value="${escapeHtml(ip)}" checked/> ${escapeHtml(ip)}</label>`).join('') : '<span class="muted">IPv4-адреса не найдены.</span>'}</div>
@@ -255,7 +256,10 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
       const sync = wardenSyncOptions();
       body.push(`
         <section class="warden-card">
-          <h4>Ники и проходки (самоцветы грёз)</h4>
+          <div class="row gap warden-row" style="align-items:center">
+            <h4 style="margin:0;flex:1">Ники и проходки (самоцветы грёз)</h4>
+            <button type="button" class="btn ghost" data-w-summary-reset ${capture?.running ? 'disabled' : ''} title="Скрыть данные прошлых записей до начала новой записи">Сбросить сводку</button>
+          </div>
           <p class="muted">${summary?.recording ? `Запись: <b>${escapeHtml(summary.recording)}</b>` : 'Последняя запись'}</p>
           <div class="warden-sync-options">
             <label class="warden-check"><input type="checkbox" data-w-sync-passes ${sync.syncPasses ? 'checked' : ''}/> Обновлять проходки персонажам по записи</label>
@@ -411,7 +415,7 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
 
   wrapper.addEventListener('click', event => {
     const target = event.target.closest?.(
-      '[data-w-relaunch-admin],[data-w-capture-start],[data-w-capture-stop],[data-w-upload-save],[data-w-upload-send],[data-w-refresh],[data-w-hide]'
+      '[data-w-relaunch-admin],[data-w-capture-start],[data-w-capture-stop],[data-w-summary-reset],[data-w-upload-save],[data-w-upload-send],[data-w-refresh],[data-w-hide]'
     );
     if (!target) return;
     event.preventDefault();
@@ -466,6 +470,16 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
         setNote('Запись остановлена.', 'ok');
         await syncWardenNow(name);
         await refresh();
+      });
+      return;
+    }
+    if (target.dataset.wSummaryReset !== undefined) {
+      void act(event, async () => {
+        if (capture?.running) throw new Error('Сначала остановите запись.');
+        await warden.wardenSummaryReset();
+        summary = clearWardenSummary();
+        setNote('Сводка Warden сброшена. Новые данные появятся после начала записи.', 'ok');
+        render();
       });
       return;
     }

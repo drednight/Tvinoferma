@@ -407,6 +407,7 @@ pub fn run() {
             warden::warden_capture_status,
             warden::warden_capture_devices,
             warden::warden_summary,
+            warden::warden_summary_reset,
             warden_upload::warden_upload_config_get,
             warden_upload::warden_upload_config_set,
             warden_upload::warden_upload_send,

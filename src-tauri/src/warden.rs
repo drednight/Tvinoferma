@@ -14,6 +14,7 @@ use tauri::{AppHandle, Manager};
 pub(crate) const PCAP_FILE: &str = "запись.pcap";
 pub(crate) const KEYS_FILE: &str = "ключи.txt";
 pub(crate) const DECODED_DIR: &str = "расшифровка";
+const SUMMARY_RESET_FILE: &str = "_summary_reset";
 const ROOT_ENV: &str = "TVINOFERMA_WARDEN_DIR";
 const MAX_NAME_LEN: usize = 255;
 
@@ -161,6 +162,11 @@ fn recording_location(root: &Path, requested: Option<String>) -> Result<(String,
 
 /// Папка последней записи (свежей по времени изменения) в корне.
 fn latest_recording_dir(root: &Path) -> Option<(String, PathBuf)> {
+    // После «Сбросить сводку» старые записи не показываются, пока не начнётся
+    // новая запись (при её старте маркер удаляется).
+    if root.join(SUMMARY_RESET_FILE).is_file() {
+        return None;
+    }
     let mut best: Option<(SystemTime, String, PathBuf)> = None;
     let Ok(days) = std::fs::read_dir(root) else {
         return None;
@@ -220,11 +226,13 @@ async fn start_capture_inner(
     #[cfg(feature = "warden-private")]
     {
         crate::warden_private::remember_app(app.clone());
+        let root_for_marker = root.clone();
         let status = tauri::async_runtime::spawn_blocking(move || {
             crate::warden_private::start_capture(&recording_dir, &recording, &ips)
         })
         .await
         .map_err(|_| "warden_capture_failed".to_string())??;
+        let _ = std::fs::remove_file(root_for_marker.join(SUMMARY_RESET_FILE));
         return Ok(status);
     }
     #[cfg(not(feature = "warden-private"))]
@@ -275,6 +283,7 @@ pub async fn warden_auto_capture_begin(app: AppHandle) -> Result<WardenCaptureSt
             return Ok(status);
         }
         let root = root_dir(&app).ok_or_else(|| "warden_root_missing".to_string())?;
+        let root_for_marker = root.clone();
         let (recording, recording_dir) = recording_location(&root, None)?;
         let started = tauri::async_runtime::spawn_blocking(move || {
             crate::warden_private::start_capture(&recording_dir, &recording, &[])
@@ -283,6 +292,7 @@ pub async fn warden_auto_capture_begin(app: AppHandle) -> Result<WardenCaptureSt
         .map_err(|_| "warden_capture_failed".to_string())?;
         match started {
             Ok(status) => {
+                let _ = std::fs::remove_file(root_for_marker.join(SUMMARY_RESET_FILE));
                 crate::warden_private::auto_capture_launch_begin(true)?;
                 Ok(status)
             }
@@ -362,6 +372,20 @@ pub async fn warden_capture_devices() -> Result<Vec<String>, String> {
     }
 }
 
+/// Сбросить показанную сводку Warden: старые записи не подставляются, пока не
+/// начнётся новая запись. Сами файлы записей остаются на диске.
+#[tauri::command]
+pub async fn warden_summary_reset(app: AppHandle) -> Result<serde_json::Value, String> {
+    ensure_enabled()?;
+    let root = root_dir(&app).ok_or_else(|| "warden_root_missing".to_string())?;
+    std::fs::create_dir_all(&root).map_err(|_| "warden_root_write_failed".to_string())?;
+    let marker = root.join(SUMMARY_RESET_FILE);
+    let _ = std::fs::remove_file(&marker);
+    std::fs::write(&marker, epoch_secs(SystemTime::now()).to_string())
+        .map_err(|_| "warden_root_write_failed".to_string())?;
+    Ok(serde_json::json!({ "ok": true }))
+}
+
 /// Сводка по записи: ники/проходки и бои Арены. Без имени — текущая или последняя.
 #[tauri::command]
 pub async fn warden_summary(
@@ -430,6 +454,21 @@ mod tests {
             dir,
             Path::new("Z:/Documents/Твиноферма/01-01-1970/запись 03-00")
         );
+    }
+
+    #[test]
+    fn summary_reset_marker_hides_old_recordings_until_new_one() {
+        let root = std::env::temp_dir().join(format!("tf-warden-reset-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let rec = root.join("01-01-2026").join("запись 03-00");
+        std::fs::create_dir_all(rec.join(DECODED_DIR)).unwrap();
+        let found = latest_recording_dir(&root).expect("запись не найдена");
+        assert_eq!(found.0, "01-01-2026/запись 03-00");
+        std::fs::write(root.join(SUMMARY_RESET_FILE), "0").unwrap();
+        assert!(latest_recording_dir(&root).is_none());
+        std::fs::remove_file(root.join(SUMMARY_RESET_FILE)).unwrap();
+        assert!(latest_recording_dir(&root).is_some());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

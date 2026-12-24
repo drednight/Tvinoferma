@@ -100,6 +100,8 @@ impl KeyStore {
     pub fn add_line(&mut self, line: &str) -> bool {
         match parse_line(line) {
             Some(e) => {
+                // Для одного соединения актуален последний выведенный ключ.
+                self.entries.retain(|old| old.conn != e.conn);
                 self.entries.push(e);
                 true
             }

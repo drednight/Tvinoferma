@@ -313,7 +313,7 @@ fn analyze_stream(
     stream: u32,
     my_nick: &str,
 ) -> Option<ArenaMatch> {
-    let buf = std::fs::read(path).ok()?;
+    let buf = super::read_stream(path).ok()?;
     if buf.is_empty() {
         return None;
     }
@@ -528,37 +528,39 @@ pub fn scan_dir(dir: &Path, my_nick: &str) -> Vec<ArenaMatch> {
     let Ok(rd) = std::fs::read_dir(&streams_dir) else {
         return Vec::new();
     };
-    let mut streams: Vec<u32> = Vec::new();
+    let mut streams: Vec<(u32, std::path::PathBuf)> = Vec::new();
     for e in rd.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
-        if let Some(rest) = name
-            .strip_prefix("s2c_")
-            .and_then(|s| s.strip_suffix(".bin"))
-        {
+        let (idx, path) = if name == "s2c.bin" || name == "s2c.bin.gz" {
+            (1u32, e.path())
+        } else if let Some(rest) = name.strip_prefix("s2c_") {
+            let Some(rest) = rest
+                .strip_suffix(".bin.gz")
+                .or_else(|| rest.strip_suffix(".bin"))
+            else {
+                continue;
+            };
             if rest.chars().all(|c| c.is_ascii_digit()) {
-                if let Ok(n) = rest.parse::<u32>() {
-                    streams.push(n);
+                match rest.parse::<u32>() {
+                    Ok(n) => (n, e.path()),
+                    Err(_) => continue,
                 }
+            } else {
+                continue;
             }
-        }
+        } else {
+            continue;
+        };
+        streams.push((idx, path));
     }
-    let single = streams.is_empty() && streams_dir.join("s2c.bin").is_file();
-    if single {
-        streams.push(1);
-    }
-    streams.sort_unstable();
+    streams.sort_by_key(|(n, _)| *n);
     let session = dir
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
     let session_path = dir.display().to_string();
     let mut matches: Vec<ArenaMatch> = Vec::new();
-    for stream in streams {
-        let path = if single {
-            streams_dir.join("s2c.bin")
-        } else {
-            streams_dir.join(format!("s2c_{stream}.bin"))
-        };
+    for (stream, path) in streams {
         if let Some(m) = analyze_stream(&path, &session, &session_path, stream, my_nick) {
             matches.push(m);
         }

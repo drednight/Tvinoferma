@@ -82,4 +82,10 @@ describe('Warden: скрытая активация через пробный п
     expect(page).toMatch(/setWardenSyncOptions/);
     expect(page).toMatch(/syncWardenNow/);
   });
+
+  it('сводку Warden можно сбросить до новой записи', () => {
+    expect(page).toMatch(/data-w-summary-reset/);
+    expect(page).toMatch(/wardenSummaryReset/);
+    expect(page).toMatch(/clearWardenSummary/);
+  });
 });

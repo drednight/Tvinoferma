@@ -5486,6 +5486,7 @@ version = "3.0.0"
 dependencies = [
  "aes-gcm",
  "age",
+ "flate2",
  "image",
  "keyring",
  "pw-capture",

@@ -18,6 +18,7 @@ export const wardenAutoCaptureEnd = () => call('warden_auto_capture_end');
 export const wardenCaptureStatus = () => call('warden_capture_status');
 export const wardenCaptureStop = () => call('warden_capture_stop');
 export const wardenSummary = name => call('warden_summary', { name: name || null });
+export const wardenSummaryReset = () => call('warden_summary_reset');
 export const wardenUploadConfigGet = () => call('warden_upload_config_get');
 export const wardenUploadConfigSet = ({ url = '', autoSend = true } = {}) =>
   call('warden_upload_config_set', { url, autoSend });

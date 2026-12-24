@@ -46,15 +46,18 @@ fn stream_paths(dir: &Path) -> Vec<(usize, PathBuf)> {
     let Ok(rd) = std::fs::read_dir(&base) else {
         return Vec::new();
     };
-    let mut by_prefix: BTreeMap<Vec<u8>, (u64, usize, PathBuf)> = BTreeMap::new();
+    let mut out: Vec<(usize, PathBuf)> = Vec::new();
     for entry in rd.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        let (idx, path) = if name == "s2c.bin" {
+        let (idx, path) = if name == "s2c.bin" || name == "s2c.bin.gz" {
             (1usize, entry.path())
-        } else if let Some(rest) = name
-            .strip_prefix("s2c_")
-            .and_then(|s| s.strip_suffix(".bin"))
-        {
+        } else if let Some(rest) = name.strip_prefix("s2c_") {
+            let Some(rest) = rest
+                .strip_suffix(".bin.gz")
+                .or_else(|| rest.strip_suffix(".bin"))
+            else {
+                continue;
+            };
             let Ok(idx) = rest.parse::<usize>() else {
                 continue;
             };
@@ -62,27 +65,11 @@ fn stream_paths(dir: &Path) -> Vec<(usize, PathBuf)> {
         } else {
             continue;
         };
-        let Ok(f) = std::fs::File::open(&path) else {
-            continue;
-        };
-        use std::io::Read;
-        let mut prefix = Vec::new();
-        let _ = f.take(64 * 1024).read_to_end(&mut prefix);
-        if prefix.is_empty() {
-            continue;
-        }
         let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-        match by_prefix.get(&prefix) {
-            Some((old_size, _, _)) if *old_size >= size => {}
-            _ => {
-                by_prefix.insert(prefix, (size, idx, path));
-            }
+        if size > 0 {
+            out.push((idx, path));
         }
     }
-    let mut out: Vec<(usize, PathBuf)> = by_prefix
-        .into_values()
-        .map(|(_, idx, path)| (idx, path))
-        .collect();
     out.sort_by_key(|(idx, _)| *idx);
     out
 }
@@ -189,7 +176,7 @@ pub fn scan_dir(dir: &Path) -> Vec<GemSnapshot> {
     let pids = stream_pids(dir);
     let mut per_char: BTreeMap<u32, GemSnapshot> = BTreeMap::new();
     for (idx, path) in streams {
-        let Ok(data) = std::fs::read(&path) else {
+        let Ok(data) = super::read_stream(&path) else {
             continue;
         };
         if data.is_empty() {
