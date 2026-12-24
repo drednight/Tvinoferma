@@ -387,6 +387,12 @@ export function openCharacterForm(char = null) {
           coinState.ancientCoins = finalCoins;
         }
 
+        const nextSky = {
+          name: getSafeStr('sky-name') || null,
+          level: formData.get('sky-level') ? parseInt(formData.get('sky-level'), 10) : null
+        };
+        const skyChanged =
+          (currentChar.sky?.name ?? null) !== nextSky.name || (currentChar.sky?.level ?? null) !== nextSky.level;
         const newCharData = {
           ...currentChar,
           nick: nick,
@@ -394,10 +400,10 @@ export function openCharacterForm(char = null) {
           partyIds: partyIdsNext,
           mainPartyId: mainPartyNext,
           level: parseInt(formData.get('level'), 10) || 1,
-          sky: {
-            name: getSafeStr('sky-name') || null,
-            level: formData.get('sky-level') ? parseInt(formData.get('sky-level'), 10) : null
-          },
+          sky: nextSky,
+          // Прогресс неба относится к старому уровню неба; после ручной смены
+          // неба его нужно снять до новой записи Warden.
+          skyExp: skyChanged ? null : (currentChar.skyExp ?? null),
           siteLogin: { mode: formData.get('site-gamecenter') ? 'gamecenter' : 'standard' },
           contacts: {
             email: getSafeStr('contact-email'),

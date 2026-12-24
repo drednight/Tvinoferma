@@ -22,6 +22,7 @@ import { getClassIconSrc } from '../../core/constants.js';
 import { openCharacterForm } from './formEditor.js';
 import { levelBonusLabel } from './stateManager.js';
 import { statChange, statChangeAt, statsChangeLog, statsComparison, statsHistory } from './statsHistory.js';
+import { skyProgress } from './skyProgress.js';
 import { ALL_FIELDS } from '../../data/characterFields.js';
 import { showCharactersWithTag } from './list.js';
 import { openSyncHelper, refreshBalanceFor, refreshAuthFor } from '../sync/syncManager.js';
@@ -157,6 +158,24 @@ export function openCharacterProfile(char, { onClose = () => {} } = {}) {
     : '';
 
   const statsSets = char.statsSets || {};
+  const skyProg = skyProgress(sky, char.skyExp);
+  const skyProgressHtml =
+    skyProg && (skyProg.current !== null || skyProg.max)
+      ? (() => {
+          const pct = Math.max(0, Math.min(100, Number(skyProg.percent) || 0));
+          const current = skyProg.current !== null ? skyProg.current.toLocaleString('ru-RU') : '';
+          const required = skyProg.required.toLocaleString('ru-RU');
+          const head = skyProg.max ? 'Максимальный уровень неба' : `Духовное знание: ${current} / ${required}`;
+          const note = skyProg.max
+            ? 'Выше уровней неба нет'
+            : `До «${escapeHtml(skyProg.next?.name || '')}${skyProg.next?.level ? ` (ур. ${skyProg.next.level})` : ''}»: осталось ${skyProg.remaining.toLocaleString('ru-RU')} ДЗ`;
+          return `<div class="pf-sky-progress">
+            <div class="pf-sky-progress-head"><span>${escapeHtml(head)}</span><span>${pct.toFixed(0)}%</span></div>
+            <div class="pf-sky-progress-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${skyProg.required}" aria-valuenow="${skyProg.current ?? 0}" aria-label="Прогресс уровня неба"><span style="width:${pct.toFixed(1)}%"></span></div>
+            <div class="pf-sky-progress-note">${note}</div>
+          </div>`;
+        })()
+      : '';
   const setKeys = [
     ['pa', 'Показатель атаки (ПА)'],
     ['pz', 'Показатель защиты (ПЗ)'],
@@ -237,6 +256,7 @@ export function openCharacterProfile(char, { onClose = () => {} } = {}) {
               <span>☁️ ${escapeHtml(sky.name || 'Небо не выбрано')}${sky.level ? ` (Ур.${sky.level})` : ''}</span>
               <span>🛡️ Пати: ${escapeHtml(activeMainParty || archivedMainParty?.party.name || NO_PARTY_LABEL)}${!activeMainParty && archivedMainParty ? ' · архив' : ''}</span>
             </div>
+            ${skyProgressHtml}
             <p class="pf-meta-line muted" id="profile-auth-line">${isArchived ? '📦 Персонаж в архиве · автоматические проверки для него отключены' : authLineHtml(char)}</p>
             ${extraPartiesHtml(char)}
             <p class="pf-meta-line muted" title="Внутренний id: так персонаж называется в журнале задач и в папке профиля браузера">id: <code>${escapeHtml(char.id)}</code></p>

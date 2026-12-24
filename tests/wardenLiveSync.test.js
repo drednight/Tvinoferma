@@ -22,6 +22,7 @@ beforeEach(() => {
     autoCapture: false,
     syncPasses: true,
     syncStats: true,
+    syncSky: true,
     syncNick: false
   };
   state.characters = [
@@ -185,6 +186,55 @@ describe('Warden: обновление проходок по записи', () =
     });
     expect(state.characters[0].level).toBe(1);
     expect(state.characters[0].stats.hp).toBe(0);
+    expect(mocks.persist).not.toHaveBeenCalled();
+  });
+
+  it('ловит небо и уровень неба по записи и сохраняет духовное знание', async () => {
+    rememberLaunched(101, 'first');
+    await applyWardenSummary({
+      characters: [
+        {
+          character_id: 1,
+          character: 'Первый',
+          pid: 101,
+          realm: { level: 45, exp: 1234, receiveExp: 55 }
+        }
+      ]
+    });
+    expect(state.characters[0].sky).toEqual({ name: 'Небо ясности', level: 5 });
+    expect(state.characters[0].skyExp).toBe(1234);
+    expect(mocks.persist).toHaveBeenCalled();
+
+    // Смена уровня неба пересчитывает название неба и подуровень.
+    await applyWardenSummary({
+      characters: [
+        {
+          character_id: 1,
+          character: 'Первый',
+          pid: 101,
+          realm: { level: 46, exp: 0 }
+        }
+      ]
+    });
+    expect(state.characters[0].sky).toEqual({ name: 'Небо ясности', level: 6 });
+    expect(state.characters[0].skyExp).toBe(0);
+  });
+
+  it('не обновляет небо, когда галочка выключена', async () => {
+    state.settings.warden.syncSky = false;
+    rememberLaunched(101, 'first');
+    await applyWardenSummary({
+      characters: [
+        {
+          character_id: 1,
+          character: 'Первый',
+          pid: 101,
+          realm: { level: 30, exp: 500 }
+        }
+      ]
+    });
+    expect(state.characters[0].sky).toBeUndefined();
+    expect(state.characters[0].skyExp).toBeUndefined();
     expect(mocks.persist).not.toHaveBeenCalled();
   });
 });

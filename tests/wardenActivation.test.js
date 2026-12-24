@@ -17,6 +17,7 @@ describe('Warden: скрытая активация через пробный п
       autoCapture: false,
       syncPasses: true,
       syncStats: true,
+      syncSky: true,
       syncNick: false
     });
     expect(normalizeState({}).settings.warden).toEqual({
@@ -24,6 +25,7 @@ describe('Warden: скрытая активация через пробный п
       autoCapture: false,
       syncPasses: true,
       syncStats: true,
+      syncSky: true,
       syncNick: false
     });
     expect(normalizeState({ settings: { warden: { enabled: true } } }).settings.warden).toEqual({
@@ -31,6 +33,7 @@ describe('Warden: скрытая активация через пробный п
       autoCapture: false,
       syncPasses: true,
       syncStats: true,
+      syncSky: true,
       syncNick: false
     });
     expect(
@@ -40,6 +43,7 @@ describe('Warden: скрытая активация через пробный п
       autoCapture: true,
       syncPasses: true,
       syncStats: true,
+      syncSky: true,
       syncNick: true
     });
     expect(
@@ -51,6 +55,7 @@ describe('Warden: скрытая активация через пробный п
       autoCapture: false,
       syncPasses: false,
       syncStats: false,
+      syncSky: true,
       syncNick: false
     });
   });
@@ -83,9 +88,10 @@ describe('Warden: скрытая активация через пробный п
     expect(page).toMatch(/toast\(message, 'error'\)/);
   });
 
-  it('на странице есть галочки обновления проходок, характеристик и смены ника по игре', () => {
+  it('на странице есть галочки обновления проходок, характеристик, неба и смены ника по игре', () => {
     expect(page).toMatch(/data-w-sync-passes/);
     expect(page).toMatch(/data-w-sync-stats/);
+    expect(page).toMatch(/data-w-sync-sky/);
     expect(page).toMatch(/data-w-sync-nick/);
     expect(page).toMatch(/setWardenSyncOptions/);
     expect(page).toMatch(/syncWardenNow/);

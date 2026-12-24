@@ -134,6 +134,21 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.char-sky-progress {
+  width: min(170px, 100%);
+  height: 5px;
+  margin-top: 4px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+}
+.char-sky-progress > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--accent), var(--gold));
+}
 
 .card-head-side {
   display: flex;

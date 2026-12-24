@@ -14,6 +14,7 @@ import { PASS_TYPES, getClassIconSrc } from '../../core/constants.js';
 // Импортируем модульную систему персонажей
 import { openCharacterProfile, openCharacterForm } from './index.js';
 import { levelBonusLabel } from './stateManager.js';
+import { skyProgress } from './skyProgress.js';
 
 // НОВЫЕ ИМПОРТЫ ДЛЯ СИНХРОНИЗАЦИИ
 import { hasGameCenterPath } from '../launcher/launch.js';
@@ -767,6 +768,17 @@ function generateCardHTML(char, { archived = false } = {}) {
   const skyInfo = char.sky?.name
     ? `${escapeHtml(char.sky.name)}${char.sky.level ? ` (Ур.${char.sky.level})` : ''}`
     : 'Небо не выбрано';
+  const skyProg = skyProgress(char.sky, char.skyExp);
+  const skyProgressHtml =
+    skyProg && (skyProg.current !== null || skyProg.max)
+      ? (() => {
+          const pct = Math.max(0, Math.min(100, Number(skyProg.percent) || 0));
+          const title = skyProg.max
+            ? 'Максимальный уровень неба'
+            : `До следующего уровня неба осталось ${skyProg.remaining.toLocaleString('ru-RU')} ДЗ (${skyProg.current.toLocaleString('ru-RU')} / ${skyProg.required.toLocaleString('ru-RU')})`;
+          return `<div class="char-sky-progress" title="${escapeHtml(title)}" role="progressbar" aria-valuemin="0" aria-valuemax="${skyProg.required}" aria-valuenow="${skyProg.current ?? skyProg.required}"><span style="width:${pct.toFixed(1)}%"></span></div>`;
+        })()
+      : '';
 
   const stats = char.stats || {};
   const fmtStat = val => (val > 0 ? val : '-');
@@ -846,6 +858,7 @@ function generateCardHTML(char, { archived = false } = {}) {
                 <span class="char-fact char-level">Ур. ${char.level}${levelBonusLabel(char) ? ` <b class="char-bu" title="Бонус к уровню">${levelBonusLabel(char)}</b>` : ''}</span>
               </div>
               <div class="char-sky">${skyInfo}</div>
+              ${skyProgressHtml}
             </div>
           </div>
 

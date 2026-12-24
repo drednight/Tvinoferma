@@ -9,6 +9,7 @@ import { state } from '../../core/state.js';
 import { persist } from '../../core/storage.js';
 import { launchedOwners, rememberLaunched, renameLaunchedCharacter } from '../launcher/launchedWindows.js';
 import { rememberStatsBefore } from '../characters/statsHistory.js';
+import { skyFromRealmLevel } from '../characters/skyProgress.js';
 import { wardenEnabled, wardenSyncOptions } from './state.js';
 import * as warden from './client.js';
 
@@ -147,8 +148,9 @@ async function applyWardenSummaryInner(summary, options = {}) {
   const settings = wardenSyncOptions();
   const syncPasses = options.syncPasses ?? settings.syncPasses;
   const syncStats = options.syncStats ?? settings.syncStats;
+  const syncSky = options.syncSky ?? settings.syncSky;
   const syncNick = options.syncNick ?? settings.syncNick;
-  if (!syncPasses && !syncStats && !syncNick) return { changed: false, renamed: 0 };
+  if (!syncPasses && !syncStats && !syncSky && !syncNick) return { changed: false, renamed: 0 };
 
   const matched = matchWardenCharacters(summary);
   const now = new Date().toISOString();
@@ -208,6 +210,31 @@ async function applyWardenSummaryInner(summary, options = {}) {
         character.updatedAt = now;
         changed = true;
       }
+    }
+    if (syncSky && row.realm && typeof row.realm === 'object') {
+      let skyChanged = false;
+      const realmLevel = Math.trunc(Number(row.realm.level));
+      if (Number.isFinite(realmLevel) && realmLevel >= 1 && realmLevel <= 100) {
+        const mapped = skyFromRealmLevel(realmLevel);
+        if (mapped && (character.sky?.name !== mapped.name || Number(character.sky?.level) !== mapped.level)) {
+          character.sky = { name: mapped.name, level: mapped.level };
+          skyChanged = true;
+          changed = true;
+        }
+      }
+      const rawExp = row.realm.exp;
+      const hasExp = rawExp !== null && rawExp !== undefined && rawExp !== '' && Number.isFinite(Number(rawExp));
+      if (hasExp) {
+        const exp = Math.max(0, Math.trunc(Number(rawExp)));
+        if (character.skyExp !== exp) {
+          character.skyExp = exp;
+          changed = true;
+        }
+      } else if (skyChanged && character.skyExp != null) {
+        character.skyExp = null;
+        changed = true;
+      }
+      if (skyChanged || hasExp) character.updatedAt = now;
     }
     if (syncNick && validGameNick(row.character)) {
       const nextNick = String(row.character).trim();

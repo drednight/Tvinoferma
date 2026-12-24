@@ -47,6 +47,7 @@ export function createEmptyCharacter() {
     notes: '',
     level: 1,
     sky: { name: null, level: null },
+    skyExp: null,
     contacts: { email: '', password: '', recoveryEmail: '', phone: '' },
     siteLogin: { mode: 'standard' },
     launch: {

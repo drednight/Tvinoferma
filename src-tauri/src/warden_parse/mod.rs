@@ -8,6 +8,7 @@ pub mod arena;
 pub mod containers;
 pub mod frame;
 pub mod gems;
+pub mod realm;
 pub mod stats;
 pub mod tables;
 

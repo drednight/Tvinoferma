@@ -8,6 +8,7 @@ use serde::Serialize;
 
 use super::containers;
 use super::frame::{self, PacketTimes};
+use super::realm::RealmInfo;
 use super::stats::{SelfStats, StatsSets};
 
 pub const GEM_WEAPON: u32 = 50410;
@@ -27,6 +28,7 @@ pub struct GemSnapshot {
     pub armor: Option<u64>,
     pub stats: Option<SelfStats>,
     pub stats_sets: Option<StatsSets>,
+    pub realm: Option<RealmInfo>,
 }
 
 fn observer_id(data: &[u8], packets: &[frame::Pkt]) -> u32 {
@@ -202,6 +204,7 @@ pub fn scan_dir(dir: &Path) -> Vec<GemSnapshot> {
         let entries = containers::extract(&data, &packets);
         let (has_inventory, counts) = gem_counts(&entries);
         let (stats, stats_sets) = super::stats::extract_full(&data, &packets);
+        let realm = super::realm::extract(&data, &packets, observer);
         let snap = GemSnapshot {
             character_id: observer,
             character,
@@ -214,6 +217,7 @@ pub fn scan_dir(dir: &Path) -> Vec<GemSnapshot> {
             armor: counts[2],
             stats,
             stats_sets,
+            realm,
         };
         match per_char.get_mut(&observer) {
             Some(old) => {
@@ -225,6 +229,9 @@ pub fn scan_dir(dir: &Path) -> Vec<GemSnapshot> {
                     if snap.stats_sets.is_some() {
                         old.stats_sets = snap.stats_sets;
                     }
+                    if snap.realm.is_some() {
+                        old.realm = snap.realm;
+                    }
                     continue;
                 }
                 let mut next = snap;
@@ -233,6 +240,9 @@ pub fn scan_dir(dir: &Path) -> Vec<GemSnapshot> {
                 }
                 if next.stats_sets.is_none() {
                     next.stats_sets = old.stats_sets.take();
+                }
+                if next.realm.is_none() {
+                    next.realm = old.realm.take();
                 }
                 *old = next;
             }

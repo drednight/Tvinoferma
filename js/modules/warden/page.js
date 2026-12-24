@@ -23,6 +23,7 @@ import {
   matchWardenCharacters
 } from './liveSync.js';
 import * as warden from './client.js';
+import { skyFromRealmLevel } from '../characters/skyProgress.js';
 
 const ERROR_TEXT = {
   warden_disabled: 'Warden не включён в этой сборке (нужен --features warden-private).',
@@ -109,11 +110,19 @@ function statsHtml(stats) {
   return `<span title="${escapeHtml(title)}">${escapeHtml(parts.join(' · ') || 'получены')}${setsNote}</span>`;
 }
 
+function realmHtml(realm) {
+  const level = Math.trunc(Number(realm?.level));
+  if (!Number.isFinite(level) || level < 1 || level > 100) return '<span class="muted">—</span>';
+  const sky = skyFromRealmLevel(level);
+  const exp = realm.exp != null && Number.isFinite(Number(realm.exp)) ? ` · ${fmtNum(realm.exp)} ДЗ` : '';
+  return `<span title="Уровень неба ${level}">${escapeHtml(sky?.name || '')}${sky?.level ? ` (ур. ${sky.level})` : ''}${escapeHtml(exp)}</span>`;
+}
+
 function charactersHtml(summary) {
   const rows = matchWardenCharacters(summary);
   if (!rows.length) return '<p class="muted">Персонажи и проходки ещё не расшифрованы.</p>';
   return `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px">
-    <thead><tr><th style="text-align:left">Ник в игре</th><th>ID</th><th>PID</th><th style="text-align:left">Персонаж Твинофермы</th><th>Оружие</th><th>Реликвия</th><th>Доспех</th><th style="text-align:left">Характеристики</th><th style="text-align:left">Примечание</th></tr></thead>
+    <thead><tr><th style="text-align:left">Ник в игре</th><th>ID</th><th>PID</th><th style="text-align:left">Персонаж Твинофермы</th><th>Оружие</th><th>Реликвия</th><th>Доспех</th><th style="text-align:left">Небо</th><th style="text-align:left">Характеристики</th><th style="text-align:left">Примечание</th></tr></thead>
     <tbody>${rows
       .map(
         c => `<tr>
@@ -130,6 +139,7 @@ function charactersHtml(summary) {
           <td style="text-align:center">${c.has_inventory ? Number(c.weapon ?? 0) : '—'}</td>
           <td style="text-align:center">${c.has_inventory ? Number(c.relic ?? 0) : '—'}</td>
           <td style="text-align:center">${c.has_inventory ? Number(c.armor ?? 0) : '—'}</td>
+          <td>${realmHtml(c.realm)}</td>
           <td>${statsHtml(c.stats)}</td>
           <td class="muted">${c.has_inventory ? escapeHtml(c.session || '') : 'инвентарь не открывался'}</td>
         </tr>`
@@ -288,6 +298,7 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
           <div class="warden-sync-options">
             <label class="warden-check"><input type="checkbox" data-w-sync-passes ${sync.syncPasses ? 'checked' : ''}/> Обновлять проходки персонажам по записи</label>
             <label class="warden-check"><input type="checkbox" data-w-sync-stats ${sync.syncStats ? 'checked' : ''}/> Обновлять характеристики персонажам по записи</label>
+            <label class="warden-check"><input type="checkbox" data-w-sync-sky ${sync.syncSky ? 'checked' : ''}/> Обновлять небо и уровень неба по записи</label>
             <label class="warden-check"><input type="checkbox" data-w-sync-nick ${sync.syncNick ? 'checked' : ''}/> Менять ник на точный ник из игры</label>
             <p class="muted">Обновляются только персонажи, которых удалось сопоставить: по PID запущенного клиента, иначе по точному нику. Проходки и характеристики сохраняются по мере поступления пакетов и перед остановкой записи.</p>
           </div>
@@ -433,6 +444,14 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
         await setWardenSyncOptions({ syncStats: enabled });
         setNote(enabled ? 'Обновление характеристик включено.' : 'Обновление характеристик выключено.', 'ok');
         if (enabled) await applyWardenSummary(summary, { syncStats: true });
+        render();
+      });
+    } else if (t.matches?.('[data-w-sync-sky]')) {
+      const enabled = t.checked;
+      void act(event, async () => {
+        await setWardenSyncOptions({ syncSky: enabled });
+        setNote(enabled ? 'Обновление неба включено.' : 'Обновление неба выключено.', 'ok');
+        if (enabled) await applyWardenSummary(summary, { syncSky: true });
         render();
       });
     } else if (t.matches?.('[data-w-sync-nick]')) {

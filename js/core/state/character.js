@@ -30,6 +30,13 @@ export function normalizeStatsSets(input) {
   return { pa: one(input?.pa), pz: one(input?.pz) };
 }
 
+/** Духовное знание текущего уровня неба (локально, из записи Warden). */
+export function normalizeSkyExp(input) {
+  if (input === null || input === undefined || input === '') return null;
+  const value = Number(input);
+  return Number.isFinite(value) ? Math.max(0, Math.trunc(value)) : null;
+}
+
 /**
  * История характеристик: список снимков `{ at, stats }`.
  * Чужой мусор в state.json отсекаем, число снимков ограничиваем — иначе файл
@@ -176,6 +183,7 @@ export function normalizeCharacter(input = {}) {
     // Без неё в профиле не показать «было → стало», а после перезапуска история просто пропала бы
     statsHistory: normalizeStatsHistory(input.statsHistory),
     statsSets: normalizeStatsSets(input.statsSets),
+    skyExp: normalizeSkyExp(input.skyExp),
     tags: normalizeTags(input.tags),
 
     ancientCoins: roundCoins(Number(input.ancientCoins) || 0),

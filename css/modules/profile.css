@@ -92,6 +92,43 @@
   font-size: 0.86rem;
   color: var(--text-dim);
 }
+.pf-sky-progress {
+  margin-top: 8px;
+  max-width: 430px;
+  font-size: 0.78rem;
+  color: var(--text-dim);
+}
+.pf-sky-progress-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.pf-sky-progress-head span:last-child {
+  color: var(--muted);
+  font-weight: 650;
+}
+.pf-sky-progress-bar {
+  height: 7px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+}
+.pf-sky-progress-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--accent), var(--gold));
+  transition: width 0.2s;
+}
+.pf-sky-progress-note {
+  margin-top: 4px;
+  color: var(--text-faint);
+  font-size: 0.74rem;
+}
+
 .pf-tags {
   display: flex;
   flex-wrap: wrap;
