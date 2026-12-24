@@ -7,8 +7,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::frame::Pkt;
 
-pub const MAGIC: [u8; 4] = [0x7b, 0x60, 0xe1, 0x30];
-
 #[derive(Clone, Debug)]
 pub struct Cell {
     pub text: String,
@@ -323,18 +321,37 @@ fn utf16_len8_allow_empty(b: &[u8], p: usize) -> Option<(String, usize)> {
     ))
 }
 
-fn find_magic(b: &[u8]) -> Vec<usize> {
+/// Позиции всех вхождений четырёхбайтового маркера.
+fn find_marker(b: &[u8], marker: &[u8; 4]) -> Vec<usize> {
     let mut out = Vec::new();
     let mut p = 0usize;
-    while p + MAGIC.len() <= b.len() {
-        if b[p..p + MAGIC.len()] == MAGIC {
+    while p + marker.len() <= b.len() {
+        if b[p..p + marker.len()] == marker[..] {
             out.push(p);
-            p += MAGIC.len();
+            p += marker.len();
         } else {
             p += 1;
         }
     }
     out
+}
+
+/// WID наблюдателя этого потока. В заголовках пакетов 92/108 он стоит
+/// в байтах 4..8; раньше здесь ошибочно использовали WID одного персонажа
+/// (0x7b60e130) как «магию», из-за чего чужие ники не разбирались.
+fn stream_observer(s2c: &[u8], packets: &[Pkt]) -> u32 {
+    for p in packets {
+        if (p.opcode == 92 || p.opcode == 108) && p.depth == 0 && p.len >= 8 {
+            let Some(body) = s2c.get(p.body..p.body + p.len) else {
+                continue;
+            };
+            let id = be32(body, 4).unwrap_or(0);
+            if id != 0 {
+                return id;
+            }
+        }
+    }
+    0
 }
 
 pub fn class_name(v: u8) -> String {
@@ -358,6 +375,47 @@ pub fn class_name(v: u8) -> String {
         "Дух Крови",
     ];
     NAMES.get(v as usize).copied().unwrap_or("").to_string()
+}
+
+/// Ник своего персонажа из пакета входа/карточки (83). Нужен как запасной
+/// вариант, если в записи нет таблицы 4817/4503 с собственным WID.
+pub fn self_nickname(s2c: &[u8], packets: &[Pkt], observer: u32) -> Option<String> {
+    if observer == 0 {
+        return None;
+    }
+    let marker = observer.to_be_bytes();
+    for p in packets {
+        if p.opcode != 83 && p.opcode != 4817 {
+            continue;
+        }
+        let Some(body) = s2c.get(p.body..p.body + p.len) else {
+            continue;
+        };
+        let plausible = |name: &str| {
+            let name = name.trim();
+            !name.is_empty()
+                && name.chars().count() <= 48
+                && !name.chars().any(|c| c.is_control())
+                && name.chars().any(|c| c.is_alphanumeric())
+        };
+        if p.opcode == 4817 {
+            if let Some((name, _)) = utf16_len8(body, 12) {
+                if plausible(&name) {
+                    return Some(name.trim().to_string());
+                }
+            }
+            continue;
+        }
+        let Some(pos) = find_marker(body, &marker).into_iter().next() else {
+            continue;
+        };
+        if let Some((name, _)) = utf16_len8(body, pos + 15) {
+            if plausible(&name) {
+                return Some(name.trim().to_string());
+            }
+        }
+    }
+    None
 }
 
 pub fn post_name(v: u8) -> String {
@@ -416,11 +474,12 @@ fn parse_clan_record(b: &[u8], p: usize) -> Option<(Vec<Cell>, usize)> {
     Some((cells, end))
 }
 
-fn parse_clan(b: &[u8], p: &Pkt, out: &mut Table) {
-    if p.opcode != 4503 {
+fn parse_clan(b: &[u8], p: &Pkt, out: &mut Table, observer: u32) {
+    if p.opcode != 4503 || observer == 0 {
         return;
     }
-    let Some(mpos) = find_magic(b).into_iter().next() else {
+    let marker = observer.to_be_bytes();
+    let Some(mpos) = find_marker(b, &marker).into_iter().next() else {
         return;
     };
     let Some(dlen) = b.get(mpos + 8).copied() else {
@@ -451,11 +510,12 @@ fn parse_clan(b: &[u8], p: &Pkt, out: &mut Table) {
 
 // ─────────────────────────────── гильдии 4815 ───────────────────────────────
 
-fn parse_guild(b: &[u8], p: &Pkt, out: &mut Table) {
+fn parse_guild(b: &[u8], p: &Pkt, out: &mut Table, observer: u32) {
     if p.opcode != 4815 || b.len() < 32 {
         return;
     }
-    let official = b.len() >= 4 && b[0..4] == MAGIC;
+    let marker = observer.to_be_bytes();
+    let official = observer != 0 && b.len() >= 4 && b[0..4] == marker;
     let local = b.len() >= 20 && b[8..12] == [0, 0, 0, 0];
     if !official && !local {
         return;
@@ -615,11 +675,11 @@ fn role_clan(rf: &Table, guilds: &BTreeMap<u32, String>) -> Table {
 
 // ─────────────────────────────── события 4505 ───────────────────────────────
 
-fn parse_guild_events(b: &[u8], p: &Pkt, out: &mut Table) {
-    if p.opcode != 4505 || b.len() < 31 {
+fn parse_guild_events(b: &[u8], p: &Pkt, out: &mut Table, observer: u32) {
+    if p.opcode != 4505 || b.len() < 31 || observer == 0 {
         return;
     }
-    if b.get(4..8) != Some(MAGIC.as_slice()) {
+    if b.get(4..8) != Some(observer.to_be_bytes().as_slice()) {
         return;
     }
     let Some(character) = be32(b, 12) else { return };
@@ -1201,9 +1261,11 @@ pub fn extract(packets: &[Pkt], s2c: &[u8]) -> Vec<Table> {
         ],
     );
 
+    let observer = stream_observer(s2c, packets);
     parse_all(
         s2c,
         packets,
+        observer,
         &mut entities,
         &mut classes,
         &mut clan,
@@ -1254,6 +1316,7 @@ pub fn extract(packets: &[Pkt], s2c: &[u8]) -> Vec<Table> {
 fn parse_all(
     buf: &[u8],
     packets: &[Pkt],
+    observer: u32,
     entities: &mut Table,
     classes: &mut Table,
     clan: &mut Table,
@@ -1261,93 +1324,99 @@ fn parse_all(
     rf: &mut Table,
     events: &mut Table,
 ) {
-    // Персонажи 92/108.
-    for p in packets {
-        if p.opcode != 92 && p.opcode != 108 {
-            continue;
-        }
-        let body = &buf[p.body..p.body + p.len];
-        for pos in find_magic(body) {
-            let rec = p.body + pos;
-            let Some(id) = be32(body, pos + 9) else {
-                continue;
-            };
-            if id == 0 {
+    let marker = observer.to_be_bytes();
+    // Персонажи 92/108. В каждом таком пакете заголовок содержит WID
+    // наблюдателя, поэтому ищем именно его, а не один зашитый ID.
+    if observer != 0 {
+        for p in packets {
+            if p.opcode != 92 && p.opcode != 108 {
                 continue;
             }
-            if p.opcode == 92 {
-                let Some((nick, _)) = utf16_len8(body, pos + 13) else {
+            let Some(body) = buf.get(p.body..p.body + p.len) else {
+                continue;
+            };
+            for pos in find_marker(body, &marker) {
+                let rec = p.body + pos;
+                let Some(id) = be32(body, pos + 9) else {
                     continue;
                 };
-                let end = body.len();
-                if end < 18 {
+                if id == 0 {
                     continue;
                 }
-                let time = be32(body, end - 18).unwrap_or(0);
-                let target = be32(body, end - 12).unwrap_or(0);
-                let mut cells = Vec::new();
-                cells.push(cell_num(id as u64, id.to_string(), rec + 9, 4));
-                cells.push(cell_text(
-                    &nick,
-                    rec + 14,
-                    body.len().saturating_sub(pos + 14),
-                ));
-                cells.push(cell_num(92, "92".into(), p.offset, 0));
-                cells.push(cell_num(
-                    time as u64,
-                    time.to_string(),
-                    p.body + end - 18,
-                    4,
-                ));
-                cells.push(cell_text(
-                    &crate::warden_parse::msk_datetime(time as i64),
-                    p.body + end - 18,
-                    0,
-                ));
-                cells.push(cell_num(
-                    target as u64,
-                    target.to_string(),
-                    p.body + end - 12,
-                    4,
-                ));
-                entities.rows.push(Row {
-                    cells,
-                    packet_offset: p.offset,
-                });
-            } else {
-                let Some(class) = body.get(pos + 13).copied() else {
-                    continue;
-                };
-                let Some((nick, _)) = utf16_len8(body, pos + 14) else {
-                    continue;
-                };
-                let mut cells = Vec::new();
-                cells.push(cell_num(id as u64, id.to_string(), rec + 9, 4));
-                cells.push(cell_text(
-                    &nick,
-                    rec + 15,
-                    body.len().saturating_sub(pos + 15),
-                ));
-                cells.push(cell_num(108, "108".into(), p.offset, 0));
-                cells.push(cell_text("", rec, 0));
-                cells.push(cell_text("", rec, 0));
-                cells.push(cell_text("", rec, 0));
-                entities.rows.push(Row {
-                    cells,
-                    packet_offset: p.offset,
-                });
-                let mut cc = Vec::new();
-                cc.push(cell_num(id as u64, id.to_string(), rec + 9, 4));
-                cc.push(cell_text(
-                    &nick,
-                    rec + 15,
-                    body.len().saturating_sub(pos + 15),
-                ));
-                cc.push(cell_text(&class_name(class), rec + 13, 1));
-                classes.rows.push(Row {
-                    cells: cc,
-                    packet_offset: p.offset,
-                });
+                if p.opcode == 92 {
+                    let Some((nick, _)) = utf16_len8(body, pos + 13) else {
+                        continue;
+                    };
+                    let end = body.len();
+                    if end < 18 {
+                        continue;
+                    }
+                    let time = be32(body, end - 18).unwrap_or(0);
+                    let target = be32(body, end - 12).unwrap_or(0);
+                    let mut cells = Vec::new();
+                    cells.push(cell_num(id as u64, id.to_string(), rec + 9, 4));
+                    cells.push(cell_text(
+                        &nick,
+                        rec + 14,
+                        body.len().saturating_sub(pos + 14),
+                    ));
+                    cells.push(cell_num(92, "92".into(), p.offset, 0));
+                    cells.push(cell_num(
+                        time as u64,
+                        time.to_string(),
+                        p.body + end - 18,
+                        4,
+                    ));
+                    cells.push(cell_text(
+                        &crate::warden_parse::msk_datetime(time as i64),
+                        p.body + end - 18,
+                        0,
+                    ));
+                    cells.push(cell_num(
+                        target as u64,
+                        target.to_string(),
+                        p.body + end - 12,
+                        4,
+                    ));
+                    entities.rows.push(Row {
+                        cells,
+                        packet_offset: p.offset,
+                    });
+                } else {
+                    let Some(class) = body.get(pos + 13).copied() else {
+                        continue;
+                    };
+                    let Some((nick, _)) = utf16_len8(body, pos + 14) else {
+                        continue;
+                    };
+                    let mut cells = Vec::new();
+                    cells.push(cell_num(id as u64, id.to_string(), rec + 9, 4));
+                    cells.push(cell_text(
+                        &nick,
+                        rec + 15,
+                        body.len().saturating_sub(pos + 15),
+                    ));
+                    cells.push(cell_num(108, "108".into(), p.offset, 0));
+                    cells.push(cell_text("", rec, 0));
+                    cells.push(cell_text("", rec, 0));
+                    cells.push(cell_text("", rec, 0));
+                    entities.rows.push(Row {
+                        cells,
+                        packet_offset: p.offset,
+                    });
+                    let mut cc = Vec::new();
+                    cc.push(cell_num(id as u64, id.to_string(), rec + 9, 4));
+                    cc.push(cell_text(
+                        &nick,
+                        rec + 15,
+                        body.len().saturating_sub(pos + 15),
+                    ));
+                    cc.push(cell_text(&class_name(class), rec + 13, 1));
+                    classes.rows.push(Row {
+                        cells: cc,
+                        packet_offset: p.offset,
+                    });
+                }
             }
         }
     }
@@ -1355,12 +1424,14 @@ fn parse_all(
     dedup_by_col(classes, 0);
 
     for p in packets {
-        let body = &buf[p.body..p.body + p.len];
+        let Some(body) = buf.get(p.body..p.body + p.len) else {
+            continue;
+        };
         match p.opcode {
-            4503 => parse_clan(body, p, clan),
-            4815 => parse_guild(body, p, guilds),
+            4503 => parse_clan(body, p, clan, observer),
+            4815 => parse_guild(body, p, guilds, observer),
             4817 => parse_role_faction(body, p, rf),
-            4505 => parse_guild_events(body, p, events),
+            4505 => parse_guild_events(body, p, events, observer),
             _ => {}
         }
     }
@@ -1472,6 +1543,81 @@ mod tests {
         // Испорченная прочность отсеивается.
         b[40 - 8..40 - 4].copy_from_slice(&2000u32.to_le_bytes());
         assert!(card_items(&b).is_empty());
+    }
+
+    #[test]
+    fn tables_use_stream_observer_instead_of_fixed_magic() {
+        let observer = 2146340576u32;
+        let target = 2078882544u32;
+        let nick = "ΓγΝΔαδαΔ";
+        let mut s2c = Vec::new();
+
+        // Заголовок 92: 4 нуля, WID наблюдателя, 5 байт, затем WID цели,
+        // длина и UTF-16LE ник. Раньше вместо WID наблюдателя искали
+        // зашитый 0x7b60e130 и не находили записи у других персонажей.
+        let mut body = vec![0u8; 4];
+        body.extend_from_slice(&observer.to_be_bytes());
+        body.extend_from_slice(&[0x00, 0x0b, 0x7a, 0x00, 0x01]);
+        body.extend_from_slice(&target.to_be_bytes());
+        let nicks: Vec<u16> = "Другой".encode_utf16().collect();
+        body.push((nicks.len() * 2) as u8);
+        for u in nicks {
+            body.extend_from_slice(&u.to_le_bytes());
+        }
+        body.extend_from_slice(&[0u8; 24]);
+        s2c.push(92);
+        pwcap::protocol::write_cuint(body.len() as u32, &mut s2c);
+        let body_at = s2c.len();
+        s2c.extend_from_slice(&body);
+        let p92 = Pkt {
+            offset: 0,
+            opcode: 92,
+            body: body_at,
+            len: body.len(),
+            ts: None,
+            depth: 0,
+        };
+
+        let mut body = Vec::new();
+        body.extend_from_slice(&observer.to_be_bytes());
+        body.extend_from_slice(&[0x00, 0x0b, 0x7a, 0x00]);
+        body.extend_from_slice(&observer.to_be_bytes());
+        let units: Vec<u16> = nick.encode_utf16().collect();
+        body.push((units.len() * 2) as u8);
+        for u in units {
+            body.extend_from_slice(&u.to_le_bytes());
+        }
+        body.extend_from_slice(&[0u8; 17]);
+        s2c.push(34);
+        pwcap::protocol::write_cuint(body.len() as u32, &mut s2c);
+        let body_at = s2c.len();
+        s2c.extend_from_slice(&body);
+        let p4817 = Pkt {
+            offset: 4,
+            opcode: 4817,
+            body: body_at,
+            len: body.len(),
+            ts: None,
+            depth: 0,
+        };
+        let tables = extract(&[p92, p4817], &s2c);
+        let entities = tables.iter().find(|t| t.name == "entities").unwrap();
+        assert_eq!(entities.rows.len(), 1, "{entities:?}");
+        assert_eq!(entities.rows[0].cells[0].text, target.to_string());
+        assert_eq!(entities.rows[0].cells[1].text, "Другой");
+        let own = tables
+            .iter()
+            .find(|t| t.name == "role_faction")
+            .unwrap()
+            .rows
+            .iter()
+            .find(|r| r.cells[0].text == observer.to_string())
+            .expect("своя строка role_faction не найдена");
+        assert_eq!(own.cells[2].text, nick);
+        assert_eq!(
+            self_nickname(&s2c, &[p4817], observer).as_deref(),
+            Some(nick)
+        );
     }
 
     #[test]

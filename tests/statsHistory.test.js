@@ -4,6 +4,9 @@ import {
   rememberStatsBefore,
   previousStat,
   statChange,
+  statChangeAt,
+  statsComparison,
+  statsSnapshot,
   statsDiff,
   statsChangeLog,
   statsHistory
@@ -84,6 +87,32 @@ describe('история характеристик', () => {
     expect(statsDiff({ a: 1 }, { b: 2 })).toEqual([]);
   });
 
+  it('сравнение с выбранным снимком: разница с любой датой, а не только с ближайшей', () => {
+    const char = charWith(stats({ hp: 150, mp: 50, strength: 20 }), [
+      { at: '2026-10-03T10:00:00Z', stats: stats({ hp: 120, mp: 50, strength: 20 }) },
+      { at: '2026-10-01T10:00:00Z', stats: stats({ hp: 100, mp: 40, strength: 10 }) }
+    ]);
+    expect(statsSnapshot(char, 0).at).toBe('2026-10-03T10:00:00Z');
+    expect(statsSnapshot(char, 5)).toBeNull();
+    expect(statChangeAt(char, 'hp', 1)).toMatchObject({
+      current: 150,
+      previous: 100,
+      delta: 50,
+      at: '2026-10-01T10:00:00Z'
+    });
+    expect(statChangeAt(char, 'mp', 0)).toMatchObject({ previous: 50, delta: 0 });
+    expect(statChangeAt(char, 'hp', 9)).toBeNull();
+    expect(statsComparison(char, 1)).toEqual({
+      at: '2026-10-01T10:00:00Z',
+      changes: [
+        { key: 'hp', from: 100, to: 150, delta: 50 },
+        { key: 'mp', from: 40, to: 50, delta: 10 },
+        { key: 'strength', from: 10, to: 20, delta: 10 }
+      ]
+    });
+    expect(statsComparison(char, 99)).toBeNull();
+  });
+
   it('история переживает перезапуск: нормализация настроек её сохраняет', () => {
     const s = normalizeState({
       characters: [],
@@ -156,6 +185,44 @@ describe('разница в профиле и в форме', () => {
     expect(log.textContent).toContain('Здоровье');
     expect(log.textContent).toContain('+20');
     expect(log.textContent).toContain('−10');
+  });
+
+  it('в профиле можно выбрать дату сравнения: таблица и плитки показывают разницу с ней', async () => {
+    vi.doMock('../js/core/storage.js', () => ({ persist: vi.fn(async () => {}) }));
+    const { openCharacterProfile } = await import('../js/modules/characters/profileView.js');
+    openCharacterProfile({
+      id: 'c1',
+      nick: 'Ник',
+      class: 'Маг',
+      stats: { hp: 150, mp: 50, strength: 20 },
+      statsHistory: [
+        { at: new Date().toISOString(), stats: { hp: 120, mp: 50, strength: 20 } },
+        { at: '2026-09-01T10:00:00Z', stats: { hp: 100, mp: 50, strength: 20 } }
+      ]
+    });
+    await new Promise(r => setTimeout(r, 150));
+
+    const select = document.getElementById('pf-compare-snapshot');
+    expect(select.options).toHaveLength(2);
+    // По умолчанию выбран свежий снимок
+    expect(document.getElementById('pf-compare-result').textContent).toContain('+30');
+
+    select.value = '1';
+    select.dispatchEvent(new Event('change'));
+    const result = document.getElementById('pf-compare-result');
+    expect(result.textContent).toContain('+50');
+    const compareRow = [...result.querySelectorAll('tbody tr')].find(r => r.textContent.includes('Здоровье'));
+    expect(compareRow.textContent).toContain('100');
+    expect(compareRow.textContent).toContain('150');
+    expect(compareRow.querySelector('.is-up')).not.toBeNull();
+
+    // Разница на плитках тоже пересчитывается под выбранную дату
+    const hpRow = [...document.querySelectorAll('.pf-stat')].find(r => r.textContent.includes('Здоровье'));
+    expect(hpRow.querySelector('.pf-stat-delta').textContent).toBe('+50');
+    // Неизменившаяся сила не попадает в таблицу и не показывает разницу
+    expect([...result.querySelectorAll('tbody tr')].some(r => r.textContent.includes('Сила'))).toBe(false);
+    const strRow = [...document.querySelectorAll('.pf-stat')].find(r => r.textContent.includes('Сила'));
+    expect(strRow.querySelector('.pf-stat-delta')).toBeNull();
   });
 
   it('без истории показывается пояснение, а не пустая панель', async () => {

@@ -20,6 +20,11 @@ export function bindRunes() {
     }
   });
   root.addEventListener('click', async event => {
+    const noteToggle = event.target.closest('[data-rune-note-toggle]');
+    if (noteToggle) {
+      toggleRuneNote(noteToggle);
+      return;
+    }
     const copy = event.target.closest('[data-rune-copy]');
     if (copy) {
       const ok = await copyToClipboard(copy.dataset.runeCopy);
@@ -82,6 +87,7 @@ export function renderRunes() {
 			</table>
 		</div>
 		<p class="runes-footnote">Предложения попадут на проверку и появятся в каталоге после одобрения.</p>`;
+  setupRuneNotes(root);
 }
 
 function openRuneSubmission() {
@@ -128,13 +134,48 @@ function openRuneSubmission() {
 
 function runeRow(rune) {
   const icon = getClassIconSrc(rune.class);
+  const note = String(rune.note || '');
+  const noteCell = note
+    ? `<div class="runes-note-wrap">
+			<span class="runes-note-text is-collapsed" data-rune-note>${escapeHtml(note)}</span>
+			<button class="runes-note-toggle" type="button" data-rune-note-toggle aria-expanded="false" hidden>Показать полностью</button>
+		</div>`
+    : '<span class="muted">—</span>';
   return `<tr>
 		<td>${escapeHtml(formatDate(rune.addedAt))}</td>
 		<td>${escapeHtml(rune.author) || '<span class="muted">—</span>'}</td>
 		<th scope="row" class="runes-class-cell">${icon ? `<img src="${icon}" alt="" loading="lazy"/>` : ''}<span>${escapeHtml(rune.class)}</span></th>
 		${copyCell(rune.pve)}${copyCell(rune.pvp)}${copyCell(rune.additional)}
-		<td class="runes-note">${escapeHtml(rune.note) || '<span class="muted">—</span>'}</td>
+		<td class="runes-note">${noteCell}</td>
 	</tr>`;
+}
+
+/**
+ * Длинные примечания сворачиваются до четырёх строк и получают кнопку
+ * «Показать полностью». Короткие остаются как есть — кнопка им не нужна.
+ */
+function setupRuneNotes(root) {
+  root.querySelectorAll('.runes-note').forEach(cell => {
+    const text = cell.querySelector('.runes-note-text');
+    const toggle = cell.querySelector('[data-rune-note-toggle]');
+    if (!text || !toggle) return;
+    // В разметке текст изначально свёрнут по CSS max-height, поэтому
+    // scrollHeight > clientHeight показывает, что текст действительно обрезан.
+    const overflowing = text.scrollHeight > text.clientHeight + 1;
+    toggle.hidden = !overflowing;
+    if (overflowing) return;
+    text.classList.remove('is-collapsed');
+  });
+}
+
+function toggleRuneNote(toggle) {
+  const text = toggle.closest('.runes-note')?.querySelector('.runes-note-text');
+  if (!text) return;
+  const expanded = toggle.getAttribute('aria-expanded') === 'true';
+  const next = !expanded;
+  text.classList.toggle('is-collapsed', !next);
+  toggle.setAttribute('aria-expanded', String(next));
+  toggle.textContent = next ? 'Свернуть' : 'Показать полностью';
 }
 
 function copyCell(value) {

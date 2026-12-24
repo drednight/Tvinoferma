@@ -100,7 +100,13 @@ function statsHtml(stats) {
     .filter(([, value]) => value != null)
     .map(([key, value]) => `${key}: ${value}`)
     .join(', ');
-  return `<span title="${escapeHtml(title)}">${escapeHtml(parts.join(' · ') || 'получены')}</span>`;
+  const sets = c.stats_sets;
+  const setVal = value => (value == null || value === '' ? '—' : fmtNum(value));
+  const setsNote =
+    sets?.pa || sets?.pz
+      ? ` <span class="muted">· сеты: ПА ${escapeHtml(setVal(sets.pa?.pa))} / ПЗ ${escapeHtml(setVal(sets.pz?.pz))}</span>`
+      : '';
+  return `<span title="${escapeHtml(title)}">${escapeHtml(parts.join(' · ') || 'получены')}${setsNote}</span>`;
 }
 
 function charactersHtml(summary) {

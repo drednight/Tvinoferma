@@ -140,11 +140,17 @@ describe('Warden: обновление проходок по записи', () =
             pvePa: 650,
             pvePz: 526,
             levelBonus: 72
+          },
+          stats_sets: {
+            pa: { hp: 99126, pa: 700, pz: 413, physAttack: 190000 },
+            pz: { hp: 99126, pa: 554, pz: 650, physDefense: 150000 }
           }
         }
       ]
     });
     expect(state.characters[0].level).toBe(105);
+    expect(state.characters[0].statsSets.pa).toMatchObject({ pa: 700, physAttack: 190000 });
+    expect(state.characters[0].statsSets.pz).toMatchObject({ pz: 650, physDefense: 150000 });
     expect(state.characters[0].stats).toMatchObject({
       hp: 99126,
       mp: 5661,

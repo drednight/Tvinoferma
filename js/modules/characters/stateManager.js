@@ -65,6 +65,7 @@ export function createEmptyCharacter() {
     coinHistory: [],
     stats: { ...DEFAULT_STATS },
     statsHistory: [],
+    statsSets: { pa: null, pz: null },
     isLoggedIn: false,
     lastLoginCheck: null,
     lastLoginReason: null,

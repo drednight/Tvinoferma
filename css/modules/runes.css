@@ -152,9 +152,45 @@
 }
 
 .runes-note {
-  min-width: 180px;
+  min-width: 220px;
   max-width: 340px;
+}
+
+.runes-note-wrap {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+}
+
+.runes-note-text {
+  display: block;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+
+.runes-note-text.is-collapsed {
+  max-height: 5.6em; /* 4 строки при line-height: 1.4 */
+  overflow: hidden;
+}
+
+.runes-note-toggle {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent, #47785c);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.runes-note-toggle:hover {
+  text-decoration: underline;
+}
+
+.runes-note-toggle[hidden] {
+  display: none;
 }
 
 .runes-empty {

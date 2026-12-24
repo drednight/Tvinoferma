@@ -36,6 +36,24 @@ const STAT_KEYS = [
   'pvePa',
   'pvePz'
 ];
+
+function mergeStatValues(current, raw) {
+  const previous = { ...(current || {}) };
+  const next = { ...previous };
+  let changed = false;
+  for (const key of STAT_KEYS) {
+    const value = raw?.[key];
+    if (value == null || value === '') continue;
+    const n = Number(value);
+    if (!Number.isFinite(n)) continue;
+    const clamped = Math.max(0, Math.min(STAT_LIMIT, Math.trunc(n)));
+    if (Number(next[key] ?? 0) !== clamped) {
+      next[key] = clamped;
+      changed = true;
+    }
+  }
+  return { previous, next, changed };
+}
 const normNick = value =>
   String(value || '')
     .trim()
@@ -158,29 +176,35 @@ async function applyWardenSummaryInner(summary, options = {}) {
       }
     }
     if (syncStats && row.stats && typeof row.stats === 'object') {
-      const previousStats = { ...(character.stats || {}) };
-      const nextStats = { ...previousStats };
-      let statsChanged = false;
-      for (const key of STAT_KEYS) {
-        const raw = row.stats[key];
-        if (raw == null || raw === '') continue;
-        const value = Number(raw);
-        if (!Number.isFinite(value)) continue;
-        const nextValue = Math.max(0, Math.min(STAT_LIMIT, Math.trunc(value)));
-        if (Number(nextStats[key] ?? 0) !== nextValue) {
-          nextStats[key] = nextValue;
-          statsChanged = true;
-        }
-      }
+      const { previous, next, changed: statsChanged } = mergeStatValues(character.stats, row.stats);
       if (statsChanged) {
-        character.stats = nextStats;
-        rememberStatsBefore(character, previousStats, now);
+        character.stats = next;
+        rememberStatsBefore(character, previous, now);
         character.updatedAt = now;
         changed = true;
       }
       const level = Number(row.stats.level);
       if (Number.isFinite(level) && Math.trunc(level) > 0 && Number(character.level) !== Math.trunc(level)) {
         character.level = Math.trunc(level);
+        character.updatedAt = now;
+        changed = true;
+      }
+    }
+    if (syncStats && row.stats_sets && typeof row.stats_sets === 'object') {
+      const previousSets = character.statsSets || {};
+      const nextSets = { ...previousSets };
+      let setsChanged = false;
+      for (const key of ['pa', 'pz']) {
+        const source = row.stats_sets[key];
+        if (!source || typeof source !== 'object') continue;
+        const merged = mergeStatValues(previousSets[key], source);
+        if (merged.changed) {
+          nextSets[key] = merged.next;
+          setsChanged = true;
+        }
+      }
+      if (setsChanged) {
+        character.statsSets = nextSets;
         character.updatedAt = now;
         changed = true;
       }

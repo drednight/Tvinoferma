@@ -24,6 +24,12 @@ export function normalizeStats(input = {}) {
   return stats;
 }
 
+/** Снимки характеристик для сетов ПА и ПЗ (заполняются из записи Warden). */
+export function normalizeStatsSets(input) {
+  const one = value => (value && typeof value === 'object' && !Array.isArray(value) ? normalizeStats(value) : null);
+  return { pa: one(input?.pa), pz: one(input?.pz) };
+}
+
 /**
  * История характеристик: список снимков `{ at, stats }`.
  * Чужой мусор в state.json отсекаем, число снимков ограничиваем — иначе файл
@@ -169,6 +175,7 @@ export function normalizeCharacter(input = {}) {
     // История характеристик: какие значения были до последнего изменения (characters/statsHistory.js).
     // Без неё в профиле не показать «было → стало», а после перезапуска история просто пропала бы
     statsHistory: normalizeStatsHistory(input.statsHistory),
+    statsSets: normalizeStatsSets(input.statsSets),
     tags: normalizeTags(input.tags),
 
     ancientCoins: roundCoins(Number(input.ancientCoins) || 0),

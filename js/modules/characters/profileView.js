@@ -21,7 +21,7 @@ import { showModal, toast, confirmModal, closeModal } from '../../core/ui.js';
 import { getClassIconSrc } from '../../core/constants.js';
 import { openCharacterForm } from './formEditor.js';
 import { levelBonusLabel } from './stateManager.js';
-import { statChange, statsChangeLog } from './statsHistory.js';
+import { statChange, statChangeAt, statsChangeLog, statsComparison, statsHistory } from './statsHistory.js';
 import { ALL_FIELDS } from '../../data/characterFields.js';
 import { showCharactersWithTag } from './list.js';
 import { openSyncHelper, refreshBalanceFor, refreshAuthFor } from '../sync/syncManager.js';
@@ -82,6 +82,11 @@ export function openCharacterProfile(char, { onClose = () => {} } = {}) {
   const STAT_LABELS = Object.fromEntries(
     ALL_FIELDS.filter(f => f.path.startsWith('stats.')).map(f => [f.path.slice(6), f.label.replace(/\s*\(.*\)$/, '')])
   );
+  const statKeys = Object.keys(STAT_LABELS);
+
+  // Снимки истории характеристик: по ним можно сравнить текущие статы с любой датой.
+  const historyEntries = statsHistory(char);
+  const snapshotLabel = entry => (entry.at ? formatWhen(entry.at) : 'дата не известна');
 
   // Характеристика — плитка: подпись сверху, значение снизу, рядом разница с прошлым.
   // Раньше строка была «подпись …——— значение», и двадцать таких строк подряд превращались
@@ -98,7 +103,7 @@ export function openCharacterProfile(char, { onClose = () => {} } = {}) {
       ? ` title="Прошлое значение: ${change.previous.toLocaleString('ru-RU')}${change.at ? ` · ${formatWhen(change.at)}` : ''}"`
       : '';
     return `
-      <div class="pf-stat"${tip}>
+      <div class="pf-stat" data-stat="${key}"${tip}>
         <span class="pf-stat-label">${label}</span>
         <span class="pf-stat-num">
           <b class="pf-stat-value">${value ? value.toLocaleString('ru-RU') : '—'}</b>
@@ -107,6 +112,79 @@ export function openCharacterProfile(char, { onClose = () => {} } = {}) {
       </div>
     `;
   };
+
+  // Таблица сравнения текущих характеристик с выбранным снимком истории.
+  const comparisonHtml = index => {
+    const snapshot = historyEntries[index];
+    if (!snapshot) return '';
+    const comparison = statsComparison(char, index);
+    const changes = (comparison?.changes || []).filter(item => STAT_LABELS[item.key]);
+    const date = snapshotLabel(snapshot);
+    if (!changes.length) {
+      return `<p class="pf-hint">С ${escapeHtml(date)} характеристики не менялись.</p>`;
+    }
+    const byKey = new Map(changes.map(item => [item.key, item]));
+    const rows = statKeys
+      .filter(key => byKey.has(key))
+      .map(key => {
+        const item = byKey.get(key);
+        return `<tr>
+          <td>${escapeHtml(STAT_LABELS[key])}</td>
+          <td>${item.from.toLocaleString('ru-RU')}</td>
+          <td>${item.to.toLocaleString('ru-RU')}</td>
+          <td class="${item.delta > 0 ? 'is-up' : 'is-down'}">${item.delta > 0 ? '+' : '−'}${Math.abs(item.delta).toLocaleString('ru-RU')}</td>
+        </tr>`;
+      })
+      .join('');
+    return `<p class="pf-hint">Изменено показателей с ${escapeHtml(date)}: ${changes.length}</p>
+      <table class="pf-compare-table">
+        <thead><tr><th>Показатель</th><th>Было</th><th>Сейчас</th><th>Разница</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>`;
+  };
+
+  const compareHtml = historyEntries.length
+    ? `<div class="pf-stat-group pf-compare">
+        <div class="pf-stat-group-title">Сравнить с прошлым</div>
+        <div class="pf-compare-control">
+          <label class="pf-compare-label" for="pf-compare-snapshot">Снимок:</label>
+          <select id="pf-compare-snapshot" class="select pf-compare-select">
+            ${historyEntries.map((entry, index) => `<option value="${index}">${escapeHtml(snapshotLabel(entry))}</option>`).join('')}
+          </select>
+        </div>
+        <div id="pf-compare-result" class="pf-compare-result">${comparisonHtml(0)}</div>
+      </div>`
+    : '';
+
+  const statsSets = char.statsSets || {};
+  const setKeys = [
+    ['pa', 'Показатель атаки (ПА)'],
+    ['pz', 'Показатель защиты (ПЗ)'],
+    ['hp', 'Здоровье'],
+    ['physAttack', 'Физ. атака'],
+    ['physDefense', 'Физ. защита'],
+    ['magAttack', 'Маг. атака'],
+    ['critChance', 'Шанс крит. удара'],
+    ['accuracy', 'Меткость'],
+    ['evasion', 'Уклонение'],
+    ['morale', 'Боевой дух']
+  ];
+  const setsHtml =
+    statsSets.pa || statsSets.pz
+      ? `<div class="pf-stat-group">
+          <div class="pf-stat-group-title">Сеты ПА / ПЗ</div>
+          <table class="pf-sets-table">
+            <thead><tr><th>Показатель</th><th>ПА-сет</th><th>ПЗ-сет</th></tr></thead>
+            <tbody>${setKeys
+              .map(([key, label]) => {
+                const pa = Number(statsSets.pa?.[key]) || 0;
+                const pz = Number(statsSets.pz?.[key]) || 0;
+                return `<tr><td>${escapeHtml(label)}</td><td>${pa ? pa.toLocaleString('ru-RU') : '—'}</td><td>${pz ? pz.toLocaleString('ru-RU') : '—'}</td></tr>`;
+              })
+              .join('')}</tbody>
+          </table>
+        </div>`
+      : '';
 
   // Последние изменения характеристик: когда и что именно поменялось
   const changeLog = statsChangeLog(char, 6);
@@ -281,6 +359,8 @@ export function openCharacterProfile(char, { onClose = () => {} } = {}) {
                   ${statRow('Защита от монстров', 'pvePz')}
                 </div>
               </div>
+              ${setsHtml}
+              ${compareHtml}
             </div>
           </div>
         </div>
@@ -334,6 +414,44 @@ export function openCharacterProfile(char, { onClose = () => {} } = {}) {
   setTimeout(() => {
     const modalRoot = document.getElementById('modal-root');
     if (!modalRoot) return;
+
+    // Сравнение с выбранным снимком истории: пересчитываем таблицу и разницу на плитках.
+    const compareSelect = /** @type {HTMLSelectElement | null} */ (document.getElementById('pf-compare-snapshot'));
+    const compareResult = document.getElementById('pf-compare-result');
+    const applyCompareToTiles = index => {
+      modalRoot.querySelectorAll('.pf-stat[data-stat]').forEach(row => {
+        const key = row.getAttribute('data-stat');
+        if (!key) return;
+        const numBox = row.querySelector('.pf-stat-num');
+        if (!numBox) return;
+        let delta = numBox.querySelector('.pf-stat-delta');
+        const change = statChangeAt(char, key, index);
+        if (!change) {
+          delta?.remove();
+          row.removeAttribute('title');
+          return;
+        }
+        row.setAttribute(
+          'title',
+          `Прошлое значение: ${change.previous.toLocaleString('ru-RU')}${change.at ? ` · ${formatWhen(change.at)}` : ''}`
+        );
+        if (change.delta === 0) {
+          delta?.remove();
+          return;
+        }
+        if (!delta) {
+          delta = document.createElement('span');
+          numBox.appendChild(delta);
+        }
+        delta.className = `pf-stat-delta ${change.delta > 0 ? 'is-up' : 'is-down'}`;
+        delta.textContent = `${change.delta > 0 ? '+' : '−'}${Math.abs(change.delta).toLocaleString('ru-RU')}`;
+      });
+    };
+    compareSelect?.addEventListener('change', () => {
+      const index = Number(compareSelect.value) || 0;
+      if (compareResult) compareResult.innerHTML = comparisonHtml(index);
+      applyCompareToTiles(index);
+    });
 
     // Глаз у контакта: показать или скрыть значение.
     // Логика в одной функции, потому что ею пользуются и глаз в строке, и кнопка

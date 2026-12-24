@@ -86,6 +86,45 @@ export function previousStat(char, key) {
 }
 
 /**
+ * Снимок истории по номеру: 0 — самый свежий, дальше старые.
+ *
+ * @returns {{ at: string|null, stats: Record<string, number> } | null}
+ */
+export function statsSnapshot(char, index = 0) {
+  const list = statsHistory(char);
+  const i = Number(index);
+  if (!Number.isInteger(i) || i < 0 || i >= list.length) return null;
+  return list[i];
+}
+
+/**
+ * Разница показателя с выбранным снимком истории (например, «с 1 октября»).
+ * В отличие от `statChange`, берёт именно указанный снимок, а не ближайший,
+ * где значение отличается.
+ *
+ * @returns {{ current: number, previous: number, delta: number, at: string|null } | null}
+ */
+export function statChangeAt(char, key, index = 0) {
+  const snapshot = statsSnapshot(char, index);
+  if (!snapshot || snapshot.stats[key] === undefined) return null;
+  const current = num(char?.stats?.[key]);
+  const previous = num(snapshot.stats[key]);
+  return { current, previous, delta: current - previous, at: snapshot.at };
+}
+
+/**
+ * Сравнение текущих характеристик с выбранным снимком истории.
+ * Возвращает только изменившиеся показатели и дату снимка.
+ *
+ * @returns {{ at: string|null, changes: Array<{ key: string, from: number, to: number, delta: number }> } | null}
+ */
+export function statsComparison(char, index = 0) {
+  const snapshot = statsSnapshot(char, index);
+  if (!snapshot) return null;
+  return { at: snapshot.at, changes: statsDiff(snapshot.stats, char?.stats || {}) };
+}
+
+/**
  * Разница между текущим и прошлым значением.
  *
  * @returns {{ current: number, previous: number, delta: number, at: string|null } | null}

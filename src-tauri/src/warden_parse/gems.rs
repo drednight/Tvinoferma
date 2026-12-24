@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use super::containers;
 use super::frame::{self, PacketTimes};
-use super::stats::SelfStats;
+use super::stats::{SelfStats, StatsSets};
 
 pub const GEM_WEAPON: u32 = 50410;
 pub const GEM_RELIC: u32 = 54687;
@@ -26,6 +26,7 @@ pub struct GemSnapshot {
     pub relic: Option<u64>,
     pub armor: Option<u64>,
     pub stats: Option<SelfStats>,
+    pub stats_sets: Option<StatsSets>,
 }
 
 fn observer_id(data: &[u8], packets: &[frame::Pkt]) -> u32 {
@@ -190,8 +191,9 @@ pub fn scan_dir(dir: &Path) -> Vec<GemSnapshot> {
         if observer == 0 {
             continue;
         }
-        let character =
-            nick_from_tables(&data, &packets, observer).unwrap_or_else(|| format!("#{observer}"));
+        let character = nick_from_tables(&data, &packets, observer)
+            .or_else(|| super::tables::self_nickname(&data, &packets, observer))
+            .unwrap_or_else(|| format!("#{observer}"));
         let label = if stream_count > 1 {
             format!("{session} · поток {idx}")
         } else {
@@ -199,7 +201,7 @@ pub fn scan_dir(dir: &Path) -> Vec<GemSnapshot> {
         };
         let entries = containers::extract(&data, &packets);
         let (has_inventory, counts) = gem_counts(&entries);
-        let stats = super::stats::extract(&data, &packets);
+        let (stats, stats_sets) = super::stats::extract_full(&data, &packets);
         let snap = GemSnapshot {
             character_id: observer,
             character,
@@ -211,6 +213,7 @@ pub fn scan_dir(dir: &Path) -> Vec<GemSnapshot> {
             relic: counts[1],
             armor: counts[2],
             stats,
+            stats_sets,
         };
         match per_char.get_mut(&observer) {
             Some(old) => {
@@ -219,11 +222,17 @@ pub fn scan_dir(dir: &Path) -> Vec<GemSnapshot> {
                     if snap.stats.is_some() {
                         old.stats = snap.stats;
                     }
+                    if snap.stats_sets.is_some() {
+                        old.stats_sets = snap.stats_sets;
+                    }
                     continue;
                 }
                 let mut next = snap;
                 if next.stats.is_none() {
                     next.stats = old.stats.take();
+                }
+                if next.stats_sets.is_none() {
+                    next.stats_sets = old.stats_sets.take();
                 }
                 *old = next;
             }
