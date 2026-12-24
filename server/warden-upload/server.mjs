@@ -227,6 +227,8 @@ export async function createApp(options = {}) {
     telegramToken: env.TELEGRAM_BOT_TOKEN || '',
     telegramChatId: env.TELEGRAM_CHAT_ID || '',
     webhookUrl: env.NOTIFY_WEBHOOK_URL || '',
+    // Публичный ключ владельца (age1...) для шифрования записей на клиенте.
+    ownerPublicKey: String(env.OWNER_PUBLIC_KEY || '').trim(),
     notify: options.notify
   };
   const installHits = new Map();
@@ -238,6 +240,9 @@ export async function createApp(options = {}) {
     const method = req.method || 'GET';
 
     if (method === 'GET' && pathname === '/health') return jsonReply(res, 200, { ok: true, storage: storage.kind });
+    if (method === 'GET' && pathname === '/api/v1/public/config') {
+      return jsonReply(res, 200, { encryptionPublicKey: config.ownerPublicKey });
+    }
 
     // Локальная отдача файлов для FsStorage (в S3 отдаёт само хранилище).
     if (storage.kind === 'fs' && (method === 'PUT' || method === 'GET') && pathname.startsWith('/api/v1/dev-')) {

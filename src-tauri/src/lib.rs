@@ -73,9 +73,11 @@ mod stats_ocr;
 mod tray;
 mod vault;
 mod warden;
-mod warden_link;
+#[cfg(feature = "warden-private")]
+mod warden_parse;
 #[cfg(feature = "warden-private")]
 mod warden_private;
+mod warden_upload;
 mod windows;
 
 use std::sync::atomic::Ordering;
@@ -396,27 +398,19 @@ pub fn run() {
             notify::tf_notify,
             notify::tf_notify_check,
             profile::app_build_profile,
-            // Скрытый приватный Warden: в обычной сборке команды возвращают warden_disabled.
+            // Встроенный Warden: захват, сводка (ники/проходки/арена) и отправка на сервер.
             warden::warden_status,
-            warden::warden_owner_status,
-            warden::warden_owner_setup,
-            warden::warden_owner_unlock,
-            warden::warden_owner_lock,
-            warden::warden_encryption_status,
-            warden::warden_encryption_setup,
-            warden::warden_list_recordings,
-            warden::warden_read_recording,
-            warden::warden_export_recording,
             warden::warden_capture_start,
             warden::warden_auto_capture_begin,
             warden::warden_auto_capture_end,
             warden::warden_capture_stop,
             warden::warden_capture_status,
             warden::warden_capture_devices,
-            warden::warden_decode_recording,
-            // Пульт внешнего PW Warden: запуск записи с запуском персонажей.
-            warden_link::warden_link_capture_start,
-            warden_link::warden_link_capture_status,
+            warden::warden_summary,
+            warden_upload::warden_upload_config_get,
+            warden_upload::warden_upload_config_set,
+            warden_upload::warden_upload_send,
+            warden_upload::warden_upload_status,
         ])
         .build(context)
         .expect("error while building tauri application")

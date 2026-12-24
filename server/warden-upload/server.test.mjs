@@ -86,6 +86,17 @@ async function initUpload(base, installId = 'install-1234') {
   return { uploadId: data.uploadId, manifest, pcap, keys };
 }
 
+test('публичная конфигурация отдаёт ключ шифрования владельца', async () => {
+  const t = await start({ OWNER_PUBLIC_KEY: 'age1testkey' });
+  try {
+    const res = await fetch(`${t.base}/api/v1/public/config`);
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { encryptionPublicKey: 'age1testkey' });
+  } finally {
+    await t.close();
+  }
+});
+
 test('init → upload → complete → admin download → imported/delete-request', async () => {
   const t = await start();
   try {

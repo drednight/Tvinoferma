@@ -11,8 +11,6 @@ import * as warden from './client.js';
 
 const WARNINGS = {
   warden_disabled: 'Warden: автозапись недоступна в этой сборке.',
-  warden_owner_locked: 'Warden: автозапись не началась — разблокируйте доступ на странице Warden.',
-  warden_owner_not_configured: 'Warden: автозапись не началась — сначала задайте ключ владельца.',
   warden_admin_required: 'Warden: автозапись не началась — запустите Твиноферму от администратора.',
   warden_no_ipv4: 'Warden: автозапись не началась — не найден IPv4-адрес для захвата.',
   warden_root_missing: 'Warden: автозапись не началась — не найдена папка записей.'

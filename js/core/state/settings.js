@@ -51,7 +51,6 @@ function normalizeLauncherSettings(input = {}) {
       : DEFAULT_SETTINGS.launcher.delaySec;
   merged.skipRunning = merged.skipRunning !== false;
   merged.askBeforeLaunch = merged.askBeforeLaunch !== false;
-  merged.recordWithWarden = merged.recordWithWarden !== false;
   merged.preflight = normalizePreflightMode(merged.preflight);
   merged.layoutDir = String(merged.layoutDir ?? '').trim();
   merged.layoutTemplate = String(merged.layoutTemplate ?? '').trim();
