@@ -688,6 +688,15 @@ function renderActiveTab(sectionName) {
         // Список окон игры нужен и здесь (управление окнами), и на «Сегодня», и в карточке
         if (isTauri()) refreshRunningWindows().catch(() => {});
         break;
+      case 'warden':
+        // Модуль Warden подгружается лениво: в публичном меню раздела нет до активации.
+        void import('./modules/warden/page.js')
+          .then(({ renderWardenPage }) => renderWardenPage(document.getElementById('warden-root')))
+          .catch(err => {
+            console.error('[WARDEN] Ошибка отрисовки раздела:', err);
+            toast(`Ошибка отображения раздела Warden: ${err?.message || err}`, 'error');
+          });
+        break;
       case 'finance':
         renderFinance();
         break;

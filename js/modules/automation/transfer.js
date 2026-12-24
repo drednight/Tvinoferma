@@ -360,7 +360,7 @@ export function openTransferDialog({ ids = [] } = {}) {
   const limitedHtml = list =>
     list?.length
       ? `<div class="promo-warn tr-limited">🔒 Не передаём — сайт принимает их только на другой сервер:
-        <ul class="tr-items">${list.map(i => `<li>${escapeHtml(i.name)}${i.qty > 1 ? ` <b>×${i.qty}</b>` : ''} <span class="promo-muted">— «${escapeHtml(i.source)}»: только на «${escapeHtml(i.server)}»</span></li>`).join('')}</ul></div>`
+        <ul class="tr-items">${list.map(i => `<li class="tr-item-line">${siteItemIconHtml(i.image, i.name)}<span>${escapeHtml(i.name)}${i.qty > 1 ? ` <b>×${i.qty}</b>` : ''} <span class="promo-muted">— «${escapeHtml(i.source)}»: только на «${escapeHtml(i.server)}»</span></span></li>`).join('')}</ul></div>`
       : '';
 
   function updateAll() {
@@ -939,7 +939,10 @@ export function openTransferDialog({ ids = [] } = {}) {
     const byId = new Map(lastRows.map(r => [r.charId, r]));
     const list = items =>
       `<ul class="tr-items">${itemTotals(items)
-        .map(i => `<li>${escapeHtml(i.name)}${i.qty > 1 ? ` <b>×${i.qty}</b>` : ''}</li>`)
+        .map(
+          i =>
+            `<li class="tr-item-line">${siteItemIconHtml(i.image, i.name)}<span>${escapeHtml(i.name)}${i.qty > 1 ? ` <b>×${i.qty}</b>` : ''}</span></li>`
+        )
         .join('')}</ul>`;
     const sent = lastRows.filter(r => r.items.length && (isOk(r.status) || r.done?.length || r.missing?.length));
     const sentHtml =

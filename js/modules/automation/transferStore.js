@@ -5,6 +5,7 @@
 //  - журнал передач: когда, откуда, куда, что и чем закончилось.
 
 import { normalizeRoster, normalizeStatus, normKey } from './transferCore.js';
+import { siteItemImage } from './siteItemIcon.js';
 import { writeLogBounded } from '../../core/logStore.js';
 
 export const ROSTER_KEY = 'tf_transfer_roster_v1';
@@ -224,6 +225,11 @@ export function clearTransferLog() {
  * Запись журнала по строке результата. Пробные запуски и строки без нажатия «Передать» не записываются:
  * журнал — про то, что реально ушло на сайт (или могло уйти: «результат не распознан»).
  */
+const logItem = i => {
+  const image = siteItemImage(i?.image);
+  return { name: i.name, qty: i.qty, ...(image ? { image } : {}) };
+};
+
 export function logEntry(row) {
   return {
     at: row.at,
@@ -235,15 +241,22 @@ export function logEntry(row) {
     status: row.status,
     detail: row.detail || null,
     count: row.count || 0,
-    items: (row.items || []).map(i => ({ name: i.name, qty: i.qty })),
-    done: (row.done || []).map(i => ({ name: i.name, qty: i.qty })),
-    missing: (row.missing || []).map(i => ({ name: i.name, qty: i.qty, source: i.source || '' })),
-    limited: (row.limited || []).map(i => ({
-      name: i.name,
-      qty: i.qty,
-      source: i.source || '',
-      server: i.server || ''
-    })),
+    items: (row.items || []).map(logItem),
+    done: (row.done || []).map(logItem),
+    missing: (row.missing || []).map(i => {
+      const image = siteItemImage(i.image);
+      return { name: i.name, qty: i.qty, source: i.source || '', ...(image ? { image } : {}) };
+    }),
+    limited: (row.limited || []).map(i => {
+      const image = siteItemImage(i.image);
+      return {
+        name: i.name,
+        qty: i.qty,
+        source: i.source || '',
+        server: i.server || '',
+        ...(image ? { image } : {})
+      };
+    }),
     warning: row.warning ? row.warning.message : null,
     siteStatus: [...new Set((row.history || []).map(h => h.status).filter(Boolean))].join(', ')
   };

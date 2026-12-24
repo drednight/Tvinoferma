@@ -78,6 +78,23 @@ async function reportDone(text, isError) {
 const errText = e => String(e?.message || e || 'неизвестная ошибка');
 
 /**
+ * Автозапись Warden: включается только тумблером на скрытой странице Warden.
+ * Модуль подгружается лениво, чтобы обычный запуск не тянул Warden без нужды.
+ * Возвращает модуль, если запуск отмечен в Rust, иначе null.
+ */
+async function startWardenAutoCapture() {
+  const w = state.settings?.warden;
+  if (w?.enabled !== true || w?.autoCapture !== true) return null;
+  try {
+    const mod = await import('../warden/autoCapture.js');
+    return (await mod.beginAutoCapture()) ? mod : null;
+  } catch (e) {
+    console.warn('[WARDEN] auto capture begin failed:', e);
+    return null;
+  }
+}
+
+/**
  * Проверки перед запуском по текущему состоянию системы (какие окна уже открыты, есть ли права администратора).
  *
  * `ctx` обязателен и должен быть тем же, что и в самом запуске: проверка «вход запомнен?» идёт
@@ -291,6 +308,7 @@ export async function launchGroup(title, characters, opts = {}) {
   const signal = { cancelled: false };
   activeLaunches += 1;
   let task = null;
+  let wardenAuto = null;
   let macroCancelTimer;
   let unsubscribeProgress = () => {};
   let stageKey = '',
@@ -401,6 +419,9 @@ export async function launchGroup(title, characters, opts = {}) {
     const skipped = [...pre.noGc, ...pre.noSavedLogin];
     counts.alreadyRunning = pre.alreadyRunning.length;
     counts.skipped = skipped.length;
+    // Запись начинается, только если запуск действительно состоится или окна игры
+    // уже открыты. Отменённый экран проверки сюда не доходит.
+    if (ready.length || pre.alreadyRunning.length) wardenAuto = await startWardenAutoCapture();
     if (!ready.length) {
       if (pre.alreadyRunning.length && !skipped.length)
         toast(launchSummary({ ok: 0, running: pre.alreadyRunning.length, ms: 0 }), 'info');
@@ -551,6 +572,7 @@ export async function launchGroup(title, characters, opts = {}) {
   } finally {
     unsubscribeProgress();
     clearInterval(macroCancelTimer);
+    if (wardenAuto) await wardenAuto.endAutoCapture();
     activeLaunches = Math.max(0, activeLaunches - 1);
     // Окна только что открылись — обновляем общий список окон, чтобы в карточке пати
     // появилась кнопка «🔖», а в шапке — кнопки закрытия окон.

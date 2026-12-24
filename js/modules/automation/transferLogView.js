@@ -6,10 +6,13 @@ import { escapeHtml } from '../../core/utils.js';
 import { registerLogSource, openLogHub } from '../../core/logHub.js';
 import { openOverlay } from '../marathons/overlay.js';
 import { statusInfo } from './transferCore.js';
+import { siteItemIconHtml } from './siteItemIcon.js';
 import { loadTransferLog, clearTransferLog } from './transferStore.js';
 
 const when = iso => new Date(iso).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' });
 const itemsCount = e => (e.items || []).reduce((n, i) => n + (Number(i.qty) || 1), 0);
+const logItem = (i, extra = '') =>
+  `<li class="promo-log-item">${siteItemIconHtml(i.image, i.name)}<span>${escapeHtml(i.name)}${i.qty > 1 ? ` ×${i.qty}` : ''}${extra}</span></li>`;
 
 const label = e => {
   const info = statusInfo(e.status);
@@ -22,11 +25,11 @@ export function detailsHtml(e) {
     <div class="promo-log-h">${statusInfo(e.status).icon} ${escapeHtml(label(e))}</div>
     ${e.siteStatus ? `<div class="muted">Статус на сайте: ${escapeHtml(e.siteStatus)}</div>` : ''}
     ${e.warning ? `<div class="muted">Предупреждение сайта: ${escapeHtml(e.warning)}</div>` : ''}
-    ${e.done?.length ? `<div class="promo-log-h">✅ Передано — есть в истории сайта (${e.done.length})</div><ul class="promo-log-list">${e.done.map(i => `<li>${escapeHtml(i.name)}${i.qty > 1 ? ` ×${i.qty}` : ''}</li>`).join('')}</ul>` : ''}
-    ${e.missing?.length ? `<div class="promo-log-h">⚠ Не передано (${e.missing.length})</div><ul class="promo-log-list">${e.missing.map(i => `<li>${escapeHtml(i.name)}${i.qty > 1 ? ` ×${i.qty}` : ''}${i.source ? ` — «${escapeHtml(i.source)}»` : ''}</li>`).join('')}</ul>` : ''}
-    ${e.limited?.length ? `<div class="promo-log-h">🔒 Не отмечались — сайт принимает только на другой сервер (${e.limited.length})</div><ul class="promo-log-list">${e.limited.map(i => `<li>${escapeHtml(i.name)}${i.qty > 1 ? ` ×${i.qty}` : ''} — «${escapeHtml(i.source)}»: только на «${escapeHtml(i.server)}»</li>`).join('')}</ul>` : ''}
+    ${e.done?.length ? `<div class="promo-log-h">✅ Передано — есть в истории сайта (${e.done.length})</div><ul class="promo-log-list">${e.done.map(i => logItem(i)).join('')}</ul>` : ''}
+    ${e.missing?.length ? `<div class="promo-log-h">⚠ Не передано (${e.missing.length})</div><ul class="promo-log-list">${e.missing.map(i => logItem(i, i.source ? ` — «${escapeHtml(i.source)}»` : '')).join('')}</ul>` : ''}
+    ${e.limited?.length ? `<div class="promo-log-h">🔒 Не отмечались — сайт принимает только на другой сервер (${e.limited.length})</div><ul class="promo-log-list">${e.limited.map(i => logItem(i, ` — «${escapeHtml(i.source)}»: только на «${escapeHtml(i.server)}»`)).join('')}</ul>` : ''}
     <div class="promo-log-h">Предметы (${e.count || itemsCount(e)})</div>
-    ${e.items?.length ? `<ul class="promo-log-list">${e.items.map(i => `<li>${escapeHtml(i.name)}${i.qty > 1 ? ` ×${i.qty}` : ''}</li>`).join('')}</ul>` : '<div class="muted">Список предметов не записан.</div>'}
+    ${e.items?.length ? `<ul class="promo-log-list">${e.items.map(i => logItem(i)).join('')}</ul>` : '<div class="muted">Список предметов не записан.</div>'}
     ${e.status === 'success' ? '' : '<p class="promo-warn">Сверьте с «Историей передачи» на сайте: приложение само ничего не повторяет, чтобы не отправить предметы дважды.</p>'}`;
 }
 

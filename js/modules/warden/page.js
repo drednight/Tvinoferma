@@ -1,13 +1,14 @@
 // js/modules/warden/page.js
-// Скрытая страница Warden: owner-доступ, записи, захват и расшифровка.
-// Открывается фразой «pw-warden» в «Пробном запуске» промокода; команды Rust
-// дополнительно требуют feature `warden-private` и owner-unlock.
+// Скрытая страница Warden в левом меню (под «Инструментами»): owner-доступ,
+// записи, захват и расшифровка. Появляется после фразы «pw-warden» в «Пробном
+// запуске» промокода; команды Rust требуют feature `warden-private` и unlock.
 
 import { escapeHtml, copyToClipboard } from '../../core/utils.js';
 import { toast } from '../../core/ui.js';
 import { isTauri } from '../../core/storage.js';
-import { openOverlay } from '../marathons/overlay.js';
-import { setWardenEnabled } from './state.js';
+import { state } from '../../core/state.js';
+import { applySections } from '../../core/sections.js';
+import { setWardenEnabled, wardenAutoCapture, setWardenAutoCapture } from './state.js';
 import * as warden from './client.js';
 
 const ERROR_TEXT = {
@@ -26,8 +27,12 @@ const ERROR_TEXT = {
   warden_admin_required: 'Для захвата нужны права администратора.',
   warden_capture_busy: 'Запись уже идёт.',
   warden_no_ipv4: 'Не найден ни один IPv4-адрес для захвата.',
+  warden_state_unavailable: 'Состояние записи сейчас недоступно.',
   warden_root_missing: 'Папка записей не найдена.',
   warden_root_write_failed: 'Не удалось создать папку записей.',
+  warden_recording_write_failed: 'Не удалось создать папку записи.',
+  warden_recording_exists: 'Запись с таким именем уже существует.',
+  warden_recording_name_busy: 'Слишком много записей с одинаковым именем.',
   warden_recording_missing: 'Запись не найдена.',
   warden_invalid_recording_name: 'Недопустимое имя записи.',
   warden_pcap_missing: 'В записи нет файла pcap.',
@@ -39,8 +44,18 @@ const ERROR_TEXT = {
 };
 
 const errorText = error => {
-  const code = String(error?.message || error || '');
-  return ERROR_TEXT[code] || code || 'Неизвестная ошибка';
+  const raw = String(error?.message || error || '').trim();
+  if (!raw) return 'Неизвестная ошибка';
+  if (ERROR_TEXT[raw]) return ERROR_TEXT[raw];
+  const prefix = 'warden_capture_open_failed:';
+  if (raw.startsWith(prefix)) {
+    const details = raw.slice(prefix.length).trim();
+    return `Не удалось открыть захват пакетов.${details ? ` Причина: ${details}` : ''}`;
+  }
+  if (raw.startsWith('warden_pcap_write_failed:')) {
+    return `Не удалось создать файл записи: ${raw.slice('warden_pcap_write_failed:'.length).trim()}`;
+  }
+  return raw;
 };
 
 const fmtSize = bytes => {
@@ -62,7 +77,19 @@ function captureText(c) {
     <span class="muted">пакетов ${Number(c.packets) || 0}, ${fmtSize(c.bytes)}, ключей ${Number(c.keysCount) || 0}, расшифровано ${Number(c.decodedPackets) || 0}, пропущено ${Number(c.skipped) || 0}, ${Number(c.seconds || 0).toFixed(1)} с</span>`;
 }
 
+/** Перейти в раздел Warden (после активации фразой «pw-warden» или из «Инструментов»). */
 export function openWardenPage() {
+  applySections(document, state.settings);
+  const tab = document.querySelector('.tab[data-tab="warden"]');
+  if (!tab || tab.hidden) return false;
+  tab.click();
+  return true;
+}
+
+export function renderWardenPage(root = document.getElementById('warden-root')) {
+  if (!root) return null;
+  if (typeof root._wardenCleanup === 'function') root._wardenCleanup();
+
   let closed = false;
   let busy = false;
   let status = null;
@@ -81,17 +108,26 @@ export function openWardenPage() {
   let poll = null;
   let seq = 0;
 
-  const ov = openOverlay({
-    title: 'Warden',
-    wide: true,
-    onClose: () => {
-      closed = true;
-      if (poll) clearInterval(poll);
-      poll = null;
-    }
-  });
-  ov.foot.classList.add('sd-foot');
-  const alive = () => !closed && ov.el.isConnected;
+  const abort = new AbortController();
+  const pageEl = root.closest?.('.page');
+  const wrapper = document.createElement('div');
+  wrapper.className = 'warden-page';
+  wrapper.innerHTML = '<div data-w-body></div><div class="sd-foot warden-footer" data-w-foot></div>';
+  const bodyEl = wrapper.querySelector('[data-w-body]');
+  const footEl = wrapper.querySelector('[data-w-foot]');
+  root.replaceChildren(wrapper);
+
+  const cleanup = () => {
+    if (closed) return;
+    closed = true;
+    if (poll) clearInterval(poll);
+    poll = null;
+    abort.abort();
+    if (root._wardenCleanup === cleanup) root._wardenCleanup = null;
+  };
+  root._wardenCleanup = cleanup;
+  pageEl?.addEventListener('tf-leave', cleanup, { signal: abort.signal });
+  const alive = () => !closed && root.isConnected && wrapper.isConnected;
 
   const setNote = (text, tone = 'warn') => {
     note = text ? { text, tone } : null;
@@ -139,15 +175,32 @@ export function openWardenPage() {
 
   function captureHtml() {
     const running = !!capture?.running;
+    const auto = wardenAutoCapture();
+    const admin = capture?.admin !== false;
     return `
       <section class="warden-card">
         <h4>Запись трафика</h4>
         <p class="muted">Порт 29000 Perfect World. Нужны права администратора; в запись попадает только игровой трафик.</p>
+        ${
+          !admin
+            ? `<div class="warden-admin">
+                 <p class="tf-warn">Твиноферма запущена без прав администратора — захват трафика и автозапись недоступны.</p>
+                 <button type="button" class="btn secondary" data-w-relaunch-admin>🛡 Перезапустить от администратора</button>
+               </div>`
+            : ''
+        }
+        <div class="warden-auto">
+          <label class="warden-auto-switch">
+            <input type="checkbox" role="switch" data-w-auto-capture ${auto ? 'checked' : ''}/>
+            <span>Автоматически записывать при запуске персонажа или пати</span>
+          </label>
+          <p class="muted">Запись стартует при нажатии «Запустить» и остановится через 30 секунд после закрытия всех клиентов игры, если новых запусков не было. Ручная запись этим тумблером не останавливается.</p>
+        </div>
         <div class="warden-cap-status" data-w-cap-status>${captureText(capture)}</div>
         <div class="warden-devices">${devices.length ? devices.map(ip => `<label class="warden-check"><input type="checkbox" data-w-device value="${escapeHtml(ip)}" checked/> ${escapeHtml(ip)}</label>`).join('') : '<span class="muted">IPv4-адреса не найдены.</span>'}</div>
         <div class="row gap warden-row">
           <input class="input warden-grow" data-w-cap-name placeholder="Имя записи (необязательно)" value="${escapeHtml(captureName)}"/>
-          <button type="button" class="btn primary" data-w-capture-start ${running || !devices.length ? 'disabled' : ''}>▶ Начать запись</button>
+          <button type="button" class="btn primary" data-w-capture-start ${running || !devices.length || !admin ? 'disabled' : ''}>▶ Начать запись</button>
           <button type="button" class="btn danger" data-w-capture-stop ${running ? '' : 'disabled'}>⏹ Остановить</button>
         </div>
       </section>`;
@@ -238,12 +291,11 @@ export function openWardenPage() {
         body.push(recordingsHtml());
       }
     }
-    ov.body.innerHTML = `<div class="warden-page">${body.join('')}</div>`;
-    ov.foot.innerHTML = `
+    bodyEl.innerHTML = body.join('');
+    footEl.innerHTML = `
       <button type="button" class="btn ghost" data-w-refresh>↻ Обновить</button>
       <span class="sd-foot-spacer"></span>
-      <button type="button" class="btn ghost" data-w-hide title="Скрыть страницу Warden до следующей активации фразой">Скрыть Warden</button>
-      <button type="button" class="btn primary" data-w-close>Закрыть</button>`;
+      <button type="button" class="btn ghost" data-w-hide title="Скрыть раздел Warden до следующей активации фразой">Скрыть Warden</button>`;
     if (owner?.configured && owner.unlocked) ensurePoll();
   }
 
@@ -260,7 +312,7 @@ export function openWardenPage() {
           render();
           return;
         }
-        const box = ov.body.querySelector('[data-w-cap-status]');
+        const box = bodyEl.querySelector('[data-w-cap-status]');
         if (box) box.innerHTML = captureText(capture);
       } catch {
         /* состояние обновится следующим действием */
@@ -325,46 +377,68 @@ export function openWardenPage() {
     try {
       await fn(event);
     } catch (error) {
-      setNote(errorText(error));
+      const message = errorText(error);
+      setNote(message);
+      toast(message, 'error');
       render();
     } finally {
       busy = false;
     }
   }
 
-  ov.body.addEventListener('input', event => {
+  bodyEl.addEventListener('input', event => {
     const t = event.target;
     if (t.matches?.('[data-w-secret]')) secret = t.value;
     else if (t.matches?.('[data-w-cap-name]')) captureName = t.value;
     else if (t.matches?.('[data-w-dest]')) exportDest = t.value;
   });
-  ov.body.addEventListener('change', event => {
+  bodyEl.addEventListener('change', event => {
     const t = event.target;
     if (t.matches?.('[data-w-include-decoded]')) includeDecoded = t.checked;
+    else if (t.matches?.('[data-w-auto-capture]')) {
+      const enabled = t.checked;
+      void act(event, async () => {
+        await setWardenAutoCapture(enabled);
+        setNote(
+          enabled
+            ? 'Автозапись включена: запись начнётся при следующем запуске персонажа или пати.'
+            : 'Автозапись выключена.',
+          'ok'
+        );
+        render();
+      });
+    }
   });
 
-  ov.el.addEventListener('click', event => {
+  wrapper.addEventListener('click', event => {
     const target = event.target.closest?.(
-      '[data-w-owner-setup],[data-w-owner-unlock],[data-w-owner-lock],[data-w-enc-setup],[data-w-enc-copy],[data-w-capture-start],[data-w-capture-stop],[data-w-rec],[data-w-decode],[data-w-export],[data-w-pick-dest],[data-w-refresh],[data-w-hide],[data-w-close]'
+      '[data-w-relaunch-admin],[data-w-owner-setup],[data-w-owner-unlock],[data-w-owner-lock],[data-w-enc-setup],[data-w-enc-copy],[data-w-capture-start],[data-w-capture-stop],[data-w-rec],[data-w-decode],[data-w-export],[data-w-pick-dest],[data-w-refresh],[data-w-hide]'
     );
     if (!target) return;
     event.preventDefault();
-    if (target.dataset.wClose !== undefined) {
-      ov.close();
-      return;
-    }
     if (target.dataset.wHide !== undefined) {
       void act(event, async () => {
         await setWardenEnabled(false);
         setNote(null);
-        toast('Страница Warden скрыта', 'info');
-        ov.close();
+        toast('Раздел Warden скрыт', 'info');
+        cleanup();
+        applySections(document, state.settings);
+        const tools = document.querySelector('.tab[data-tab="tools"]:not([hidden])');
+        (tools || document.querySelector('.tab:not([hidden])'))?.click();
         try {
           const { renderTools } = await import('../tools/index.js');
           renderTools();
         } catch {
           /* вкладка инструментов ещё не открывалась */
         }
+      });
+      return;
+    }
+    if (target.dataset.wRelaunchAdmin !== undefined) {
+      void act(event, async () => {
+        const { relaunchElevated } = await import('../../desktop/autostart.js');
+        const relaunched = await relaunchElevated(false);
+        if (!relaunched) setNote('Приложение уже запущено от администратора.', 'ok');
       });
       return;
     }
@@ -421,7 +495,9 @@ export function openWardenPage() {
     }
     if (target.dataset.wCaptureStart !== undefined) {
       void act(event, async () => {
-        const ips = [...ov.body.querySelectorAll('[data-w-device]:checked')].map(el => el.value);
+        target.disabled = true;
+        target.textContent = '⏳ Запуск…';
+        const ips = [...bodyEl.querySelectorAll('[data-w-device]:checked')].map(el => el.value);
         capture = await warden.wardenCaptureStart({ ips, name: captureName.trim() || null });
         setNote('Запись запущена.', 'ok');
         await refresh();
@@ -484,5 +560,5 @@ export function openWardenPage() {
 
   render();
   void refresh();
-  return ov;
+  return wrapper;
 }

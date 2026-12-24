@@ -48,6 +48,8 @@ export const SECTIONS = [
   { id: 'runes', title: 'Руны', paletteIcon: '🔮' },
   { id: 'finance', title: 'Банк', paletteIcon: '₽' },
   { id: 'tools', title: 'Инструменты', paletteIcon: '⚡' },
+  // Скрытый раздел: виден только после активации Warden фразой «pw-warden».
+  { id: 'warden', title: 'Warden', paletteIcon: '🛡' },
   { id: 'game-macros', title: 'Команды', paletteIcon: '🎮' },
   {
     id: 'settings',
@@ -98,6 +100,9 @@ export function normalizeSectionsSettings(input = {}) {
   // Introduce the new page next to Tools without reordering existing custom sections.
   if (!knownOrder.includes('game-macros') && knownOrder.includes('tools'))
     knownOrder.splice(knownOrder.indexOf('tools') + 1, 0, 'game-macros');
+  // Warden появляется сразу под «Инструментами», перед «Командами».
+  if (!knownOrder.includes('warden') && knownOrder.includes('tools'))
+    knownOrder.splice(knownOrder.indexOf('tools') + 1, 0, 'warden');
   // Всё, чего в настройке не было, дописываем в конце — в порядке по умолчанию
   for (const id of known) if (!knownOrder.includes(id)) knownOrder.push(id);
 
@@ -112,14 +117,23 @@ export function normalizeSectionsSettings(input = {}) {
   return { hidden, order };
 }
 
+/** Доступен ли раздел в текущем состоянии приложения (Warden скрыт до активации). */
+function sectionAvailable(section, settings) {
+  return section.id !== 'warden' || settings?.warden?.enabled === true;
+}
+
 /**
  * Разделы в порядке, заданном пользователем (включая выключенные — они нужны панели настроек).
+ * Warden не показывается, пока не активирован фразой «pw-warden».
  * @param {any} [settings]
  * @returns {Section[]}
  */
 export function sectionOrder(settings) {
   const { order } = normalizeSectionsSettings(settings?.ui?.sections);
-  return order.map(sectionById).filter(Boolean);
+  return order
+    .map(sectionById)
+    .filter(Boolean)
+    .filter(section => sectionAvailable(section, settings));
 }
 
 /** Переставляемый список: всё, кроме прибитых к низу разделов. */
@@ -140,6 +154,8 @@ export function visibleSections(settings) {
 /** Показан ли раздел. */
 export function isSectionVisible(id, settings) {
   const { hidden } = normalizeSectionsSettings(settings?.ui?.sections);
+  const section = sectionById(String(id));
+  if (!section || !sectionAvailable(section, settings)) return false;
   return !hidden.includes(String(id));
 }
 
@@ -170,7 +186,9 @@ export function applySections(doc = document, settings) {
   const { hidden, order } = normalizeSectionsSettings(settings?.ui?.sections);
   for (const id of order) {
     const tab = doc.querySelector(`.tab[data-tab="${id}"]`);
-    if (tab) tab.hidden = hidden.includes(id);
+    if (!tab) continue;
+    const available = id !== 'warden' || settings?.warden?.enabled === true;
+    tab.hidden = hidden.includes(id) || !available;
   }
   // Порядок задаём только внутри основного списка: «Настройки» лежат в отдельном блоке
   // вместе с часами и статусом серверов, их место определено разметкой.

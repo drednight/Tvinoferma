@@ -898,6 +898,35 @@ body[data-ui-style='next'] .tf-dock-toggle {
   color: var(--warning);
   font-size: 0.75rem;
 }
+.sr-item-group {
+  margin-top: 4px;
+}
+.sr-item-list {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin-left: 5px;
+  vertical-align: middle;
+}
+.sr-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.sr-item .site-item-icon,
+.promo-log-item .site-item-icon,
+.tr-item-line .site-item-icon {
+  width: 22px;
+  height: 22px;
+  flex-basis: 22px;
+}
+.promo-log-item,
+.tr-item-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  list-style: none;
+}
 .sr-details {
   margin: 0;
   padding-left: 1.1em;

@@ -222,7 +222,8 @@ export const DEFAULT_SETTINGS = {
   },
   // Скрытая страница Warden (включается фразой в «Пробном запуске» промокода).
   warden: {
-    enabled: false
+    enabled: false,
+    autoCapture: false // автоматически записывать трафик при запуске персонажа или пати
   },
   // Запуск игры (Issue: запуск окон)
   launcher: {

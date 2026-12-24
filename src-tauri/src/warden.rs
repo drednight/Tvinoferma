@@ -826,6 +826,52 @@ pub async fn warden_capture_start(
 }
 
 #[tauri::command]
+pub async fn warden_auto_capture_begin(app: AppHandle) -> Result<WardenCaptureStatus, String> {
+    ensure_owner_unlocked()?;
+    #[cfg(feature = "warden-private")]
+    {
+        if let Some(status) = crate::warden_private::auto_capture_mark_if_running()? {
+            return Ok(status);
+        }
+        let root = root_dir(&app).ok_or_else(|| "warden_root_missing".to_string())?;
+        let (recording, recording_dir) = recording_location(&root, None)?;
+        let started = tauri::async_runtime::spawn_blocking(move || {
+            crate::warden_private::start_capture(&recording_dir, &recording, &[])
+        })
+        .await
+        .map_err(|_| "warden_capture_failed".to_string())?;
+        match started {
+            Ok(status) => {
+                crate::warden_private::auto_capture_launch_begin(true)?;
+                Ok(status)
+            }
+            Err(error) if error == "warden_capture_busy" => {
+                crate::warden_private::auto_capture_mark_if_running()?.ok_or(error)
+            }
+            Err(error) => Err(error),
+        }
+    }
+    #[cfg(not(feature = "warden-private"))]
+    {
+        let _ = app;
+        Err("warden_disabled".to_string())
+    }
+}
+
+#[tauri::command]
+pub fn warden_auto_capture_end() -> Result<(), String> {
+    ensure_enabled()?;
+    #[cfg(feature = "warden-private")]
+    {
+        return crate::warden_private::auto_capture_launch_end();
+    }
+    #[cfg(not(feature = "warden-private"))]
+    {
+        Err("warden_disabled".to_string())
+    }
+}
+
+#[tauri::command]
 pub async fn warden_capture_stop() -> Result<Option<WardenCaptureStatus>, String> {
     ensure_owner_unlocked()?;
     #[cfg(feature = "warden-private")]

@@ -167,7 +167,10 @@ export function mergeSettings(input = {}) {
     // миграцией 9 → v10 (js/core/migrations.js), иначе откат на старую версию записал бы
     // поверх файла умолчания. Здесь только приведение к схеме.
     guild: normalizeGuildSettings(input.guild),
-    warden: { enabled: input.warden?.enabled === true },
+    warden: {
+      enabled: input.warden?.enabled === true,
+      autoCapture: input.warden?.enabled === true && input.warden?.autoCapture === true
+    },
     launcher: normalizeLauncherSettings(input.launcher),
     tray: { ...DEFAULT_SETTINGS.tray, ...(input.tray || {}) },
     freshness: { ...DEFAULT_SETTINGS.freshness, ...(input.freshness || {}) },

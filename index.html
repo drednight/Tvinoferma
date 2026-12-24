@@ -99,6 +99,10 @@
           <span class="next-nav-icon" aria-hidden="true">⚡</span>
           <span class="next-nav-copy"><strong>Инструменты</strong><small>Скрипты и окна игры</small></span>
         </button>
+        <button class="tab" data-tab="warden" data-subtitle="Записи трафика, ключи и расшифровка." title="Warden" hidden>
+          <span class="next-nav-icon" aria-hidden="true">🛡</span>
+          <span class="next-nav-copy"><strong>Warden</strong><small>Записи трафика и расшифровка</small></span>
+        </button>
         <button class="tab" data-tab="game-macros" data-subtitle="Команды, повтор ввода и оверлей." title="Ctrl+8">
           <span class="next-nav-icon" aria-hidden="true">🎮</span>
           <span class="next-nav-copy"><span class="next-nav-title"><strong>Команды</strong><span class="gm-experiment-badge" title="Функционал разрабатывается, совместимость с игрой не подтверждена">Эксперимент</span></span><small>Макросы и повтор ввода</small></span>
@@ -263,6 +267,11 @@
       <!-- РАЗДЕЛ: ИНСТРУМЕНТЫ -->
       <section class="page" data-section="tools">
         <div id="tools-root"></div>
+      </section>
+
+      <!-- РАЗДЕЛ: WARDEN (скрыт до активации фразой pw-warden) -->
+      <section class="page" data-section="warden">
+        <div id="warden-root"></div>
       </section>
 
       <section class="page" data-section="game-macros">

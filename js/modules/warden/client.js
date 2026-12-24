@@ -23,6 +23,8 @@ export const wardenExportRecording = ({ name, destination, includeDecoded = fals
   call('warden_export_recording', { name, destination, includeDecoded });
 export const wardenCaptureDevices = () => call('warden_capture_devices');
 export const wardenCaptureStart = ({ ips = [], name = null } = {}) => call('warden_capture_start', { ips, name });
+export const wardenAutoCaptureBegin = () => call('warden_auto_capture_begin');
+export const wardenAutoCaptureEnd = () => call('warden_auto_capture_end');
 export const wardenCaptureStatus = () => call('warden_capture_status');
 export const wardenCaptureStop = () => call('warden_capture_stop');
 export const wardenDecodeRecording = name => call('warden_decode_recording', { name });

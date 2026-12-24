@@ -12,6 +12,8 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const SERVER_PORT: u16 = 29000;
+const AUTO_CAPTURE_STOP_GRACE: Duration = Duration::from_secs(30);
+const AUTO_CAPTURE_POLL: Duration = Duration::from_millis(500);
 
 struct CaptureHandle {
     stop: Arc<AtomicBool>,
@@ -30,6 +32,71 @@ struct CaptureHandle {
 }
 
 static CAPTURE: Mutex<Option<CaptureHandle>> = Mutex::new(None);
+
+/// Состояние автоматической записи: принадлежит ли текущая запись Warden
+/// (чтобы не останавливать ручную), идёт ли запуск персонажа/пати и с какого
+/// момента клиентов игры нет.
+#[derive(Default)]
+struct AutoCaptureTracker {
+    owned: bool,
+    launch_active: usize,
+    no_clients_since: Option<Instant>,
+}
+
+impl AutoCaptureTracker {
+    fn launch_started(&mut self, owns_capture: bool) {
+        if owns_capture {
+            self.owned = true;
+        }
+        self.launch_active = self.launch_active.saturating_add(1);
+        self.no_clients_since = None;
+    }
+
+    fn launch_finished(&mut self) {
+        self.launch_active = self.launch_active.saturating_sub(1);
+        self.no_clients_since = None;
+    }
+
+    fn stop_owned(&mut self) {
+        self.owned = false;
+        self.no_clients_since = None;
+    }
+
+    /// Один шаг наблюдения за клиентами игры.
+    /// `has_clients`: `None` — проверить не удалось (не останавливаем запись).
+    fn tick(&mut self, has_clients: Option<bool>, now: Instant, grace: Duration) -> bool {
+        if !self.owned {
+            self.no_clients_since = None;
+            return false;
+        }
+        if self.launch_active > 0 {
+            self.no_clients_since = None;
+            return false;
+        }
+        match has_clients {
+            Some(false) => {
+                let since = *self.no_clients_since.get_or_insert(now);
+                if now.saturating_duration_since(since) >= grace {
+                    self.owned = false;
+                    self.no_clients_since = None;
+                    return true;
+                }
+                false
+            }
+            _ => {
+                self.no_clients_since = None;
+                false
+            }
+        }
+    }
+}
+
+static AUTO_CAPTURE: Mutex<AutoCaptureTracker> = Mutex::new(AutoCaptureTracker {
+    owned: false,
+    launch_active: 0,
+    no_clients_since: None,
+});
+static AUTO_WATCHER_STARTED: AtomicBool = AtomicBool::new(false);
 
 fn now_ts() -> f64 {
     SystemTime::now()
@@ -214,6 +281,94 @@ pub fn devices() -> Vec<String> {
         .collect()
 }
 
+fn ensure_auto_watcher() {
+    if AUTO_WATCHER_STARTED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    std::thread::spawn(|| loop {
+        std::thread::sleep(AUTO_CAPTURE_POLL);
+        let handle_to_stop = {
+            let mut auto = match AUTO_CAPTURE.lock() {
+                Ok(guard) => guard,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            let capture_present = CAPTURE.lock().map(|guard| guard.is_some()).unwrap_or(false);
+            if !auto.owned {
+                auto.no_clients_since = None;
+                None
+            } else if !capture_present {
+                auto.stop_owned();
+                None
+            } else {
+                let clients = if auto.launch_active > 0 {
+                    None
+                } else {
+                    match crate::launcher::running_client_pids() {
+                        Ok(pids) => Some(!pids.is_empty()),
+                        Err(_) => None,
+                    }
+                };
+                if auto.tick(clients, Instant::now(), AUTO_CAPTURE_STOP_GRACE) {
+                    auto.stop_owned();
+                    // Забираем запись под тем же замком, что и отметка нового запуска:
+                    // запуск, пришедший в последний момент, не останется без записи.
+                    CAPTURE.lock().ok().and_then(|mut guard| guard.take())
+                } else {
+                    None
+                }
+            }
+        };
+        if let Some(handle) = handle_to_stop {
+            let _ = finish_stop_capture(handle);
+        }
+    });
+}
+
+/// Если запись уже идёт, отмечает начало запуска и возвращает её статус.
+/// Проверка и отметка выполняются под одним замком, чтобы наблюдатель автозаписи
+/// не остановил запись одновременно с новым запуском.
+pub fn auto_capture_mark_if_running() -> Result<Option<WardenCaptureStatus>, String> {
+    let mut auto = match AUTO_CAPTURE.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    let running = CAPTURE
+        .lock()
+        .map_err(|_| "warden_state_unavailable".to_string())?
+        .is_some();
+    if !running {
+        return Ok(None);
+    }
+    auto.launch_started(false);
+    drop(auto);
+    Ok(Some(capture_status()?))
+}
+
+/// Начало запуска персонажа/пати при включённой автозаписи.
+/// `owns_capture` — запись только что создана автоматически, а не шла раньше.
+pub fn auto_capture_launch_begin(owns_capture: bool) -> Result<(), String> {
+    let mut auto = match AUTO_CAPTURE.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    auto.launch_started(owns_capture);
+    drop(auto);
+    if owns_capture {
+        ensure_auto_watcher();
+    }
+    Ok(())
+}
+
+/// Запуск завершён (успешно или нет): отсчёт 30 секунд без клиентов начинается заново.
+pub fn auto_capture_launch_end() -> Result<(), String> {
+    let mut auto = match AUTO_CAPTURE.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    auto.launch_finished();
+    Ok(())
+}
+
 pub fn capture_status() -> Result<WardenCaptureStatus, String> {
     let guard = CAPTURE.lock().map_err(|_| "warden_state_unavailable")?;
     let admin = is_admin();
@@ -394,14 +549,7 @@ pub fn start_capture(
     Ok(status)
 }
 
-pub fn stop_capture() -> Result<Option<WardenCaptureStatus>, String> {
-    let handle = {
-        let mut guard = CAPTURE.lock().map_err(|_| "warden_state_unavailable")?;
-        guard.take()
-    };
-    let Some(h) = handle else {
-        return Ok(None);
-    };
+fn finish_stop_capture(h: CaptureHandle) -> Result<WardenCaptureStatus, String> {
     let status = WardenCaptureStatus {
         running: false,
         admin: is_admin(),
@@ -432,7 +580,21 @@ pub fn stop_capture() -> Result<Option<WardenCaptureStatus>, String> {
             derived.iter().map(key_line),
         );
     }
-    Ok(Some(status))
+    Ok(status)
+}
+
+pub fn stop_capture() -> Result<Option<WardenCaptureStatus>, String> {
+    let handle = {
+        let mut guard = CAPTURE.lock().map_err(|_| "warden_state_unavailable")?;
+        guard.take()
+    };
+    if let Ok(mut auto) = AUTO_CAPTURE.lock() {
+        auto.stop_owned();
+    }
+    let Some(h) = handle else {
+        return Ok(None);
+    };
+    Ok(Some(finish_stop_capture(h)?))
 }
 
 enum PcapInput {
@@ -529,4 +691,119 @@ pub fn decode_recording(recording_dir: &Path) -> Result<WardenDecodeResult, Stri
         derived_keys: derived_n,
         decoded_dir: decoded_dir.display().to_string(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auto_capture_stops_after_thirty_seconds_without_clients() {
+        let t0 = Instant::now();
+        let mut tracker = AutoCaptureTracker::default();
+        tracker.launch_started(true);
+        assert!(!tracker.tick(Some(false), t0, AUTO_CAPTURE_STOP_GRACE));
+        tracker.launch_finished();
+        assert!(!tracker.tick(Some(false), t0, AUTO_CAPTURE_STOP_GRACE));
+        assert!(!tracker.tick(
+            Some(false),
+            t0 + Duration::from_secs(29),
+            AUTO_CAPTURE_STOP_GRACE
+        ));
+        assert!(tracker.tick(
+            Some(false),
+            t0 + Duration::from_secs(30),
+            AUTO_CAPTURE_STOP_GRACE
+        ));
+        assert!(!tracker.owned);
+    }
+
+    #[test]
+    fn auto_capture_keeps_running_while_clients_exist_and_resets_grace() {
+        let t0 = Instant::now();
+        let mut tracker = AutoCaptureTracker::default();
+        tracker.launch_started(true);
+        tracker.launch_finished();
+        assert!(!tracker.tick(Some(false), t0, AUTO_CAPTURE_STOP_GRACE));
+        assert!(!tracker.tick(
+            Some(true),
+            t0 + Duration::from_secs(20),
+            AUTO_CAPTURE_STOP_GRACE
+        ));
+        assert!(!tracker.tick(
+            Some(false),
+            t0 + Duration::from_secs(25),
+            AUTO_CAPTURE_STOP_GRACE
+        ));
+        assert!(!tracker.tick(
+            Some(false),
+            t0 + Duration::from_secs(54),
+            AUTO_CAPTURE_STOP_GRACE
+        ));
+        assert!(tracker.tick(
+            Some(false),
+            t0 + Duration::from_secs(55),
+            AUTO_CAPTURE_STOP_GRACE
+        ));
+    }
+
+    #[test]
+    fn auto_capture_new_launch_resets_the_empty_clients_timer() {
+        let t0 = Instant::now();
+        let mut tracker = AutoCaptureTracker::default();
+        tracker.launch_started(true);
+        tracker.launch_finished();
+        assert!(!tracker.tick(Some(false), t0, AUTO_CAPTURE_STOP_GRACE));
+        tracker.launch_started(false);
+        tracker.launch_finished();
+        assert!(!tracker.tick(
+            Some(false),
+            t0 + Duration::from_secs(26),
+            AUTO_CAPTURE_STOP_GRACE
+        ));
+        assert!(!tracker.tick(
+            Some(false),
+            t0 + Duration::from_secs(55),
+            AUTO_CAPTURE_STOP_GRACE
+        ));
+        assert!(tracker.tick(
+            Some(false),
+            t0 + Duration::from_secs(56),
+            AUTO_CAPTURE_STOP_GRACE
+        ));
+    }
+
+    #[test]
+    fn auto_capture_does_not_stop_during_launch_or_manual_recording() {
+        let t0 = Instant::now();
+        let mut tracker = AutoCaptureTracker::default();
+        tracker.launch_started(true);
+        assert!(!tracker.tick(
+            Some(false),
+            t0 + Duration::from_secs(60),
+            AUTO_CAPTURE_STOP_GRACE
+        ));
+        tracker.launch_finished();
+        assert!(!tracker.tick(
+            Some(false),
+            t0 + Duration::from_secs(61),
+            AUTO_CAPTURE_STOP_GRACE
+        ));
+        assert!(tracker.tick(
+            Some(false),
+            t0 + Duration::from_secs(91),
+            AUTO_CAPTURE_STOP_GRACE
+        ));
+
+        let mut manual = AutoCaptureTracker::default();
+        manual.launch_started(false);
+        manual.launch_finished();
+        assert!(!manual.tick(Some(false), t0, AUTO_CAPTURE_STOP_GRACE));
+        assert!(!manual.tick(
+            Some(false),
+            t0 + Duration::from_secs(3600),
+            AUTO_CAPTURE_STOP_GRACE
+        ));
+        assert!(!manual.owned);
+    }
 }

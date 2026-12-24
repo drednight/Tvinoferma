@@ -6,6 +6,7 @@ import { rowLabel as promoLabel, statusInfo as promoStatus, rewardLine } from '.
 import { rowLabel as transferLabel, statusInfo as transferStatus, totalsText } from './transferCore.js';
 import { rowLabel as caravanLabel, statusInfo as caravanStatus, chestStateLabel } from './caravanCore.js';
 import { resultLabel as shopLabel, resultInfo as shopStatus } from './shopCore.js';
+import { siteItemImage } from './siteItemIcon.js';
 
 export const SCRIPT_REPORT_TITLES = {
   promo: 'Промокоды',
@@ -23,6 +24,22 @@ const safeText = value => {
   return text.length > 2000 ? `${text.slice(0, 2000)}… (список сокращён)` : text;
 };
 const detailsOf = (...values) => values.flat().filter(Boolean).map(safeText);
+const reportItems = items =>
+  (Array.isArray(items) ? items : [])
+    .filter(i => i && i.name)
+    .map(i => {
+      const image = siteItemImage(i.image);
+      const qty = Number(i.qty) > 0 ? Number(i.qty) : 1;
+      return {
+        name: safeText(String(i.name).slice(0, 120)),
+        qty,
+        ...(image ? { image } : {})
+      };
+    });
+const itemGroupsOf = groups =>
+  groups
+    .map(group => ({ label: safeText(group.label), items: reportItems(group.items) }))
+    .filter(group => group.items.length);
 const base = row => ({
   charId: String(row.charId || ''),
   nick: String(row.nick || 'Без имени'),
@@ -51,6 +68,13 @@ function promoRow(row) {
     row.detail,
     row.error ? errorText(row.error) : ''
   );
+  const rewardGroups = itemGroupsOf([
+    {
+      label: 'Награда по ответу сайта',
+      items: row.status === 'success' && !row.skipped ? row.rewards || [] : []
+    }
+  ]);
+  if (rewardGroups.length) result.itemGroups = rewardGroups;
   return result;
 }
 
@@ -74,6 +98,19 @@ function transferRow(row) {
     row.limited?.length ? `Не отмечалось из-за ограничений: ${itemText(row.limited)}` : '',
     row.status === 'error' && row.error ? errorText(row.error) : ''
   );
+  const itemGroups = itemGroupsOf([
+    {
+      label: 'Записано в истории передачи',
+      items: ['success', 'partial'].includes(row.status) ? row.done || [] : []
+    },
+    { label: 'Не найдено в истории передачи', items: row.status === 'partial' ? row.missing || [] : [] },
+    {
+      label: row.dryRun ? 'Выбрано для пробной проверки, не передано' : 'Выбрано, но результат не подтверждён',
+      items: (row.dryRun || unconfirmed) && row.items?.length ? row.items : []
+    },
+    { label: 'Не отмечалось из-за ограничений', items: row.limited || [] }
+  ]);
+  if (itemGroups.length) result.itemGroups = itemGroups;
   return result;
 }
 

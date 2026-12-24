@@ -1448,6 +1448,12 @@ fn client_pids() -> Result<Vec<u32>, String> {
         .collect())
 }
 
+/// Список PID клиентов игры для фоновых наблюдателей (например, автозаписи Warden).
+#[cfg(feature = "warden-private")]
+pub(crate) fn running_client_pids() -> Result<Vec<u32>, String> {
+    client_pids()
+}
+
 /// Окно вопроса GameCenter «Клиент игры уже запущен»: видимое, класс `TYesNoForm`, заголовок «VK Play…».
 /// Окно «Попытка авторизации…» (кнопка «Прервать») сюда не входит: Enter в нём прервал бы смену аккаунта.
 fn is_gc_dialog(class: &str, title: &str, visible: bool) -> bool {

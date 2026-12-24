@@ -177,8 +177,20 @@ export function resolveRecipient(roster, shardId, pickKey) {
 /** Сводка предметов для людей: одинаковые названия складываются («Великий метеорит ×4»). */
 export function itemTotals(items) {
   const map = new Map();
-  (items || []).forEach(i => map.set(i.name, (map.get(i.name) || 0) + (Number(i.qty) > 0 ? Number(i.qty) : 1)));
-  return [...map.entries()].map(([name, qty]) => ({ name, qty }));
+  (items || []).forEach(i => {
+    const name = i?.name;
+    if (!name) return;
+    const qty = Number(i.qty) > 0 ? Number(i.qty) : 1;
+    const image = siteItemImage(i.image);
+    const prev = map.get(name);
+    if (prev) {
+      prev.qty += qty;
+      if (!prev.image && image) prev.image = image;
+    } else {
+      map.set(name, image ? { name, qty, image } : { name, qty });
+    }
+  });
+  return [...map.values()];
 }
 /** Ключ для сравнения названий (предмета, акции): регистр, «ё» и лишние пробелы не важны. */
 export const normKey = s => squash(s).toLowerCase().replace(/ё/g, 'е');
@@ -413,7 +425,15 @@ export function rowFromPayload(plan, payload, error, now = new Date()) {
     warning,
     items: (Array.isArray(payload.items) ? payload.items : [])
       .filter(i => i && i.name)
-      .map(i => ({ name: squash(i.name).slice(0, 120), qty: qtyOf(i), source: squash(i.source).slice(0, 120) }))
+      .map(i => {
+        const image = siteItemImage(i.image);
+        return {
+          name: squash(i.name).slice(0, 120),
+          qty: qtyOf(i),
+          source: squash(i.source).slice(0, 120),
+          ...(image ? { image } : {})
+        };
+      })
   };
   if (row.status !== 'submitted') return row;
 

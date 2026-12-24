@@ -42,6 +42,14 @@ describe('подробные отчёты скриптов', () => {
     expect(rows[0].details.join(' ')).toContain('Не найдено в истории передачи: Камень');
     expect(rows[1].details.join(' ')).toContain('результат не подтверждён');
     expect(rows[2].details.join(' ')).toContain('не передано');
+    expect(rows[0].itemGroups.map(group => group.label)).toEqual([
+      'Записано в истории передачи',
+      'Не найдено в истории передачи'
+    ]);
+    expect(rows[0].itemGroups[0].items).toEqual([{ name: 'Руна', qty: 2 }]);
+    const html = scriptStatisticsHtml([{ title: 'Передача предметов', at: '2026-10-28T08:15:00Z', rows: [rows[0]] }]);
+    expect(html).toContain('sr-item-group');
+    expect(html).toContain('site-item-icon');
   });
 
   it('покупка на общем аккаунте отображается каждому участнику как один общий результат и не сохраняет логин', () => {

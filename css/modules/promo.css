@@ -277,12 +277,13 @@
 }
 .tr-items {
   margin: 6px 0 0;
-  padding-left: 20px;
+  padding-left: 0;
   columns: 2 260px;
   font-size: 0.88em;
 }
 .tr-items li {
   break-inside: avoid;
+  margin-bottom: 2px;
 }
 .tr-row {
   display: grid;
