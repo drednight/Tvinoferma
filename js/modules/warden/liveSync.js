@@ -8,10 +8,34 @@
 import { state } from '../../core/state.js';
 import { persist } from '../../core/storage.js';
 import { launchedOwners, rememberLaunched, renameLaunchedCharacter } from '../launcher/launchedWindows.js';
+import { rememberStatsBefore } from '../characters/statsHistory.js';
 import { wardenEnabled, wardenSyncOptions } from './state.js';
 import * as warden from './client.js';
 
 const POLL_MS = 2000;
+const STAT_LIMIT = 1_000_000_000;
+const STAT_KEYS = [
+  'endurance',
+  'intelligence',
+  'strength',
+  'agility',
+  'hp',
+  'mp',
+  'levelBonus',
+  'physAttack',
+  'physDefense',
+  'magAttack',
+  'critChance',
+  'evasion',
+  'accuracy',
+  'pa',
+  'pz',
+  'morale',
+  'physPenetration',
+  'magPenetration',
+  'pvePa',
+  'pvePz'
+];
 const normNick = value =>
   String(value || '')
     .trim()
@@ -104,8 +128,9 @@ async function applyWardenSummaryInner(summary, options = {}) {
   mergeOwners();
   const settings = wardenSyncOptions();
   const syncPasses = options.syncPasses ?? settings.syncPasses;
+  const syncStats = options.syncStats ?? settings.syncStats;
   const syncNick = options.syncNick ?? settings.syncNick;
-  if (!syncPasses && !syncNick) return { changed: false, renamed: 0 };
+  if (!syncPasses && !syncStats && !syncNick) return { changed: false, renamed: 0 };
 
   const matched = matchWardenCharacters(summary);
   const now = new Date().toISOString();
@@ -128,6 +153,34 @@ async function applyWardenSummaryInner(summary, options = {}) {
         Number(prev.relic) !== next.relic
       ) {
         character.dungeonPasses = next;
+        character.updatedAt = now;
+        changed = true;
+      }
+    }
+    if (syncStats && row.stats && typeof row.stats === 'object') {
+      const previousStats = { ...(character.stats || {}) };
+      const nextStats = { ...previousStats };
+      let statsChanged = false;
+      for (const key of STAT_KEYS) {
+        const raw = row.stats[key];
+        if (raw == null || raw === '') continue;
+        const value = Number(raw);
+        if (!Number.isFinite(value)) continue;
+        const nextValue = Math.max(0, Math.min(STAT_LIMIT, Math.trunc(value)));
+        if (Number(nextStats[key] ?? 0) !== nextValue) {
+          nextStats[key] = nextValue;
+          statsChanged = true;
+        }
+      }
+      if (statsChanged) {
+        character.stats = nextStats;
+        rememberStatsBefore(character, previousStats, now);
+        character.updatedAt = now;
+        changed = true;
+      }
+      const level = Number(row.stats.level);
+      if (Number.isFinite(level) && Math.trunc(level) > 0 && Number(character.level) !== Math.trunc(level)) {
+        character.level = Math.trunc(level);
         character.updatedAt = now;
         changed = true;
       }

@@ -2,6 +2,32 @@
    База: типографика, фон приложения, доступность, скроллбары.
    Здесь нет оформления конкретных разделов — только то, что одинаково для всего окна. */
 
+/* Шрифты из игрового клиента (element/font): кириллица, латиница и CJK-глифы,
+   чтобы ники и остальные строки из игры отображались без пропусков. */
+@font-face {
+  font-family: 'PW Game';
+  src: url('/fonts/fzl2jw.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'PW Game';
+  src: url('/fonts/fzxh1jw.ttf') format('truetype');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'PW Game LB';
+  src: url('/fonts/fzlbjw.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
 *,
 *::before,
 *::after {
@@ -17,11 +43,18 @@ body {
   min-height: 100%;
   background: var(--bg);
   color: var(--text);
-  font-family: 'Inter', 'Segoe UI Variable Text', 'Segoe UI', system-ui, Arial, sans-serif;
+  font-family: 'Inter', 'PW Game', 'Segoe UI Variable Text', 'Segoe UI', system-ui, Arial, sans-serif;
   font-size: 14px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+}
+
+/* Ники персонажей и строки из игры — игровым шрифтом, чтобы редкие символы
+   (CJK, нестандартные литеры) не пропадали в системных шрифтах. */
+.char-nick,
+.pf-nick {
+  font-family: 'PW Game', 'Inter', 'Segoe UI', system-ui, Arial, sans-serif;
 }
 
 /* Мягкие цветные пятна вместо плоского фона: окно выглядит объёмнее, текст не страдает */

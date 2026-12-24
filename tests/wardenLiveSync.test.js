@@ -21,11 +21,24 @@ beforeEach(() => {
     enabled: true,
     autoCapture: false,
     syncPasses: true,
+    syncStats: true,
     syncNick: false
   };
   state.characters = [
-    { id: 'first', nick: 'Первый', dungeonPasses: { weapon: 0, armor: 0, relic: 0 } },
-    { id: 'second', nick: 'Второй', dungeonPasses: { weapon: 0, armor: 0, relic: 0 } }
+    {
+      id: 'first',
+      nick: 'Первый',
+      level: 1,
+      stats: { hp: 0, mp: 0, physAttack: 0, critDamage: 200, magDefense: 777 },
+      dungeonPasses: { weapon: 0, armor: 0, relic: 0 }
+    },
+    {
+      id: 'second',
+      nick: 'Второй',
+      level: 1,
+      stats: { hp: 0, mp: 0, physAttack: 0 },
+      dungeonPasses: { weapon: 0, armor: 0, relic: 0 }
+    }
   ];
   state.archivedCharacters = [];
 });
@@ -94,5 +107,78 @@ describe('Warden: обновление проходок по записи', () =
     expect(state.characters[0].nick).toBe('ТочныйНик');
     expect(state.characters[0].id).toBe('TochnyyNik');
     expect(launchedOwners()['101']).toBe('TochnyyNik');
+  });
+
+  it('сохраняет характеристики и уровень персонажа, не затирая неизвестные поля', async () => {
+    rememberLaunched(101, 'first');
+    await applyWardenSummary({
+      characters: [
+        {
+          character_id: 1,
+          character: 'Первый',
+          pid: 101,
+          has_inventory: false,
+          stats: {
+            level: 105,
+            hp: 99126,
+            mp: 5661,
+            physAttack: 169193,
+            magAttack: 15000,
+            physDefense: 123205,
+            endurance: 133,
+            intelligence: 55,
+            strength: 109,
+            agility: 849,
+            critChance: 79,
+            evasion: 7588,
+            accuracy: 33815,
+            pa: 554,
+            pz: 413,
+            morale: 10762,
+            physPenetration: 4218,
+            magPenetration: 821,
+            pvePa: 650,
+            pvePz: 526,
+            levelBonus: 72
+          }
+        }
+      ]
+    });
+    expect(state.characters[0].level).toBe(105);
+    expect(state.characters[0].stats).toMatchObject({
+      hp: 99126,
+      mp: 5661,
+      physAttack: 169193,
+      magAttack: 15000,
+      physDefense: 123205,
+      endurance: 133,
+      critChance: 79,
+      pa: 554,
+      pz: 413,
+      pvePa: 650
+    });
+    // Поля, которых нет в разборе, сохраняют прежние значения.
+    expect(state.characters[0].stats.critDamage).toBe(200);
+    expect(state.characters[0].stats.magDefense).toBe(777);
+    expect(state.characters[0].statsHistory?.length).toBe(1);
+    expect(mocks.persist).toHaveBeenCalled();
+  });
+
+  it('не обновляет характеристики, когда галочка выключена', async () => {
+    state.settings.warden.syncStats = false;
+    rememberLaunched(101, 'first');
+    await applyWardenSummary({
+      characters: [
+        {
+          character_id: 1,
+          character: 'Первый',
+          pid: 101,
+          stats: { level: 105, hp: 99126, physAttack: 169193 }
+        }
+      ]
+    });
+    expect(state.characters[0].level).toBe(1);
+    expect(state.characters[0].stats.hp).toBe(0);
+    expect(mocks.persist).not.toHaveBeenCalled();
   });
 });

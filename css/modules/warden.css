@@ -3,6 +3,7 @@
 .warden-page {
   display: grid;
   gap: 12px;
+  font-family: 'PW Game', 'Inter', 'Segoe UI', system-ui, Arial, sans-serif;
 }
 
 .warden-footer {

@@ -8,6 +8,7 @@ use serde::Serialize;
 
 use super::containers;
 use super::frame::{self, PacketTimes};
+use super::stats::SelfStats;
 
 pub const GEM_WEAPON: u32 = 50410;
 pub const GEM_RELIC: u32 = 54687;
@@ -24,6 +25,7 @@ pub struct GemSnapshot {
     pub weapon: Option<u64>,
     pub relic: Option<u64>,
     pub armor: Option<u64>,
+    pub stats: Option<SelfStats>,
 }
 
 fn observer_id(data: &[u8], packets: &[frame::Pkt]) -> u32 {
@@ -197,6 +199,7 @@ pub fn scan_dir(dir: &Path) -> Vec<GemSnapshot> {
         };
         let entries = containers::extract(&data, &packets);
         let (has_inventory, counts) = gem_counts(&entries);
+        let stats = super::stats::extract(&data, &packets);
         let snap = GemSnapshot {
             character_id: observer,
             character,
@@ -207,10 +210,24 @@ pub fn scan_dir(dir: &Path) -> Vec<GemSnapshot> {
             weapon: counts[0],
             relic: counts[1],
             armor: counts[2],
+            stats,
         };
-        match per_char.get(&observer) {
-            Some(old) if old.has_inventory && !snap.has_inventory => {}
-            _ => {
+        match per_char.get_mut(&observer) {
+            Some(old) => {
+                let old_has_inventory = old.has_inventory;
+                if old_has_inventory && !snap.has_inventory {
+                    if snap.stats.is_some() {
+                        old.stats = snap.stats;
+                    }
+                    continue;
+                }
+                let mut next = snap;
+                if next.stats.is_none() {
+                    next.stats = old.stats.take();
+                }
+                *old = next;
+            }
+            None => {
                 per_char.insert(observer, snap);
             }
         }

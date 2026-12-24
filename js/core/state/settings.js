@@ -171,6 +171,7 @@ export function mergeSettings(input = {}) {
       enabled: input.warden?.enabled === true,
       autoCapture: input.warden?.enabled === true && input.warden?.autoCapture === true,
       syncPasses: input.warden?.syncPasses !== false,
+      syncStats: input.warden?.syncStats !== false,
       syncNick: input.warden?.syncNick === true
     },
     launcher: normalizeLauncherSettings(input.launcher),

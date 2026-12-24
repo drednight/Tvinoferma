@@ -86,11 +86,28 @@ function uploadText(u) {
   return `<span class="tf-warn">⚠ ${escapeHtml(u.message || 'ошибка отправки')}</span>`;
 }
 
+const fmtNum = n => Number(n).toLocaleString('ru-RU');
+
+function statsHtml(stats) {
+  if (!stats || typeof stats !== 'object') return '<span class="muted">—</span>';
+  const parts = [];
+  if (stats.level != null) parts.push(`ур. ${fmtNum(stats.level)}`);
+  if (stats.hp != null) parts.push(`HP ${fmtNum(stats.hp)}`);
+  if (stats.physAttack != null) parts.push(`ФА ${fmtNum(stats.physAttack)}`);
+  if (stats.pa != null) parts.push(`ПА ${fmtNum(stats.pa)}`);
+  if (stats.pz != null) parts.push(`ПЗ ${fmtNum(stats.pz)}`);
+  const title = Object.entries(stats)
+    .filter(([, value]) => value != null)
+    .map(([key, value]) => `${key}: ${value}`)
+    .join(', ');
+  return `<span title="${escapeHtml(title)}">${escapeHtml(parts.join(' · ') || 'получены')}</span>`;
+}
+
 function charactersHtml(summary) {
   const rows = matchWardenCharacters(summary);
   if (!rows.length) return '<p class="muted">Персонажи и проходки ещё не расшифрованы.</p>';
-  return `<table style="width:100%;border-collapse:collapse;font-size:12px">
-    <thead><tr><th style="text-align:left">Ник в игре</th><th>ID</th><th>PID</th><th style="text-align:left">Персонаж Твинофермы</th><th>Оружие</th><th>Реликвия</th><th>Доспех</th><th style="text-align:left">Примечание</th></tr></thead>
+  return `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px">
+    <thead><tr><th style="text-align:left">Ник в игре</th><th>ID</th><th>PID</th><th style="text-align:left">Персонаж Твинофермы</th><th>Оружие</th><th>Реликвия</th><th>Доспех</th><th style="text-align:left">Характеристики</th><th style="text-align:left">Примечание</th></tr></thead>
     <tbody>${rows
       .map(
         c => `<tr>
@@ -107,11 +124,12 @@ function charactersHtml(summary) {
           <td style="text-align:center">${c.has_inventory ? Number(c.weapon ?? 0) : '—'}</td>
           <td style="text-align:center">${c.has_inventory ? Number(c.relic ?? 0) : '—'}</td>
           <td style="text-align:center">${c.has_inventory ? Number(c.armor ?? 0) : '—'}</td>
+          <td>${statsHtml(c.stats)}</td>
           <td class="muted">${c.has_inventory ? escapeHtml(c.session || '') : 'инвентарь не открывался'}</td>
         </tr>`
       )
       .join('')}</tbody>
-  </table>`;
+  </table></div>`;
 }
 
 function arenaHtml(summary) {
@@ -263,8 +281,9 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
           <p class="muted">${summary?.recording ? `Запись: <b>${escapeHtml(summary.recording)}</b>` : 'Последняя запись'}</p>
           <div class="warden-sync-options">
             <label class="warden-check"><input type="checkbox" data-w-sync-passes ${sync.syncPasses ? 'checked' : ''}/> Обновлять проходки персонажам по записи</label>
+            <label class="warden-check"><input type="checkbox" data-w-sync-stats ${sync.syncStats ? 'checked' : ''}/> Обновлять характеристики персонажам по записи</label>
             <label class="warden-check"><input type="checkbox" data-w-sync-nick ${sync.syncNick ? 'checked' : ''}/> Менять ник на точный ник из игры</label>
-            <p class="muted">Обновляются только персонажи, которых удалось сопоставить: по PID запущенного клиента, иначе по точному нику. Значения сохраняются по мере поступления пакетов и перед остановкой записи.</p>
+            <p class="muted">Обновляются только персонажи, которых удалось сопоставить: по PID запущенного клиента, иначе по точному нику. Проходки и характеристики сохраняются по мере поступления пакетов и перед остановкой записи.</p>
           </div>
           ${charactersHtml(summary)}
         </section>`);
@@ -400,6 +419,14 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
         await setWardenSyncOptions({ syncPasses: enabled });
         setNote(enabled ? 'Обновление проходок включено.' : 'Обновление проходок выключено.', 'ok');
         if (enabled) await applyWardenSummary(summary, { syncPasses: true });
+        render();
+      });
+    } else if (t.matches?.('[data-w-sync-stats]')) {
+      const enabled = t.checked;
+      void act(event, async () => {
+        await setWardenSyncOptions({ syncStats: enabled });
+        setNote(enabled ? 'Обновление характеристик включено.' : 'Обновление характеристик выключено.', 'ok');
+        if (enabled) await applyWardenSummary(summary, { syncStats: true });
         render();
       });
     } else if (t.matches?.('[data-w-sync-nick]')) {

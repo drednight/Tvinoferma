@@ -42,6 +42,7 @@ export function wardenSyncOptions() {
   const w = wardenSettings();
   return {
     syncPasses: w.syncPasses !== false,
+    syncStats: w.syncStats !== false,
     syncNick: w.syncNick === true
   };
 }
@@ -50,6 +51,7 @@ export async function setWardenSyncOptions(patch = {}) {
   const current = wardenSyncOptions();
   const next = {
     syncPasses: patch.syncPasses === undefined ? current.syncPasses : patch.syncPasses === true,
+    syncStats: patch.syncStats === undefined ? current.syncStats : patch.syncStats === true,
     syncNick: patch.syncNick === undefined ? current.syncNick : patch.syncNick === true
   };
   state.settings.warden = { ...wardenSettings(), ...next };
