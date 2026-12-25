@@ -57,7 +57,7 @@ describe('автозапуск: тексты', () => {
     const ok = autostartNote(info({ enabled: true, minimized: true, current: true, admin: true }), {
       alwaysAdmin: true
     });
-    expect(ok).toContain('включён от администратора');
+    expect(ok).toContain('Включён от администратора');
     expect(ok).not.toContain('без прав администратора');
   });
 });

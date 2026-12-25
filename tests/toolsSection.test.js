@@ -30,7 +30,17 @@ describe('разметка раздела «Инструменты»', () => {
   it('«Инструменты» и страница макросов идут рядом с собственными горячими клавишами', () => {
     const doc = new DOMParser().parseFromString(html(), 'text/html');
     const tabs = [...doc.querySelectorAll('.next-nav [data-tab]')].map(b => b.dataset.tab);
-    expect(tabs).toEqual(['today', 'characters', 'parties', 'marathons', 'runes', 'finance', 'tools', 'game-macros']);
+    expect(tabs).toEqual([
+      'today',
+      'characters',
+      'parties',
+      'marathons',
+      'runes',
+      'finance',
+      'tools',
+      'warden',
+      'game-macros'
+    ]);
     // Настройки остаются отдельно внизу; новая страница занимает Ctrl+8.
     const settings = doc.querySelector('.next-settings-tab');
     expect(settings.title).toBe('Ctrl+9');
@@ -146,7 +156,9 @@ describe('содержимое раздела', () => {
 
 it('places macros below Tools as a standalone page, not a workspace inside Tools', () => {
   const doc = new DOMParser().parseFromString(html(), 'text/html');
-  expect(doc.querySelector('[data-tab="tools"]').nextElementSibling.dataset.tab).toBe('game-macros');
+  // Warden скрыт в меню до включения и стоит между «Инструментами» и «Командами».
+  expect(doc.querySelector('[data-tab="tools"]').nextElementSibling.dataset.tab).toBe('warden');
+  expect(doc.querySelector('[data-tab="warden"]').nextElementSibling.dataset.tab).toBe('game-macros');
   expect(doc.querySelector('[data-section="game-macros"] #game-macros-root')).not.toBeNull();
   expect(readFileSync('js/modules/tools/index.js', 'utf8')).not.toContain('mountGameMacros');
   expect(readFileSync('js/main.js', 'utf8')).toContain("case 'game-macros':");

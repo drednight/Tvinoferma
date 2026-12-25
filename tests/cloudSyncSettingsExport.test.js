@@ -32,7 +32,18 @@ describe('экспорт только выбранных настроек', () =
         appearance: { theme: 'dark' },
         navigation: {
           hidden: ['runes'],
-          order: ['today', 'finance', 'characters', 'parties', 'marathons', 'runes', 'tools', 'game-macros', 'settings']
+          order: [
+            'today',
+            'finance',
+            'characters',
+            'parties',
+            'marathons',
+            'runes',
+            'tools',
+            'warden',
+            'game-macros',
+            'settings'
+          ]
         },
         planner: { view: 'month' }
       }
