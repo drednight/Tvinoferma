@@ -4,7 +4,7 @@ use super::{compatible_integrity, Target};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::{
-    atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering},
+    atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering},
     mpsc::{sync_channel, Receiver, SyncSender},
     Arc, LazyLock, Mutex,
 };
@@ -16,6 +16,7 @@ use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 static CLOCK: LazyLock<Instant> = LazyLock::new(Instant::now);
@@ -29,6 +30,7 @@ struct Control {
     lease: AtomicU64,
     failed_input: AtomicU64,
     failed_age: AtomicU64,
+    thread_id: AtomicU32,
 }
 struct Session {
     id: String,
@@ -1546,6 +1548,11 @@ pub fn stop(id: &str) -> Result<bool, String> {
     if guard.as_ref().is_some_and(|s| id.is_empty() || s.id == id) {
         if let Some(session) = guard.take() {
             session.control.stop.store(true, Ordering::SeqCst);
+            // The hook thread waits in GetMessage; wake it so it can unhook and stop.
+            let thread_id = session.control.thread_id.load(Ordering::SeqCst);
+            if thread_id != 0 {
+                let _ = unsafe { PostThreadMessageW(thread_id, WM_QUIT, WPARAM(0), LPARAM(0)) };
+            }
             let _ = session.thread.join();
         }
     }
@@ -1710,11 +1717,19 @@ pub fn start(
         lease: AtomicU64::new(now()),
         failed_input: AtomicU64::new(0),
         failed_age: AtomicU64::new(0),
+        thread_id: AtomicU32::new(0),
     });
     let thread_control = control.clone();
     let thread_id = id.clone();
     let (ready_tx, ready_rx) = sync_channel(1);
     let thread = std::thread::spawn(move || unsafe {
+        thread_control
+            .thread_id
+            .store(GetCurrentThreadId(), Ordering::SeqCst);
+        // Low-level hooks are invoked on this thread while it pumps messages. Create the
+        // queue before reporting ready so stop() can always wake GetMessage with WM_QUIT.
+        let mut queue_probe = MSG::default();
+        let _ = PeekMessageW(&mut queue_probe, None, 0, 0, PM_NOREMOVE);
         let (tx, rx) = sync_channel(256);
         CONTEXT.with(|ctx| {
             *ctx.borrow_mut() = Some(Context {
@@ -1775,13 +1790,20 @@ pub fn start(
                     )
                 });
                 let _ = ready_tx.send(true);
-                while !thread_control.stop.load(Ordering::SeqCst) {
-                    let mut message = MSG::default();
-                    while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
-                        let _ = TranslateMessage(&message);
-                        DispatchMessageW(&message);
+                // Block in GetMessage instead of polling with PeekMessage+sleep. The hook
+                // callback must run as soon as Windows delivers an input event; a polling
+                // sleep batches mouse moves and changes how camera motion feels in game.
+                loop {
+                    if thread_control.stop.load(Ordering::SeqCst) {
+                        break;
                     }
-                    std::thread::sleep(Duration::from_millis(2));
+                    let mut message = MSG::default();
+                    let result = GetMessageW(&mut message, None, 0, 0);
+                    if result.0 <= 0 {
+                        break;
+                    }
+                    let _ = TranslateMessage(&message);
+                    DispatchMessageW(&message);
                 }
                 let _ = UnhookWindowsHookEx(hook);
                 if let Some(hook) = mouse_hook {
@@ -1810,6 +1832,10 @@ pub fn start(
         .unwrap_or(false);
     if !ready {
         control.stop.store(true, Ordering::SeqCst);
+        let thread_id = control.thread_id.load(Ordering::SeqCst);
+        if thread_id != 0 {
+            let _ = unsafe { PostThreadMessageW(thread_id, WM_QUIT, WPARAM(0), LPARAM(0)) };
+        }
         let _ = thread.join();
         return Err("Keyboard mirror unavailable".into());
     }

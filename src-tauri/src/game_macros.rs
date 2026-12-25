@@ -1172,6 +1172,7 @@ mod win {
     };
     use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
     use windows::Win32::System::Ole::CF_UNICODETEXT;
+    use windows::Win32::System::Threading::GetCurrentThreadId;
     use windows::Win32::UI::HiDpi::GetDpiForWindow;
     use windows::Win32::UI::Input::KeyboardAndMouse::*;
     use windows::Win32::UI::WindowsAndMessaging::*;
@@ -2152,6 +2153,7 @@ mod win {
     }
     static GENERATION: AtomicU64 = AtomicU64::new(0);
     static THREAD: Mutex<Option<std::thread::JoinHandle<()>>> = Mutex::new(None);
+    static HOTKEY_THREAD_ID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     pub(super) fn chord(text: &str) -> Result<(Vec<u16>, u16), String> {
         let text = text.to_ascii_uppercase();
         let mut parts: Vec<_> = text.split('+').collect();
@@ -3185,6 +3187,10 @@ mod win {
         let mut guard = THREAD.lock().map_err(|_| "Hotkey lock failed")?;
         let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
         if let Some(thread) = guard.take() {
+            let thread_id = HOTKEY_THREAD_ID.load(Ordering::SeqCst);
+            if thread_id != 0 {
+                let _ = unsafe { PostThreadMessageW(thread_id, WM_QUIT, WPARAM(0), LPARAM(0)) };
+            }
             let _ = thread.join();
         }
         if parsed.is_empty() {
@@ -3192,6 +3198,11 @@ mod win {
         }
         let (tx, rx) = std::sync::mpsc::channel();
         *guard = Some(std::thread::spawn(move || unsafe {
+            HOTKEY_THREAD_ID.store(GetCurrentThreadId(), Ordering::SeqCst);
+            // Create the thread queue before reporting readiness so a reconnect can wake
+            // GetMessage with WM_QUIT even while the first bindings call is still returning.
+            let mut queue_probe = MSG::default();
+            let _ = PeekMessageW(&mut queue_probe, None, 0, 0, PM_NOREMOVE);
             let mut ids = Vec::new();
             let mut failed = Vec::new();
             let wheel_bindings: Vec<_> = parsed
@@ -3225,19 +3236,21 @@ mod win {
                 ids.push(id);
             }
             let _ = tx.send(failed);
+            // Block instead of polling: the wheel hook runs in this thread, and a sleep
+            // loop batches mouse input and adds its full sleep time to every move event.
             while GENERATION.load(Ordering::SeqCst) == generation {
                 let mut message = MSG::default();
-                while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
-                    if message.message == WM_HOTKEY {
-                        if let Some((id, _, _)) = parsed.get(message.wParam.0.saturating_sub(1)) {
-                            if id == "stop" {
-                                let _ = crate::input_arbiter::INPUT.stop();
-                            }
-                            let _ = app.emit_to("main", "game-macro-hotkey", id);
+                if GetMessageW(&mut message, None, 0, 0).0 <= 0 {
+                    break;
+                }
+                if message.message == WM_HOTKEY {
+                    if let Some((id, _, _)) = parsed.get(message.wParam.0.saturating_sub(1)) {
+                        if id == "stop" {
+                            let _ = crate::input_arbiter::INPUT.stop();
                         }
+                        let _ = app.emit_to("main", "game-macro-hotkey", id);
                     }
                 }
-                std::thread::sleep(Duration::from_millis(15));
             }
             for id in ids {
                 let _ = UnregisterHotKey(None, id);
@@ -3246,12 +3259,18 @@ mod win {
                 let _ = UnhookWindowsHookEx(hook);
             }
             WHEEL.with(|ctx| *ctx.borrow_mut() = None);
+            HOTKEY_THREAD_ID.store(0, Ordering::SeqCst);
         }));
         match rx.recv_timeout(Duration::from_secs(3)) {
             Ok(failed) => Ok(failed),
             _ => {
                 GENERATION.fetch_add(1, Ordering::SeqCst);
                 if let Some(thread) = guard.take() {
+                    let thread_id = HOTKEY_THREAD_ID.load(Ordering::SeqCst);
+                    if thread_id != 0 {
+                        let _ =
+                            unsafe { PostThreadMessageW(thread_id, WM_QUIT, WPARAM(0), LPARAM(0)) };
+                    }
                     let _ = thread.join();
                 }
                 Err("Hotkey worker unavailable; reconnect hotkeys".into())
