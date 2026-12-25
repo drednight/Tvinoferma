@@ -174,6 +174,42 @@ describe('очередь запуска игры', () => {
   });
 });
 
+it('остановка во время ожидания клиента сразу прерывает запуск и отпускает очередь', async () => {
+  let rejectFirst;
+  let starts = 0;
+  invoke.mockImplementation((cmd, args) => {
+    if (cmd === 'launcher_running_details') return Promise.resolve([]);
+    if (cmd === 'launcher_self_elevated') return Promise.resolve(false);
+    if (cmd === 'launcher_start') {
+      starts += 1;
+      if (starts === 1)
+        return new Promise((_, reject) => {
+          rejectFirst = () => reject(new Error('cancelled'));
+        });
+      return Promise.resolve({ clientPid: 222 });
+    }
+    if (cmd === 'cancel_scope_command') {
+      rejectFirst?.();
+      return Promise.resolve({});
+    }
+    return Promise.resolve({});
+  });
+  const first = partyLaunch.launchGroup('Пати A', [A()]);
+  await vi.waitFor(() => expect(starts).toBe(1));
+  const second = partyLaunch.launchGroup('Пати B', [B()]);
+  await Promise.resolve();
+  expect(dockRow('Пати B').className).toContain('is-queued');
+
+  document.querySelector('#tf-task-dock [data-dock-stop]').click();
+  const firstResult = await first;
+  expect(firstResult?.[0]?.cancelled).toBe(true);
+  expect(invoke).toHaveBeenCalledWith('cancel_scope_command', { scope: expect.stringMatching(/^launch:/) });
+  expect(invoke.mock.calls.find(([cmd]) => cmd === 'launcher_start')[1].scope).toMatch(/^launch:/);
+
+  await second;
+  expect(starts).toBe(2);
+});
+
 it('preserves the per-request GameCenter and account when another character is added to the queue', async () => {
   const second = { id: 'gc-2', name: 'Папка 2', path: 'D:\\GC2\\GameCenter.exe' };
   state.settings.launcher.gameCenters = [GC1, second];

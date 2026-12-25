@@ -71,6 +71,19 @@ const GC_CLOSE_ATTEMPTS: u32 = 2;
 /// Сколько ждать новый клиент игры, секунд (если не задано в вызове)
 const DEFAULT_CLIENT_WAIT_SECS: u64 = 60;
 
+/// Отменён ли этот запуск кнопкой «Стоп»/«Отмена» в журнале задач.
+pub(super) fn launch_scope_cancelled(scope: Option<&str>) -> bool {
+    scope.is_some_and(crate::parsers::is_scope_cancelled)
+}
+
+pub(super) fn ensure_launch_active(scope: Option<&str>) -> Result<(), String> {
+    if launch_scope_cancelled(scope) {
+        Err("cancelled".to_string())
+    } else {
+        Ok(())
+    }
+}
+
 /// Сколько искать окно нового клиента, чтобы подписать его и поставить значок
 const DECORATE_WAIT: Duration = Duration::from_secs(90);
 /// Сколько ещё следить за окном после первой подписи (игра может сама сменить заголовок при загрузке и входе в мир)
@@ -1507,6 +1520,7 @@ struct ClientWait {
 #[derive(Debug, Default)]
 struct WaitTimeout {
     picker_seen: bool,
+    cancelled: bool,
 }
 
 /// Check for a new client BEFORE touching dialogs or the account picker. Confirm one owned
@@ -1517,6 +1531,7 @@ fn await_new_client(
     expect_dialog: bool,
     exe: &Path,
     game_account: Option<&GameAccount>,
+    scope: Option<&str>,
 ) -> Result<ClientWait, WaitTimeout> {
     let dialog_deadline = Instant::now() + DIALOG_WAIT;
     let client_deadline = Instant::now() + wait;
@@ -1528,6 +1543,12 @@ fn await_new_client(
     // а если нужного имени всё нет — реже, чтобы не перебирать дерево UI Automation зря.
     let mut next_pick = Instant::now();
     loop {
+        if launch_scope_cancelled(scope) {
+            return Err(WaitTimeout {
+                picker_seen,
+                cancelled: true,
+            });
+        }
         if let Some(pid) = new_client_pid(before, &client_pids().unwrap_or_default()) {
             return Ok(ClientWait {
                 pid,
@@ -1536,7 +1557,10 @@ fn await_new_client(
             });
         }
         if Instant::now() >= client_deadline {
-            return Err(WaitTimeout { picker_seen });
+            return Err(WaitTimeout {
+                picker_seen,
+                cancelled: false,
+            });
         }
         let windows = win::all_windows();
         if expect_dialog && Instant::now() < dialog_deadline {
@@ -2495,11 +2519,11 @@ fn close_gamecenters(exe: &Path, close_own: bool) -> Result<GcClosed, String> {
 /// Ждёт, пока закрытые GameCenter действительно завершатся (нужно, чтобы они освободили
 /// единственный экземпляр), и возвращает оставшихся. На практике процессы заканчиваются
 /// за 0.2–0.5 с, поэтому ждём по факту, а не фиксированное время.
-fn wait_gamecenters_gone() -> Vec<u32> {
+fn wait_gamecenters_gone(scope: Option<&str>) -> Vec<u32> {
     let deadline = Instant::now() + GC_EXIT_WAIT;
     loop {
         let alive = gamecenter_pids();
-        if alive.is_empty() || Instant::now() >= deadline {
+        if alive.is_empty() || Instant::now() >= deadline || launch_scope_cancelled(scope) {
             return alive;
         }
         sleep(Duration::from_millis(100));
@@ -2519,9 +2543,11 @@ fn wait_gamecenters_gone() -> Vec<u32> {
 /// поднять новый экземпляр между перебором и закрытием. Повторный проход снимает это, и запуск
 /// не срывается зря. Повторов два: больше — значит процесс действительно чужой или зависший,
 /// и дальше ждать только впустую.
-fn ensure_gamecenter_free(exe: &Path, switched: bool) -> Result<(), String> {
+fn ensure_gamecenter_free(exe: &Path, switched: bool, scope: Option<&str>) -> Result<(), String> {
     for attempt in 0..GC_CLOSE_ATTEMPTS {
-        let alive = wait_gamecenters_gone();
+        ensure_launch_active(scope)?;
+        let alive = wait_gamecenters_gone(scope);
+        ensure_launch_active(scope)?;
         if alive.is_empty() {
             return Ok(());
         }
@@ -2959,6 +2985,7 @@ pub async fn launcher_start(
     icon_small: Option<Vec<u8>>,
     icon_big: Option<Vec<u8>>,
     kind: Option<String>,
+    scope: Option<String>,
     login_saved: Option<bool>,
     game_account: Option<GameAccount>,
 ) -> Result<LaunchInfo, String> {
@@ -2972,6 +2999,7 @@ pub async fn launcher_start(
             window_title,
             icon_small,
             icon_big,
+            scope,
             login_saved,
         )
         .await;
@@ -2990,6 +3018,8 @@ pub async fn launcher_start(
         game_account.and_then(|a| a.clean().map(|(id, name)| GameAccount { id, name }));
 
     tauri::async_runtime::spawn_blocking(move || {
+        let scope = scope.as_deref();
+        ensure_launch_active(scope)?;
         let id = char_id.as_deref().map(str::trim).filter(|s| !s.is_empty());
         let stored = id.map(get_magic).transpose()?.flatten();
         // Интерфейс считает, что вход персонажа запомнен, а в хранилище ОС его нет (перенесли
@@ -3011,13 +3041,15 @@ pub async fn launcher_start(
         // Замеры по этапам: пользователь видит в журнале, на что именно ушло время.
         // Без них «запуск идёт долго» нечем превратить в конкретное действие.
         let t_gc = Instant::now();
+        ensure_launch_active(scope)?;
         let closed = close_gamecenters(&exe, pairs.is_some())?;
         // Ждём освобождения единственного экземпляра GameCenter по факту и отменяем запуск,
         // если кто-то всё же остался: новый экземпляр передал бы ему ссылку, и игра открылась бы
         // под тем аккаунтом, что был открыт раньше (окно при этом получит правильный заголовок).
         if pairs.is_some() || closed.others > 0 || closed.own_failed > 0 {
-            ensure_gamecenter_free(&exe, pairs.is_some())?;
+            ensure_gamecenter_free(&exe, pairs.is_some(), scope)?;
         }
+        ensure_launch_active(scope)?;
         let ms_gc_close = t_gc.elapsed().as_millis() as u64;
 
         let t_ini = Instant::now();
@@ -3037,8 +3069,9 @@ pub async fn launcher_start(
         let ms_account = t_ini.elapsed().as_millis() as u64;
 
         let t_client = Instant::now();
+        ensure_launch_active(scope)?;
         let before: HashSet<u32> = client_pids()?.into_iter().collect();
-        let child = Command::new(&exe)
+        let mut child = Command::new(&exe)
             .current_dir(&dir)
             .arg(&url)
             .spawn()
@@ -3049,14 +3082,28 @@ pub async fn launcher_start(
         // появление нового клиента ждём одним циклом: раньше сначала полностью ждалось окно
         // вопроса, и только потом начинался поиск процесса клиента — на каждый аккаунт это
         // лишние секунды ожидания.
-        let waited = await_new_client(
+        let waited = match await_new_client(
             &before,
             wait,
             !before.is_empty(),
             &exe,
             game_account.as_ref(),
-        )
-        .map_err(|timeout| client_wait_error(&timeout, game_account.as_ref(), wait, &exe))?;
+            scope,
+        ) {
+            Ok(waited) => waited,
+            Err(timeout) if timeout.cancelled => {
+                let _ = child.kill();
+                return Err("cancelled".to_string());
+            }
+            Err(timeout) => {
+                return Err(client_wait_error(
+                    &timeout,
+                    game_account.as_ref(),
+                    wait,
+                    &exe,
+                ))
+            }
+        };
         let ms_client = t_client.elapsed().as_millis() as u64;
 
         // Название «Ник — Класс» и значок: окно появится не сразу, поэтому работаем в фоне, запуск следующего аккаунта не ждёт.
@@ -3994,6 +4041,26 @@ mod tests {
         assert_eq!(r.details.len(), 2);
         assert!(r.details[0].starts_with("PID 20: отказано в доступе"));
         assert!(r.details[1].contains("код ошибки Windows 1"));
+    }
+
+    #[test]
+    fn cancelled_scope_stops_waiting_for_client_immediately() {
+        let scope = format!("launch:test-{}", std::process::id());
+        crate::parsers::clear_scope(&scope);
+        crate::parsers::cancel_scope(&scope);
+        let started = Instant::now();
+        let error = await_new_client(
+            &HashSet::new(),
+            Duration::from_secs(60),
+            false,
+            Path::new("C:\\nonexistent\\GameCenter.exe"),
+            None,
+            Some(&scope),
+        )
+        .unwrap_err();
+        assert!(error.cancelled);
+        assert!(started.elapsed() < Duration::from_secs(1));
+        crate::parsers::clear_scope(&scope);
     }
 
     #[test]

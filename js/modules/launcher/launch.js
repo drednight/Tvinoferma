@@ -625,6 +625,7 @@ export function withoutSavedLogin(entries) {
  *   url?: string,
  *   signal?: { cancelled: boolean },
  *   gcId?: string,
+ *   scope?: string,
  *   decorate?: boolean,
  *   onStage?: (character: any, stage: string) => void,
  *   onStart?: (character: any) => void,
@@ -633,7 +634,7 @@ export function withoutSavedLogin(entries) {
  * @param {{ invoke?: (cmd: string, args?: any) => Promise<any>, ctx?: import('./gameCenters.js').GcContext, loadIcon?: (className: string, size: number) => Promise<number[] | null> }} [deps]
  */
 export async function launchCharacters(characters, opts = {}, deps = {}) {
-  const { delayMs = launchDelayMs(), waitSecs, url, signal, onStart, onDone, gcId } = opts;
+  const { delayMs = launchDelayMs(), waitSecs, url, signal, onStart, onDone, gcId, scope } = opts;
   const decorate = opts.decorate ?? decorateEnabled();
   const invoke = deps.invoke || tauriInvoke;
   // gcId — GameCenter, из которого запускать в этот раз (например, «папка 2»); у кого его нет — запускается из доступного
@@ -676,8 +677,14 @@ export async function launchCharacters(characters, opts = {}, deps = {}) {
           url: url || null,
           waitSecs: waitSecs ?? null,
           kind: launcherKindArg(target?.kind),
+          ...(scope ? { scope } : {}),
           ...decor
         });
+      } catch (error) {
+        // Остановка задачи прерывает ожидание клиента в Rust: это не ошибка окна,
+        // а отмена — очередь сразу освобождается для следующего запуска.
+        if (signal?.cancelled || String(error?.message || error) === 'cancelled') return { cancelled: true };
+        throw error;
       } finally {
         times.set(character.id, Date.now() - t0);
       }

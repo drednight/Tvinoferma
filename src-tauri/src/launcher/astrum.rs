@@ -11,9 +11,9 @@
 //! Общие части (окна, процессы, разбор ini, подпись окон) берутся из родительского модуля `launcher`.
 
 use super::{
-    clean_title, client_pids, decode_ini, display_value, get_magic, ini_get, new_client_pid,
-    pairs_to_text, read_account, stored_account, watch_client, win, write_account, GcInfo,
-    LaunchInfo, CLIENT_POLL_STEP, LOGIN_KEY,
+    clean_title, client_pids, decode_ini, display_value, ensure_launch_active, get_magic, ini_get,
+    launch_scope_cancelled, new_client_pid, pairs_to_text, read_account, stored_account,
+    watch_client, win, write_account, GcInfo, LaunchInfo, CLIENT_POLL_STEP, LOGIN_KEY,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -139,11 +139,11 @@ fn close_astrum() -> u32 {
 
 /// Ждёт выхода закрытого Astrum и возвращает оставшихся: пока жив хоть один, новый экземпляр
 /// не откроет игру, а передаст ссылку старому — и окно выйдет под чужим аккаунтом.
-fn wait_astrum_gone() -> Vec<u32> {
+fn wait_astrum_gone(scope: Option<&str>) -> Vec<u32> {
     let deadline = Instant::now() + ASTRUM_EXIT_WAIT;
     loop {
         let alive = astrum_pids();
-        if alive.is_empty() || Instant::now() >= deadline {
+        if alive.is_empty() || Instant::now() >= deadline || launch_scope_cancelled(scope) {
             return alive;
         }
         sleep(Duration::from_millis(100));
@@ -174,14 +174,21 @@ fn find_dialogs() -> Vec<usize> {
 }
 
 /// Дожидается нового клиента игры. Окно вопроса подтверждаем Enter, пока клиент не появился.
-/// Возвращает `(pid клиента, нажали ли Enter)`.
-fn await_client(before: &HashSet<u32>, wait: Duration) -> Option<(u32, bool)> {
+/// Возвращает `(pid клиента, нажали ли Enter)`; `Err(())` — запуск отменён пользователем.
+fn await_client(
+    before: &HashSet<u32>,
+    wait: Duration,
+    scope: Option<&str>,
+) -> Result<Option<(u32, bool)>, ()> {
     let expect_dialog = !before.is_empty();
     let dialog_deadline = Instant::now() + ASTRUM_DIALOG_WAIT;
     let client_deadline = Instant::now() + wait;
     let mut clicked = false;
     let mut last_press: Option<Instant> = None;
     loop {
+        if launch_scope_cancelled(scope) {
+            return Err(());
+        }
         let due = last_press.is_none_or(|t| t.elapsed() >= ASTRUM_DIALOG_GAP);
         if expect_dialog && due && Instant::now() < dialog_deadline {
             let dialogs = find_dialogs();
@@ -194,10 +201,10 @@ fn await_client(before: &HashSet<u32>, wait: Duration) -> Option<(u32, bool)> {
             }
         }
         if let Some(pid) = new_client_pid(before, &client_pids().unwrap_or_default()) {
-            return Some((pid, clicked));
+            return Ok(Some((pid, clicked)));
         }
         if Instant::now() >= client_deadline {
-            return None;
+            return Ok(None);
         }
         sleep(CLIENT_POLL_STEP);
     }
@@ -214,8 +221,10 @@ fn launch_blocking(
     window_title: Option<String>,
     icon_small: Option<Vec<u8>>,
     icon_big: Option<Vec<u8>>,
+    scope: Option<&str>,
     login_saved: Option<bool>,
 ) -> Result<LaunchInfo, String> {
+    ensure_launch_active(scope)?;
     let dir = exe
         .parent()
         .map(Path::to_path_buf)
@@ -238,8 +247,10 @@ fn launch_blocking(
     // иначе он перезапустится из-за правки ini. Если закрыть не удалось — отменяем запуск:
     // новый экземпляр передал бы ссылку старому, и игра вышла бы под прежним аккаунтом.
     let t_close = Instant::now();
+    ensure_launch_active(scope)?;
     let failed = close_astrum();
-    let alive = wait_astrum_gone();
+    let alive = wait_astrum_gone(scope);
+    ensure_launch_active(scope)?;
     if !alive.is_empty() {
         return Err(format!(
             "Astrum Play не закрылся (запущенных осталось: {}). Новый экземпляр передал бы ему \
@@ -261,21 +272,29 @@ fn launch_blocking(
     let ms_account = t_ini.elapsed().as_millis() as u64;
 
     let t_client = Instant::now();
+    ensure_launch_active(scope)?;
     let before: HashSet<u32> = client_pids()?.into_iter().collect();
-    let child = Command::new(&exe)
+    let mut child = Command::new(&exe)
         .current_dir(&dir)
         .arg(&url)
         .spawn()
         .map_err(|e| format!("{}: {}", exe.display(), e))?;
     let pid = child.id();
 
-    let (client_pid, dialog_clicked) = await_client(&before, wait).ok_or_else(|| {
-        format!(
-            "Клиент игры не запустился за {} с (Astrum Play: {})",
-            wait.as_secs(),
-            exe.display()
-        )
-    })?;
+    let (client_pid, dialog_clicked) = match await_client(&before, wait, scope) {
+        Ok(Some((client_pid, dialog_clicked))) => (client_pid, dialog_clicked),
+        Ok(None) => {
+            return Err(format!(
+                "Клиент игры не запустился за {} с (Astrum Play: {})",
+                wait.as_secs(),
+                exe.display()
+            ))
+        }
+        Err(()) => {
+            let _ = child.kill();
+            return Err("cancelled".to_string());
+        }
+    };
     let ms_client_wait = t_client.elapsed().as_millis() as u64;
 
     if let Some(title) = window_title.as_deref().and_then(clean_title) {
@@ -307,6 +326,7 @@ pub(super) async fn start(
     window_title: Option<String>,
     icon_small: Option<Vec<u8>>,
     icon_big: Option<Vec<u8>>,
+    scope: Option<String>,
     login_saved: Option<bool>,
 ) -> Result<LaunchInfo, String> {
     let exe = resolve_exe(&path)?;
@@ -325,6 +345,7 @@ pub(super) async fn start(
             window_title,
             icon_small,
             icon_big,
+            scope.as_deref(),
             login_saved,
         )
     })

@@ -519,7 +519,7 @@ describe('launcher.rs: GameCenter из других папок и итог по�
   // и игра вышла бы под тем аккаунтом, что был открыт раньше (окно при этом с правильным заголовком).
   it('запуск отменяется, если GameCenter не закрылся — иначе ссылку перехватит старый', () => {
     expect(rs).toContain('ensure_gamecenter_free');
-    expect(astrum).toContain('wait_astrum_gone()');
+    expect(astrum).toMatch(/wait_astrum_gone\(/);
     expect(astrum).toContain('не закрылся');
   });
 

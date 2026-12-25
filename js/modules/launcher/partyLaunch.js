@@ -354,6 +354,7 @@ export async function launchGroup(title, characters, opts = {}) {
     // ожидания: иначе «окна уже запущены» считалось бы по окнам чужого, ещё не закончившегося
     // запуска, и наш персонаж был бы пропущен.
     task = startTask(title, { cancelable: true });
+    const launchScope = `launch:${task.id}`;
     unsubscribeProgress = onTaskChange(current => {
       if (current === task) publishProgress(current);
     });
@@ -364,6 +365,11 @@ export async function launchGroup(title, characters, opts = {}) {
       }, 100);
     task.onCancel(() => {
       signal.cancelled = true;
+      // Не ждём таймаута появления клиента (60 с): просим Rust прервать текущий
+      // launcher_start. После этого задача завершается сразу и очередь идёт дальше.
+      void import('@tauri-apps/api/core')
+        .then(({ invoke }) => invoke('cancel_scope_command', { scope: launchScope }))
+        .catch(() => {});
     });
     // Ждём своей очереди: пока идёт другой скрипт, игру не запускаем
     await task.waitTurn();
@@ -415,6 +421,11 @@ export async function launchGroup(title, characters, opts = {}) {
       pre = next;
       if (!changed) break; // пользователь ничего не доделал — незачем показывать то же самое
     }
+    if (signal.cancelled) {
+      counts.cancelled = characters.length;
+      task.finish('Отменено на экране проверки', 'warn');
+      return null;
+    }
     const ready = pre.toLaunch;
     const skipped = [...pre.noGc, ...pre.noSavedLogin];
     counts.alreadyRunning = pre.alreadyRunning.length;
@@ -458,6 +469,7 @@ export async function launchGroup(title, characters, opts = {}) {
       {
         signal,
         gcId,
+        scope: launchScope,
         onStage: (c, stage) => characterStage(c, stage),
         onStart: c => {
           characterStage(c, 'запуск…');
@@ -499,6 +511,7 @@ export async function launchGroup(title, characters, opts = {}) {
         {
           signal,
           gcId,
+          scope: launchScope,
           onStage: (c, stage) => characterStage(c, `повтор — ${stage}`),
           onStart: c => characterStage(c, 'повтор…'),
           onDone: e => {
