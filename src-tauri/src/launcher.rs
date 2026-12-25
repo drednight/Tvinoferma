@@ -1003,7 +1003,7 @@ mod win {
             }
 
             // GDI отдаёт BGRA; image ждёт RGBA. Заодно приводим к превью-размеру.
-            for pixel in buffer.chunks_exact_mut(4) {
+            for pixel in buffer.as_chunks_mut::<4>().0 {
                 pixel.swap(0, 2);
             }
             let image = image::RgbaImage::from_raw(width as u32, height as u32, buffer)

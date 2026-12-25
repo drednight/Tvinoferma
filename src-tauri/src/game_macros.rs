@@ -980,6 +980,7 @@ pub fn game_macro_input_stop(window: tauri::WebviewWindow) -> Result<(), String>
     Ok(())
 }
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn game_macro_action(
     window: tauri::WebviewWindow,
     target: Target,
@@ -2834,6 +2835,7 @@ mod win {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn action(
         raw: u64,
         pid: u32,

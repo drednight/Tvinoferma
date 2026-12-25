@@ -580,9 +580,7 @@ pub fn migrate_legacy_run_if_elevated() {
     };
     let mut has_task = false;
     if let Some((path, minimized)) = task_read() {
-        if same_path(&path, &exe) {
-            has_task = true;
-        } else if task_create(&exe, minimized).is_ok() {
+        if same_path(&path, &exe) || task_create(&exe, minimized).is_ok() {
             has_task = true;
         }
     }

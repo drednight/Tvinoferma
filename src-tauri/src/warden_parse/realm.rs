@@ -181,15 +181,14 @@ pub fn extract(s2c: &[u8], packets: &[Pkt], observer: u32) -> Option<RealmInfo> 
                     }
                 }
             }
-            CMD_REALM_LEVEL => {
-                if observer != 0 && fields.len() >= 5 {
-                    let role = read_u32(fields, 0).unwrap_or(0);
-                    let lvl = fields[4] as u32;
-                    if role == observer && (1..=100).contains(&lvl) {
-                        if level.is_none_or(|(off, _)| p.offset >= off) {
-                            level = Some((p.offset, lvl));
-                        }
-                    }
+            CMD_REALM_LEVEL if observer != 0 && fields.len() >= 5 => {
+                let role = read_u32(fields, 0).unwrap_or(0);
+                let lvl = fields[4] as u32;
+                if role == observer
+                    && (1..=100).contains(&lvl)
+                    && level.is_none_or(|(off, _)| p.offset >= off)
+                {
+                    level = Some((p.offset, lvl));
                 }
             }
             _ => {}

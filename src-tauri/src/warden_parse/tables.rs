@@ -275,7 +275,7 @@ fn le32(b: &[u8], p: usize) -> Option<u32> {
 
 fn utf16_len8(b: &[u8], p: usize) -> Option<(String, usize)> {
     let len = *b.get(p)? as usize;
-    if len == 0 || len % 2 != 0 || len > 240 {
+    if len == 0 || !len.is_multiple_of(2) || len > 240 {
         return None;
     }
     let start = p + 1;
@@ -284,7 +284,9 @@ fn utf16_len8(b: &[u8], p: usize) -> Option<(String, usize)> {
         return None;
     }
     let units: Vec<u16> = b[start..end]
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|c| u16::from_le_bytes([c[0], c[1]]))
         .collect();
     let text = String::from_utf16(&units).ok()?;
@@ -297,7 +299,7 @@ fn utf16_len8(b: &[u8], p: usize) -> Option<(String, usize)> {
 
 fn utf16_len8_allow_empty(b: &[u8], p: usize) -> Option<(String, usize)> {
     let len = *b.get(p)? as usize;
-    if len % 2 != 0 || len > 240 {
+    if !len.is_multiple_of(2) || len > 240 {
         return None;
     }
     let start = p + 1;
@@ -309,7 +311,9 @@ fn utf16_len8_allow_empty(b: &[u8], p: usize) -> Option<(String, usize)> {
         return Some((String::new(), end));
     }
     let units: Vec<u16> = b[start..end]
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|c| u16::from_le_bytes([c[0], c[1]]))
         .collect();
     Some((
@@ -459,18 +463,15 @@ fn parse_clan_record(b: &[u8], p: usize) -> Option<(Vec<Cell>, usize)> {
         return None;
     }
     let merit = le32(b, t + 18)?;
-    let mut cells = Vec::new();
-    cells.push(cell_num(id as u64, id.to_string(), p, 4));
-    cells.push(cell_text(&nick, p + 11, nick_end.saturating_sub(p + 11)));
-    cells.push(cell_text(
-        &title,
-        nick_end + 1,
-        t.saturating_sub(nick_end + 1),
-    ));
-    cells.push(cell_num(level as u64, level.to_string(), p + 4, 1));
-    cells.push(cell_text(&class_name(class), p + 5, 1));
-    cells.push(cell_text(&post_name(post), p + 6, 1));
-    cells.push(cell_num(merit as u64, merit.to_string(), t + 18, 4));
+    let cells = vec![
+        cell_num(id as u64, id.to_string(), p, 4),
+        cell_text(&nick, p + 11, nick_end.saturating_sub(p + 11)),
+        cell_text(&title, nick_end + 1, t.saturating_sub(nick_end + 1)),
+        cell_num(level as u64, level.to_string(), p + 4, 1),
+        cell_text(&class_name(class), p + 5, 1),
+        cell_text(&post_name(post), p + 6, 1),
+        cell_num(merit as u64, merit.to_string(), t + 18, 4),
+    ];
     Some((cells, end))
 }
 
@@ -498,7 +499,7 @@ fn parse_clan(b: &[u8], p: &Pkt, out: &mut Table, observer: u32) {
         }
         p0 = next;
     }
-    if rows.len() >= 1 {
+    if !rows.is_empty() {
         rows.sort_by(|a, b| {
             let an = a.cells.last().and_then(|c| c.num).unwrap_or(0.0);
             let bn = b.cells.last().and_then(|c| c.num).unwrap_or(0.0);
@@ -593,13 +594,14 @@ fn parse_role_faction_record(b: &[u8], p: usize) -> Option<(Vec<Cell>, usize)> {
     if end > b.len() {
         return None;
     }
-    let mut cells = Vec::new();
-    cells.push(cell_num(id as u64, id.to_string(), p, 4));
-    cells.push(cell_num(tag as u64, tag.to_string(), p + 4, 4));
-    cells.push(cell_text(&nick, p + 13, nick_end.saturating_sub(p + 13)));
-    cells.push(cell_num(clan as u64, clan.to_string(), nick_end, 4));
-    cells.push(cell_text(&class_name(class), nick_end + 4, 1));
-    cells.push(cell_text(&post_name(post), nick_end + 5, 1));
+    let cells = vec![
+        cell_num(id as u64, id.to_string(), p, 4),
+        cell_num(tag as u64, tag.to_string(), p + 4, 4),
+        cell_text(&nick, p + 13, nick_end.saturating_sub(p + 13)),
+        cell_num(clan as u64, clan.to_string(), nick_end, 4),
+        cell_text(&class_name(class), nick_end + 4, 1),
+        cell_text(&post_name(post), nick_end + 5, 1),
+    ];
     Some((cells, end))
 }
 
@@ -690,18 +692,14 @@ fn parse_guild_events(b: &[u8], p: &Pkt, out: &mut Table, observer: u32) {
     let Some((nick, _)) = utf16_len8(b, 29) else {
         return;
     };
-    let mut cells = Vec::new();
-    cells.push(cell_num(
-        character as u64,
-        character.to_string(),
-        p.body + 12,
-        4,
-    ));
-    cells.push(cell_num(second as u64, second.to_string(), p.body + 16, 4));
-    cells.push(cell_num(guild as u64, guild.to_string(), p.body + 20, 4));
-    cells.push(cell_num(event as u64, event.to_string(), p.body + 24, 4));
-    cells.push(cell_num(kind as u64, kind.to_string(), p.body + 28, 1));
-    cells.push(cell_text(&nick, p.body + 30, b.len().saturating_sub(30)));
+    let cells = vec![
+        cell_num(character as u64, character.to_string(), p.body + 12, 4),
+        cell_num(second as u64, second.to_string(), p.body + 16, 4),
+        cell_num(guild as u64, guild.to_string(), p.body + 20, 4),
+        cell_num(event as u64, event.to_string(), p.body + 24, 4),
+        cell_num(kind as u64, kind.to_string(), p.body + 28, 1),
+        cell_text(&nick, p.body + 30, b.len().saturating_sub(30)),
+    ];
     out.rows.push(Row {
         cells,
         packet_offset: p.offset,
@@ -732,17 +730,13 @@ fn parse_diplomacy(b: &[u8], p: &Pkt, out: &mut Table, guilds: &BTreeMap<u32, St
             return;
         }
         let guild = guilds.get(&value).cloned().unwrap_or_default();
-        let mut cells = Vec::new();
-        cells.push(cell_num(p.offset as u64, p.offset.to_string(), p.offset, 0));
-        cells.push(cell_num(index as u64, index.to_string(), p.body + rec, 1));
-        cells.push(cell_num(kind as u64, kind.to_string(), p.body + rec + 1, 2));
-        cells.push(cell_num(
-            value as u64,
-            value.to_string(),
-            p.body + rec + 3,
-            4,
-        ));
-        cells.push(cell_text(&guild, p.body + rec + 3, 0));
+        let cells = vec![
+            cell_num(p.offset as u64, p.offset.to_string(), p.offset, 0),
+            cell_num(index as u64, index.to_string(), p.body + rec, 1),
+            cell_num(kind as u64, kind.to_string(), p.body + rec + 1, 2),
+            cell_num(value as u64, value.to_string(), p.body + rec + 3, 4),
+            cell_text(&guild, p.body + rec + 3, 0),
+        ];
         out.rows.push(Row {
             cells,
             packet_offset: p.offset,
@@ -769,7 +763,7 @@ fn le16_at(b: &[u8], p: usize) -> Option<u16> {
 
 /// Строка UTF-16LE ровно на `len` байт: без нулей и суррогатов.
 fn utf16_exact(b: &[u8], p: usize, len: usize) -> Option<String> {
-    if len < 4 || len % 2 != 0 || p + len > b.len() {
+    if len < 4 || !len.is_multiple_of(2) || p + len > b.len() {
         return None;
     }
     let mut units = Vec::with_capacity(len / 2);
@@ -897,26 +891,12 @@ fn parse_cards(b: &[u8], p: &Pkt, out: &mut Table, items: &mut Table) {
             packet_offset: p.offset,
         });
     }
-    let mut cells = Vec::new();
-    cells.push(cell_num(id as u64, id.to_string(), p.body + 4, 4));
-    cells.push(cell_num(
-        guild as u64,
-        guild.to_string(),
-        p.body + b.len() - 4,
-        4,
-    ));
-    cells.push(cell_num(
-        worldtag as u64,
-        worldtag.to_string(),
-        p.body + 14,
-        3,
-    ));
-    cells.push(cell_num(
-        equipped.len() as u64,
-        equipped.len().to_string(),
-        p.body,
-        0,
-    ));
+    let cells = vec![
+        cell_num(id as u64, id.to_string(), p.body + 4, 4),
+        cell_num(guild as u64, guild.to_string(), p.body + b.len() - 4, 4),
+        cell_num(worldtag as u64, worldtag.to_string(), p.body + 14, 3),
+        cell_num(equipped.len() as u64, equipped.len().to_string(), p.body, 0),
+    ];
     out.rows.push(Row {
         cells,
         packet_offset: p.offset,
@@ -1063,7 +1043,6 @@ fn appearance_starts_guild(
         rem: usize,
         cands: &[usize],
         payload: &[u8],
-        guilds: &BTreeMap<u32, String>,
         memo: &mut BTreeMap<(usize, usize), Option<usize>>,
         seg_ok: &dyn Fn(usize, usize) -> bool,
     ) -> bool {
@@ -1084,7 +1063,7 @@ fn appearance_starts_guild(
             if !seg_ok(cur, nxt) {
                 continue;
             }
-            if solve(ni, rem - 1, cands, payload, guilds, memo, seg_ok) {
+            if solve(ni, rem - 1, cands, payload, memo, seg_ok) {
                 memo.insert(key, Some(ni));
                 return true;
             }
@@ -1093,7 +1072,7 @@ fn appearance_starts_guild(
         false
     }
     let mut memo: BTreeMap<(usize, usize), Option<usize>> = BTreeMap::new();
-    if !solve(0, count, &cands, payload, guilds, &mut memo, &seg_ok) {
+    if !solve(0, count, &cands, payload, &mut memo, &seg_ok) {
         return None;
     }
     let mut starts = Vec::with_capacity(count);
@@ -1353,31 +1332,18 @@ fn parse_all(
                     }
                     let time = be32(body, end - 18).unwrap_or(0);
                     let target = be32(body, end - 12).unwrap_or(0);
-                    let mut cells = Vec::new();
-                    cells.push(cell_num(id as u64, id.to_string(), rec + 9, 4));
-                    cells.push(cell_text(
-                        &nick,
-                        rec + 14,
-                        body.len().saturating_sub(pos + 14),
-                    ));
-                    cells.push(cell_num(92, "92".into(), p.offset, 0));
-                    cells.push(cell_num(
-                        time as u64,
-                        time.to_string(),
-                        p.body + end - 18,
-                        4,
-                    ));
-                    cells.push(cell_text(
-                        &crate::warden_parse::msk_datetime(time as i64),
-                        p.body + end - 18,
-                        0,
-                    ));
-                    cells.push(cell_num(
-                        target as u64,
-                        target.to_string(),
-                        p.body + end - 12,
-                        4,
-                    ));
+                    let cells = vec![
+                        cell_num(id as u64, id.to_string(), rec + 9, 4),
+                        cell_text(&nick, rec + 14, body.len().saturating_sub(pos + 14)),
+                        cell_num(92, "92".into(), p.offset, 0),
+                        cell_num(time as u64, time.to_string(), p.body + end - 18, 4),
+                        cell_text(
+                            &crate::warden_parse::msk_datetime(time as i64),
+                            p.body + end - 18,
+                            0,
+                        ),
+                        cell_num(target as u64, target.to_string(), p.body + end - 12, 4),
+                    ];
                     entities.rows.push(Row {
                         cells,
                         packet_offset: p.offset,
@@ -1389,29 +1355,23 @@ fn parse_all(
                     let Some((nick, _)) = utf16_len8(body, pos + 14) else {
                         continue;
                     };
-                    let mut cells = Vec::new();
-                    cells.push(cell_num(id as u64, id.to_string(), rec + 9, 4));
-                    cells.push(cell_text(
-                        &nick,
-                        rec + 15,
-                        body.len().saturating_sub(pos + 15),
-                    ));
-                    cells.push(cell_num(108, "108".into(), p.offset, 0));
-                    cells.push(cell_text("", rec, 0));
-                    cells.push(cell_text("", rec, 0));
-                    cells.push(cell_text("", rec, 0));
+                    let cells = vec![
+                        cell_num(id as u64, id.to_string(), rec + 9, 4),
+                        cell_text(&nick, rec + 15, body.len().saturating_sub(pos + 15)),
+                        cell_num(108, "108".into(), p.offset, 0),
+                        cell_text("", rec, 0),
+                        cell_text("", rec, 0),
+                        cell_text("", rec, 0),
+                    ];
                     entities.rows.push(Row {
                         cells,
                         packet_offset: p.offset,
                     });
-                    let mut cc = Vec::new();
-                    cc.push(cell_num(id as u64, id.to_string(), rec + 9, 4));
-                    cc.push(cell_text(
-                        &nick,
-                        rec + 15,
-                        body.len().saturating_sub(pos + 15),
-                    ));
-                    cc.push(cell_text(&class_name(class), rec + 13, 1));
+                    let cc = vec![
+                        cell_num(id as u64, id.to_string(), rec + 9, 4),
+                        cell_text(&nick, rec + 15, body.len().saturating_sub(pos + 15)),
+                        cell_text(&class_name(class), rec + 13, 1),
+                    ];
                     classes.rows.push(Row {
                         cells: cc,
                         packet_offset: p.offset,
@@ -1442,11 +1402,11 @@ fn dedup_by_col(table: &mut Table, col: usize) {
     let mut seen = BTreeMap::<String, ()>::new();
     table.rows.retain(|r| {
         let key = r.cells.get(col).map(|c| c.text.clone()).unwrap_or_default();
-        if seen.contains_key(&key) {
-            false
-        } else {
-            seen.insert(key, ());
+        if let std::collections::btree_map::Entry::Vacant(e) = seen.entry(key) {
+            e.insert(());
             true
+        } else {
+            false
         }
     });
 }

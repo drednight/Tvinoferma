@@ -466,7 +466,7 @@ fn live_decoder_loop(
                         engine.poll();
                     }
                     engine.feed_segment(&seg);
-                    if frames % 256 == 0 {
+                    if frames.is_multiple_of(256) {
                         engine.poll();
                     }
                 }

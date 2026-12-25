@@ -91,7 +91,7 @@ pub(crate) fn root_dir(app: &AppHandle) -> Option<PathBuf> {
             return Some(path);
         }
     }
-    if let Some(docs) = app.path().document_dir().ok() {
+    if let Ok(docs) = app.path().document_dir() {
         return Some(docs.join("Твиноферма"));
     }
     Some(crate::commands::data_dir(app).ok()?.join("warden"))
@@ -256,7 +256,7 @@ async fn start_capture_inner(
         .await
         .map_err(|_| "warden_capture_failed".to_string())??;
         let _ = std::fs::remove_file(root_for_marker.join(SUMMARY_RESET_FILE));
-        return Ok(status);
+        Ok(status)
     }
     #[cfg(not(feature = "warden-private"))]
     {
@@ -336,7 +336,7 @@ pub fn warden_auto_capture_end() -> Result<(), String> {
     ensure_enabled()?;
     #[cfg(feature = "warden-private")]
     {
-        return crate::warden_private::auto_capture_launch_end();
+        crate::warden_private::auto_capture_launch_end()
     }
     #[cfg(not(feature = "warden-private"))]
     {
@@ -349,9 +349,9 @@ pub async fn warden_capture_stop() -> Result<Option<WardenCaptureStatus>, String
     ensure_enabled()?;
     #[cfg(feature = "warden-private")]
     {
-        return tauri::async_runtime::spawn_blocking(crate::warden_private::stop_capture)
+        tauri::async_runtime::spawn_blocking(crate::warden_private::stop_capture)
             .await
-            .map_err(|_| "warden_capture_failed".to_string())?;
+            .map_err(|_| "warden_capture_failed".to_string())?
     }
     #[cfg(not(feature = "warden-private"))]
     {
@@ -368,11 +368,11 @@ pub async fn warden_capture_rotate(app: AppHandle) -> Result<WardenCaptureStatus
     {
         let root = root_dir(&app).ok_or_else(|| "warden_root_missing".to_string())?;
         let (recording, recording_dir) = recording_location(&root, None)?;
-        return tauri::async_runtime::spawn_blocking(move || {
+        tauri::async_runtime::spawn_blocking(move || {
             crate::warden_private::rotate_capture(&recording_dir, &recording)
         })
         .await
-        .map_err(|_| "warden_capture_failed".to_string())?;
+        .map_err(|_| "warden_capture_failed".to_string())?
     }
     #[cfg(not(feature = "warden-private"))]
     {
@@ -386,7 +386,7 @@ pub async fn warden_capture_status() -> Result<WardenCaptureStatus, String> {
     ensure_enabled()?;
     #[cfg(feature = "warden-private")]
     {
-        return crate::warden_private::capture_status();
+        crate::warden_private::capture_status()
     }
     #[cfg(not(feature = "warden-private"))]
     {
@@ -405,7 +405,7 @@ pub async fn warden_open_recordings(app: AppHandle) -> Result<String, String> {
             .arg(&root)
             .spawn()
             .map_err(|_| "warden_open_folder_failed".to_string())?;
-        return Ok(root.display().to_string());
+        Ok(root.display().to_string())
     }
     #[cfg(not(windows))]
     {
@@ -483,12 +483,12 @@ pub async fn warden_summary(
         })
         .await
         .map_err(|_| "warden_summary_failed".to_string())?;
-        return Ok(serde_json::json!({
+        Ok(serde_json::json!({
             "ok": true,
             "recording": recording,
             "archive": false,
             "characters": characters,
-        }));
+        }))
     }
     #[cfg(not(feature = "warden-private"))]
     {
