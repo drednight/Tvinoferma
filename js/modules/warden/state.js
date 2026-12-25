@@ -1,6 +1,5 @@
 // js/modules/warden/state.js
-// Флаг страницы Warden. Включается в «Настройки → Данные и безопасность → Warden»
-// (или служебной фразой «pw-warden» в «Пробном запуске» промокода).
+// Флаг страницы Warden. Включается в «Настройки → Данные и безопасность → Warden».
 
 import { state } from '../../core/state.js';
 import { persist } from '../../core/storage.js';

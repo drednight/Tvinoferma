@@ -19,12 +19,14 @@ name = "tvinoferma_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [features]
+# Warden входит в обычную сборку и доступен пользователю без служебных фраз.
+# Для отладочной сборки без захвата можно собрать с --no-default-features.
+default = ["warden-private"]
 # Explicit opt-in: only with tauri.acceptance.conf.json; runtime rejects mismatches.
 acceptance = []
 # Shared test builds deliberately use the stable data and vault namespaces.
 acceptance-shared = ["acceptance"]
-# Скрытый приватный модуль Warden (чтение/экспорт pcap+ключей). По умолчанию выключен
-# и не имеет публичного UI/маршрутов; собирается только явным `--features warden-private`.
+# Движок захвата/расшифровки Warden. Включён по умолчанию.
 warden-private = ["dep:pwcap", "dep:pwkeys"]
 
 [build-dependencies]
@@ -46,7 +48,7 @@ urlencoding = "2.1"
 # Хранилище учётных данных ОС: Windows Credential Manager / macOS Keychain / Secret Service (Linux)
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }
 aes-gcm = "0.11"
-# Скрытый движок Warden подключается только приватной сборкой (`warden-private`).
+# Движок Warden входит в обычную сборку (feature включён по умолчанию).
 pwcap = { package = "pw-capture", path = "vendor/pwcap", optional = true }
 pwkeys = { path = "vendor/pwkeys", optional = true }
 # Шифрование записей перед отправкой на сервер приёма (формат age, X25519).

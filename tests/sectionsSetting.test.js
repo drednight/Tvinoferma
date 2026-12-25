@@ -184,7 +184,7 @@ describe('разделы: панель настроек', () => {
     const host = document.createElement('div');
     host.innerHTML = sectionsListHtml(settings);
     const rows = host.querySelectorAll('.sections-row');
-    // Скрытый Warden не показывается в настройках, пока не активирован фразой pw-warden.
+    // Warden не показывается в списке, пока не включён в настройках.
     expect(rows).toHaveLength(SECTIONS.filter(s => s.id !== 'warden').length);
     const today = host.querySelector('input[data-sections-id="today"]');
     expect(today.checked).toBe(true);

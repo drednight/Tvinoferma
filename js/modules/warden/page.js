@@ -26,7 +26,7 @@ import * as warden from './client.js';
 import { skyFromRealmLevel } from '../characters/skyProgress.js';
 
 const ERROR_TEXT = {
-  warden_disabled: 'Warden не включён в этой сборке (нужен --features warden-private).',
+  warden_disabled: 'Warden недоступен в этой сборке.',
   warden_admin_required: 'Для захвата нужны права администратора.',
   warden_capture_busy: 'Запись уже идёт.',
   warden_capture_running: 'Сначала остановите запись.',
@@ -277,7 +277,7 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
       body.push(`
         <section class="warden-card">
           <h4>Warden</h4>
-          <p class="tf-warn">Warden не включён в этой сборке. Приватная сборка: <code>--features warden-private</code>.</p>
+          <p class="tf-warn">Warden недоступен в этой сборке.</p>
         </section>`);
     } else {
       body.push(captureHtml());

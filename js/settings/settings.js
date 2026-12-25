@@ -662,7 +662,7 @@ function bindSettingInputs() {
             const status = await wardenCaptureStatus().catch(() => null);
             if (status?.running) await wardenCaptureStop();
           } catch {
-            /* приватный модуль может отсутствовать в сборке */
+            /* модуль Warden может отсутствовать в сборке */
           }
         }
         applySections(document, state.settings);

@@ -1,4 +1,4 @@
-// Активация скрытой страницы Warden через «Пробный запуск» промокода.
+// Warden включается в «Настройки → Данные и безопасность», без промокодов.
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { DEFAULT_SETTINGS } from '../js/core/constants.js';
@@ -72,11 +72,11 @@ describe('Warden: включение и настройки', () => {
     });
   });
 
-  it('фраза pw-warden срабатывает только в пробном запуске и открывает страницу', () => {
-    expect(promo).toMatch(/'pw-warden'/);
-    expect(promo).toMatch(/isWardenPhrase/);
-    expect(promo).toMatch(/if \(!dry\)[\s\S]{0,120}Пробный запуск/);
-    expect(promo).toMatch(/activateWarden\(\)[\s\S]{0,200}openWardenPage\(\)/);
+  it('Warden включается из настроек, а не служебной фразой в промокоде', () => {
+    expect(promo).not.toMatch(/pw-warden/);
+    expect(promo).not.toMatch(/isWardenPhrase/);
+    expect(settingsHtml).toMatch(/data-setting="warden\.enabled"/);
+    expect(settingsPanel).toMatch(/openWardenPage/);
   });
 
   it('кнопка Warden в «Инструментах» появляется только при включённом флаге', () => {

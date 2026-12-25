@@ -41,15 +41,6 @@ const isSecretPhrase = value =>
       .trim()
       .toLowerCase()
   );
-// Warden открывается только через «Пробный запуск» промокода (быстрый вход;
-// основной способ — «Настройки → Данные и безопасность → Warden»).
-const WARDEN_PHRASES = new Set(['pw-warden']);
-const isWardenPhrase = value =>
-  WARDEN_PHRASES.has(
-    String(value || '')
-      .trim()
-      .toLowerCase()
-  );
 const byNick = (a, b) => String(a.nick).localeCompare(String(b.nick), 'ru');
 const when = iso => new Date(iso).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' });
 
@@ -590,19 +581,6 @@ export function openPromoDialog({ ids = [] } = {}) {
     if (act === 'start' || act === 'dry') {
       const dry = act === 'dry';
       codesRaw = dlg.body.querySelector('#promo-code')?.value ?? codesRaw;
-      // Служебная фраза Warden: только через «Пробный запуск», активирует и открывает страницу.
-      if (isWardenPhrase(codesRaw)) {
-        if (!dry) {
-          toast('Служебная фраза Warden работает только через «Пробный запуск»', 'warning');
-          return;
-        }
-        const { activateWarden } = await import('../warden/state.js');
-        await activateWarden();
-        dlg.close();
-        const { openWardenPage } = await import('../warden/page.js');
-        openWardenPage();
-        return;
-      }
       // Скрытая настройка: служебная фраза вместо кода переключает страницу клана и ничего не запускает
       if (isSecretPhrase(codesRaw)) {
         const { toggleGuild } = await import('../guild/state.js');

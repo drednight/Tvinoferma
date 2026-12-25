@@ -39,7 +39,7 @@ export async function refreshWardenSettingsPanel() {
   }
   const parts = ['Warden включён.'];
   if (native && native.enabled === false) {
-    parts.push('В этой сборке нет приватного модуля (нужен запуск с --features warden-private).');
+    parts.push('Warden недоступен в этой сборке.');
   } else if (native) {
     parts.push(native.admin ? 'Права администратора есть.' : 'Для записи нужны права администратора.');
   }

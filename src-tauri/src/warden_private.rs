@@ -1,5 +1,5 @@
 //! Приватная реализация Warden: живой захват порта 29000, вывод ключей,
-//! расшифровка записанного pcap. Компилируется только с `warden-private`.
+//! расшифровка записанного pcap. Включена в обычную сборку (feature `warden-private` по умолчанию).
 
 use crate::warden::{
     WardenCaptureStatus, WardenDecodeResult, ARCHIVE_SUMMARY_FILE, DECODED_DIR, KEYS_FILE,
