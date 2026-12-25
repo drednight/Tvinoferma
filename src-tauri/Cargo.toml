@@ -51,8 +51,6 @@ aes-gcm = "0.11"
 # Движок Warden входит в обычную сборку (feature включён по умолчанию).
 pwcap = { package = "pw-capture", path = "vendor/pwcap", optional = true }
 pwkeys = { path = "vendor/pwkeys", optional = true }
-# Шифрование записей перед отправкой на сервер приёма (формат age, X25519).
-age = { version = "0.13", default-features = false, features = ["legacy"] }
 # Сжатие записей Warden после остановки (.gz) и чтение сжатых расшифровок.
 flate2 = "1"
 # Единый ZIP-архив записи Warden после остановки (pcap + ключи + сводка).

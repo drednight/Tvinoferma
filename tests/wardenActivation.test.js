@@ -15,6 +15,7 @@ const settingsPanel = readFileSync('js/modules/warden/settingsPanel.js', 'utf8')
 const warden = readFileSync('src-tauri/src/warden.rs', 'utf8');
 const wardenPrivate = readFileSync('src-tauri/src/warden_private.rs', 'utf8');
 const archive = readFileSync('src-tauri/src/warden_archive.rs', 'utf8');
+const lib = readFileSync('src-tauri/src/lib.rs', 'utf8');
 
 describe('Warden: включение и настройки', () => {
   it('по умолчанию страница Warden выключена и сохраняется после нормализации', () => {
@@ -155,5 +156,14 @@ describe('Warden: включение и настройки', () => {
     expect(page).toMatch(/data-w-summary-reset/);
     expect(page).toMatch(/wardenSummaryReset/);
     expect(page).toMatch(/clearWardenSummary/);
+  });
+
+  it('Warden работает только локально: отправка на сервер приёма отключена и убрана', () => {
+    expect(page).not.toMatch(/data-w-upload|Сервер приёма|сервер приёма|wardenUpload/);
+    expect(page).toMatch(/только локально/);
+    expect(client).not.toMatch(/warden_upload|wardenUpload/);
+    expect(warden).not.toMatch(/warden_upload|maybe_auto_upload/);
+    expect(wardenPrivate).not.toMatch(/warden_upload|maybe_auto_upload|remember_app/);
+    expect(lib).not.toMatch(/warden_upload/);
   });
 });

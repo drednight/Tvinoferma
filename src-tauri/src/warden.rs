@@ -1,7 +1,7 @@
 //! Встроенный Warden Твинофермы (только нужный минимум):
 //! - захват игрового трафика со всех локальных интерфейсов и расшифровка потоков;
 //! - разбор ников/проходок (самоцветов грёз), характеристик и неба;
-//! - упаковка записи в ZIP-архив и отправка на сервер приёма.
+//! - упаковка записи в локальный ZIP-архив.
 //!
 //! Owner-ключ, экспорт, список записей и скрытое шифрование входящих убраны.
 //! Если собрать приложение без движка (`--no-default-features`), команды отвечают `warden_disabled`.
@@ -246,7 +246,6 @@ async fn start_capture_inner(
     let (recording, recording_dir) = recording_location(&root, name)?;
     #[cfg(feature = "warden-private")]
     {
-        crate::warden_private::remember_app(app.clone());
         let root_for_marker = root.clone();
         let status = tauri::async_runtime::spawn_blocking(move || {
             crate::warden_private::start_capture(&recording_dir, &recording)
@@ -298,7 +297,6 @@ pub async fn warden_auto_capture_begin(app: AppHandle) -> Result<WardenCaptureSt
     ensure_enabled()?;
     #[cfg(feature = "warden-private")]
     {
-        crate::warden_private::remember_app(app.clone());
         if let Some(status) = crate::warden_private::auto_capture_mark_if_running()? {
             return Ok(status);
         }
@@ -344,24 +342,16 @@ pub fn warden_auto_capture_end() -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn warden_capture_stop(app: AppHandle) -> Result<Option<WardenCaptureStatus>, String> {
+pub async fn warden_capture_stop() -> Result<Option<WardenCaptureStatus>, String> {
     ensure_enabled()?;
-    let app_for_upload = app.clone();
     #[cfg(feature = "warden-private")]
     {
-        let stopped = tauri::async_runtime::spawn_blocking(crate::warden_private::stop_capture)
+        return tauri::async_runtime::spawn_blocking(crate::warden_private::stop_capture)
             .await
-            .map_err(|_| "warden_capture_failed".to_string())??;
-        if let Some(status) = &stopped {
-            if let Some(name) = &status.recording {
-                crate::warden_upload::maybe_auto_upload(app_for_upload, name.clone());
-            }
-        }
-        return Ok(stopped);
+            .map_err(|_| "warden_capture_failed".to_string())?;
     }
     #[cfg(not(feature = "warden-private"))]
     {
-        let _ = app_for_upload;
         Err("warden_disabled".to_string())
     }
 }

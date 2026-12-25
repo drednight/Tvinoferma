@@ -13,7 +13,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tauri::AppHandle;
 
 const SERVER_PORT: u16 = 29000;
 const AUTO_CAPTURE_STOP_GRACE: Duration = Duration::from_secs(30);
@@ -195,15 +194,6 @@ static AUTO_CAPTURE: Mutex<AutoCaptureTracker> = Mutex::new(AutoCaptureTracker {
     no_clients_since: None,
 });
 static AUTO_WATCHER_STARTED: AtomicBool = AtomicBool::new(false);
-/// Окно приложения для фоновой отправки записи после автоостановки.
-static AUTO_UPLOAD_APP: Mutex<Option<AppHandle>> = Mutex::new(None);
-
-/// Запомнить окно приложения (для автоотправки после остановки по сторожу).
-pub fn remember_app(app: AppHandle) {
-    if let Ok(mut guard) = AUTO_UPLOAD_APP.lock() {
-        *guard = Some(app);
-    }
-}
 
 /// Текущая запись: относительное имя и папка (для живой сводки).
 pub fn active_recording() -> Option<(String, PathBuf)> {
@@ -454,13 +444,7 @@ fn ensure_auto_watcher() {
             }
         };
         if let Some(handle) = handle_to_stop {
-            let recording_name = handle.recording_name.clone();
             let _ = finish_stop_capture(handle);
-            if let Ok(guard) = AUTO_UPLOAD_APP.lock() {
-                if let Some(app) = guard.as_ref() {
-                    crate::warden_upload::maybe_auto_upload(app.clone(), recording_name);
-                }
-            }
         }
     });
 }

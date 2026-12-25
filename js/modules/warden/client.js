@@ -1,5 +1,5 @@
 // js/modules/warden/client.js
-// Клиент встроенного Warden Твинофермы: захват, сводка и отправка записи на сервер.
+// Клиент встроенного Warden Твинофермы: захват и сводка.
 
 import { WARDEN_ENABLED } from './features.js';
 
@@ -18,8 +18,3 @@ export const wardenCaptureStatus = () => call('warden_capture_status');
 export const wardenCaptureStop = () => call('warden_capture_stop');
 export const wardenSummary = name => call('warden_summary', { name: name || null });
 export const wardenSummaryReset = () => call('warden_summary_reset');
-export const wardenUploadConfigGet = () => call('warden_upload_config_get');
-export const wardenUploadConfigSet = ({ url = '', autoSend = true } = {}) =>
-  call('warden_upload_config_set', { url, autoSend });
-export const wardenUploadSend = name => call('warden_upload_send', { name: name || null });
-export const wardenUploadStatus = () => call('warden_upload_status');

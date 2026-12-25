@@ -78,7 +78,6 @@ mod warden_archive;
 mod warden_parse;
 #[cfg(feature = "warden-private")]
 mod warden_private;
-mod warden_upload;
 mod windows;
 
 use std::sync::atomic::Ordering;
@@ -403,7 +402,7 @@ pub fn run() {
             notify::tf_notify,
             notify::tf_notify_check,
             profile::app_build_profile,
-            // Встроенный Warden: захват, сводка (ники/проходки/арена) и отправка на сервер.
+            // Встроенный Warden: локальные захват и сводка (ники/проходки/характеристики/небо).
             warden::warden_status,
             warden::warden_capture_start,
             warden::warden_auto_capture_begin,
@@ -413,10 +412,6 @@ pub fn run() {
             warden::warden_open_recordings,
             warden::warden_summary,
             warden::warden_summary_reset,
-            warden_upload::warden_upload_config_get,
-            warden_upload::warden_upload_config_set,
-            warden_upload::warden_upload_send,
-            warden_upload::warden_upload_status,
         ])
         .build(context)
         .expect("error while building tauri application")
