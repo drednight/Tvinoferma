@@ -153,19 +153,6 @@ export function openTransferDialog({ ids = [] } = {}) {
   const selectedChars = () => state.characters.filter(c => selected.has(c.id)).sort(byNick);
   const picksOf = () => prefs.picks;
 
-  /**
-   * Блокировка «Далее»: для каждого выбранного браузера нужен сервер и получатель.
-   * Авто-получателя (единственный персонаж на сервере) считается выбранным.
-   */
-  const recipientsReady = () =>
-    selectedChars().every(c => {
-      const sid = rowServer(c);
-      if (!sid) return false;
-      const list = charsOnServer(rosters[c.id], sid);
-      if (!list.length) return false;
-      return list.length === 1 || !!prefs.picks?.[c.id]?.[sid];
-    });
-
   /* ---------------------------- форма ---------------------------- */
 
   function visibleChars() {

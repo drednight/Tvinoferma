@@ -199,7 +199,6 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
   let captureName = '';
   let note = null;
   let poll = null;
-  let pollTick = 0;
   let seq = 0;
 
   const abort = new AbortController();
@@ -327,7 +326,6 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
     if (poll || closed) return;
     poll = setInterval(async () => {
       if (closed || busy || !status?.enabled) return;
-      pollTick += 1;
       try {
         const cap = await warden.wardenCaptureStatus().catch(() => capture);
         if (!alive()) return;
