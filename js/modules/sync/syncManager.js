@@ -172,7 +172,15 @@ export function scriptSettings() {
   return { retries: Number(s.retries ?? 2), retryDelayMs: Number(s.retryDelayMs ?? 2000) };
 }
 
-/** Результат check_login_status_http → состояние персонажа. */
+/**
+ * Результат check_login_status_http → состояние персонажа.
+ *
+ * Сбросить вход можно только по явному ответу сайта «Вы не авторизованы»
+ * (и родственным кодам истёкшей сессии). Таймаут, «Проверка безопасности»,
+ * сетевая ошибка или изменившаяся вёрстка — это невыход из аккаунта: прежний
+ * статус и время последней подтверждённой проверки не меняются, иначе одна
+ * сетевая ошибка рисует всем персонажам «Оффлайн» и сбрасывает isLoggedIn.
+ */
 export function applyLoginResult(payload) {
   const { charId, status, reason } = payload || {};
   const char = state.characters.find(c => c.id === charId);
@@ -186,15 +194,28 @@ export function applyLoginResult(payload) {
     return { char, changed: false };
   }
   const isOnline = status === 'online';
-  const changed = char.isLoggedIn !== isOnline;
-  char.isLoggedIn = isOnline;
-  char.lastLoginCheck = new Date().toISOString();
-  char.lastLoginReason = isOnline ? null : reason || null;
+  const loggedOut = !isOnline && AUTH_ERRORS.includes(reason);
+  const changed = isOnline ? char.isLoggedIn !== true : loggedOut ? char.isLoggedIn !== false : false;
+  if (isOnline) {
+    char.isLoggedIn = true;
+    char.lastLoginReason = null;
+    char.lastLoginCheck = new Date().toISOString();
+  } else if (loggedOut) {
+    char.isLoggedIn = false;
+    char.lastLoginReason = reason || null;
+    char.lastLoginCheck = new Date().toISOString();
+  }
   setAuthChecking(charId, false);
   recordParserResult('auth', isOnline ? null : reason || 'unknown');
   logScope(
     `char:${charId}`,
-    `${char.nick}: ${isOnline ? 'вход подтверждён 🟢' : `нет входа 🔴 (${errorText(reason)})`}`,
+    `${char.nick}: ${
+      isOnline
+        ? 'вход подтверждён 🟢'
+        : loggedOut
+          ? `нет входа 🔴 (${errorText(reason)})`
+          : `проверка не удалась — ${errorText(reason)}; статус входа не изменён`
+    }`,
     isOnline ? 'ok' : 'warn'
   );
   return { char, changed };

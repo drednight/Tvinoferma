@@ -190,6 +190,56 @@ describe('статус входа: когда следующая автопро�
   });
 });
 
+describe('сетевая ошибка не считается выходом из аккаунта', () => {
+  it('таймаут, проверка безопасности, pending и ошибка скрипта сохраняют вход и время подтверждения', async () => {
+    const char = {
+      id: 'a',
+      nick: 'Аа',
+      isLoggedIn: true,
+      lastLoginCheck: '2026-10-02T15:20:00Z',
+      lastLoginReason: null
+    };
+    state.characters = [char];
+    for (const reason of ['timeout', 'challenge', 'pending', 'exception_test']) {
+      const res = sync.applyLoginResult({ charId: 'a', status: 'offline', reason });
+      expect(res).toMatchObject({ changed: false });
+      expect(char.isLoggedIn).toBe(true);
+      expect(char.lastLoginCheck).toBe('2026-10-02T15:20:00Z');
+      expect(char.lastLoginReason).toBeNull();
+    }
+    const { getParserHealth } = await import('../js/core/parserHealth.js');
+    expect(getParserHealth().auth.status).toBe('layout_changed');
+  });
+
+  it('явный ответ сайта not_logged_in переводит в оффлайн и обновляет причину и время', () => {
+    const char = { id: 'a', nick: 'Аа', isLoggedIn: true, lastLoginCheck: '2026-10-02T15:20:00Z' };
+    state.characters = [char];
+    const res = sync.applyLoginResult({ charId: 'a', status: 'offline', reason: 'not_logged_in' });
+    expect(res).toMatchObject({ changed: true });
+    expect(char.isLoggedIn).toBe(false);
+    expect(char.lastLoginReason).toBe('not_logged_in');
+    expect(char.lastLoginCheck).not.toBe('2026-10-02T15:20:00Z');
+  });
+
+  it('массовая проверка при таймауте не сбрасывает isLoggedIn', async () => {
+    const char = mk('slow');
+    state.characters = [char];
+    const { checkCharacterAuth } = await import('../js/modules/sync/checkAuth.js');
+    checkCharacterAuth.mockImplementation(async charId => ({ charId, status: 'offline', reason: 'timeout' }));
+    await sync.runAuthChecks([char], { baseTimeout: 1 });
+    expect(char.isLoggedIn).toBe(true);
+    expect(char.lastLoginCheck).toBeNull();
+  });
+
+  it('ошибка сети при обновлении баланса не сбрасывает вход', () => {
+    const char = { id: 'a', nick: 'Аа', isLoggedIn: true, ancientCoins: 100 };
+    state.characters = [char];
+    sync.applyBalanceResult({ charId: 'a', balance: null, error: 'timeout' });
+    expect(char.isLoggedIn).toBe(true);
+    expect(char.ancientCoins).toBe(100);
+  });
+});
+
 describe('открытое окно персонажа: пропуск вместо переключения страницы', () => {
   it('проверка входа не трогает статус, время проверки и здоровье парсеров', async () => {
     const char = { id: 'a', nick: 'Аа', isLoggedIn: false, lastLoginReason: 'not_logged_in', lastLoginCheck: null };
