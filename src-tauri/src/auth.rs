@@ -1,6 +1,6 @@
 //! Проверка авторизации персонажа на pwonline.ru через скрытое окно его профиля.
 
-use crate::parsers::{eval_and_wait, navigate_clean, tf_log};
+use crate::parsers::{eval_and_wait, navigate_scoped, tf_log};
 use crate::windows::{dispose, get_or_create_hidden_window, window_is_open};
 use tauri::{command, AppHandle, Emitter};
 
@@ -34,7 +34,7 @@ pub async fn check_login_status_http(
     let (window, created_here) = get_or_create_hidden_window(&app, &char_id, USERCP_URL).await?;
     let after_window = started.elapsed().as_millis() as u64;
     // Переход возвращает своё время: ждём готовности страницы, а не слепую паузу
-    let navigate_ms = navigate_clean(&window, USERCP_URL).await?;
+    let navigate_ms = navigate_scoped(&window, USERCP_URL, &scope).await?;
 
     let (status, reason) =
         match eval_and_wait(&window, SCRIPT, "#TF_AUTH_V2_", timeout, &scope).await {

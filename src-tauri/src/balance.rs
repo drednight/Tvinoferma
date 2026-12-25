@@ -1,6 +1,6 @@
 //! Баланс древних монет персонажа (chests2.php).
 
-use crate::parsers::{eval_and_wait, navigate_clean, tf_log};
+use crate::parsers::{eval_and_wait, navigate_scoped, tf_log};
 use crate::pool;
 use crate::windows::window_is_open;
 use tauri::{command, AppHandle, Emitter};
@@ -26,7 +26,7 @@ pub async fn fetch_and_parse_balance_v4(
         return Ok(payload);
     }
     let task = pool::acquire(&app, &char_id, CHESTS_URL).await?;
-    navigate_clean(task.window(), CHESTS_URL).await?;
+    navigate_scoped(task.window(), CHESTS_URL, &scope).await?;
 
     let (balance, error) = match eval_and_wait(
         task.window(),

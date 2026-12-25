@@ -1106,7 +1106,9 @@ function onTaskLogClick(e) {
   if (cn) {
     const t = tasks.find(x => x.id === cn.dataset.taskCancel);
     if (t) {
-      t.cancel();
+      // Кнопка в логе подписана «Остановить задачу»: обрываем и текущий запрос,
+      // а не только очередь — иначе проверка/передача ждала бы своего таймаута.
+      t.stop();
       notify(t);
     }
     return;
