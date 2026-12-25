@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it as baseIt, vi } from 'vitest';
 import { createHash, webcrypto } from 'node:crypto';
 
 const it = (name, fn) => baseIt(name, fn, 300000);
-it.each = baseIt.each;
+it.each = baseIt.each.bind(baseIt);
 // Эти наборы намеренно выполняют настоящий scrypt/AES-GCM. Когда Vitest запускает
 // несколько таких файлов сразу, общий threadpool перегружен, и один тест может идти
 // дольше общего лимита. Это не зависание: даём тяжёлым наборам отдельный запас.
