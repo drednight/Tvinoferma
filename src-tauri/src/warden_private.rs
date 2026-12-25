@@ -17,6 +17,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 const SERVER_PORT: u16 = 29000;
 const AUTO_CAPTURE_STOP_GRACE: Duration = Duration::from_secs(30);
 const AUTO_CAPTURE_POLL: Duration = Duration::from_millis(500);
+const CONTINUATION_MARKER: &str = "продолжение.json";
 
 #[cfg(windows)]
 mod tcp_owner {
@@ -112,23 +113,48 @@ mod tcp_owner {
     }
 }
 
-struct CaptureHandle {
+enum LiveMsg {
+    Packet(f64, Vec<u8>),
+    /// Барьер: дождаться обработки всех ранее отправленных пакетов.
+    Flush(mpsc::Sender<()>),
+}
+
+struct CaptureCore {
     stop: Arc<AtomicBool>,
     threads: Vec<JoinHandle<()>>,
     live_thread: JoinHandle<()>,
-    writer: Arc<Mutex<pwcap::pcapio::PcapWriter<std::io::BufWriter<File>>>>,
-    recording_dir: PathBuf,
-    recording_name: String,
-    pcap: PathBuf,
+    writer: Arc<Mutex<Option<pwcap::pcapio::PcapWriter<std::io::BufWriter<File>>>>>,
+    live_tx: mpsc::Sender<LiveMsg>,
+    target: Arc<Mutex<Option<LiveTarget>>>,
     packets: Arc<AtomicU64>,
     bytes: Arc<AtomicU64>,
     skipped: Arc<AtomicU64>,
     keys: Arc<Mutex<usize>>,
     decoded_packets: Arc<Mutex<u64>>,
+    /// Известные ключи соединений, чтобы новая запись после паузы получила их в свой `ключи.txt`.
+    known_keys: Arc<Mutex<Vec<String>>>,
+    targets: Vec<[u8; 4]>,
+}
+
+struct CaptureHandle {
+    core: CaptureCore,
+    recording_dir: PathBuf,
+    recording_name: String,
+    pcap: PathBuf,
     started: Instant,
 }
 
-static CAPTURE: Mutex<Option<CaptureHandle>> = Mutex::new(None);
+struct CaptureInner {
+    active: Option<CaptureHandle>,
+    /// Тёплый захват после ручной остановки: пакеты продолжают проходить
+    /// через движок в память, но не пишутся на диск.
+    warm: Option<CaptureCore>,
+}
+
+static CAPTURE: Mutex<CaptureInner> = Mutex::new(CaptureInner {
+    active: None,
+    warm: None,
+});
 
 /// Состояние автоматической записи: принадлежит ли текущая запись Warden
 /// (чтобы не останавливать ручную), идёт ли запуск персонажа/пати и с какого
@@ -198,7 +224,7 @@ static AUTO_WATCHER_STARTED: AtomicBool = AtomicBool::new(false);
 /// Текущая запись: относительное имя и папка (для живой сводки).
 pub fn active_recording() -> Option<(String, PathBuf)> {
     let guard = CAPTURE.lock().ok()?;
-    let h = guard.as_ref()?;
+    let h = guard.active.as_ref()?;
     Some((h.recording_name.clone(), h.recording_dir.clone()))
 }
 
@@ -343,31 +369,68 @@ impl pwcap::Sink for WardenStreamSink {
     }
 }
 
+/// Текущая цель живой расшифровки: куда писать потоки и локальные ключи.
+struct LiveTarget {
+    sink: WardenStreamSink,
+    keys_path: PathBuf,
+}
+
+/// Приёмник, который можно переключать между записями. Когда запись
+/// остановлена, цель пуста: движок продолжает читать пакеты и обновлять
+/// RC4/MPPC, но ничего не пишет на диск.
+struct SwitchSink(Arc<Mutex<Option<LiveTarget>>>);
+
+impl pwcap::Sink for SwitchSink {
+    fn on_stream(&mut self, conn: &pwcap::ConnKey, name: &str, data: &[u8]) {
+        if let Ok(mut guard) = self.0.lock() {
+            if let Some(target) = guard.as_mut() {
+                pwcap::Sink::on_stream(&mut target.sink, conn, name, data);
+            }
+        }
+    }
+
+    fn on_packet(&mut self, conn: &pwcap::ConnKey, pkt: &pwcap::Packet) {
+        if let Ok(mut guard) = self.0.lock() {
+            if let Some(target) = guard.as_mut() {
+                pwcap::Sink::on_packet(&mut target.sink, conn, pkt);
+            }
+        }
+    }
+}
+
+fn flush_live(tx: &mpsc::Sender<LiveMsg>) {
+    let (ack_tx, ack_rx) = mpsc::channel();
+    if tx.send(LiveMsg::Flush(ack_tx)).is_ok() {
+        let _ = ack_rx.recv_timeout(Duration::from_secs(3));
+    }
+}
+
 /// Фоновый декодер живой записи: выводит ключи из рукопожатий и складывает
 /// расшифрованные потоки в `<запись>/расшифровка/` во время захвата.
+///
+/// После ручной остановки записи поток продолжает работать без цели
+/// (`target = None`), сохраняя состояние RC4/MPPC для следующей записи.
 fn live_decoder_loop(
-    rx: mpsc::Receiver<(f64, Vec<u8>)>,
+    rx: mpsc::Receiver<LiveMsg>,
     keys_path: PathBuf,
-    streams_dir: PathBuf,
+    target: Arc<Mutex<Option<LiveTarget>>>,
+    stop_live: Arc<AtomicBool>,
     keys_count: Arc<Mutex<usize>>,
-    decoded_packets: Arc<Mutex<u64>>,
+    _decoded_packets: Arc<Mutex<u64>>,
+    known_keys: Arc<Mutex<Vec<String>>>,
 ) {
     let store = pwcap::KeyStore::new(Some(&keys_path.display().to_string()));
     let mut engine = pwcap::Engine::new(Some(store), SERVER_PORT);
-    engine.add_sink(Box::new(WardenStreamSink {
-        dir: streams_dir,
-        files: BTreeMap::new(),
-        conns: BTreeMap::new(),
-        pids: BTreeMap::new(),
-        map_pids: true,
-        packets: decoded_packets,
-    }));
+    engine.add_sink(Box::new(SwitchSink(target.clone())));
     let mut deriver = pwkeys::LiveDeriver::new();
     let mut key_pairs: HashSet<([u8; 16], [u8; 16])> = HashSet::new();
     let mut frames = 0u64;
     loop {
+        if stop_live.load(Ordering::SeqCst) {
+            break;
+        }
         match rx.recv_timeout(Duration::from_millis(150)) {
-            Ok((ts, data)) => {
+            Ok(LiveMsg::Packet(ts, data)) => {
                 frames += 1;
                 if let Some(seg) = pwcap::net::parse_frame(&data, 101, ts) {
                     let fresh = deriver.feed(&seg);
@@ -381,7 +444,20 @@ fn live_decoder_loop(
                             }
                             lines.push(key_line(key));
                         }
-                        let _ = merge_key_lines(&keys_path, lines.clone());
+                        if let Ok(mut known) = known_keys.lock() {
+                            for line in &lines {
+                                if !known.iter().any(|value| value == line) {
+                                    known.push(line.clone());
+                                }
+                            }
+                        }
+                        if let Some(keys_file) = target
+                            .lock()
+                            .ok()
+                            .and_then(|guard| guard.as_ref().map(|t| t.keys_path.clone()))
+                        {
+                            let _ = merge_key_lines(&keys_file, lines.clone());
+                        }
                         if let Some(store) = engine.keystore_mut() {
                             for line in &lines {
                                 store.add_line(line);
@@ -395,11 +471,29 @@ fn live_decoder_loop(
                     }
                 }
             }
+            Ok(LiveMsg::Flush(ack)) => {
+                engine.poll();
+                let _ = ack.send(());
+            }
             Err(mpsc::RecvTimeoutError::Timeout) => engine.poll(),
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
     }
     engine.close();
+}
+
+fn shutdown_capture_core(core: CaptureCore) {
+    core.stop.store(true, Ordering::SeqCst);
+    if let Ok(mut writer) = core.writer.lock() {
+        let _ = writer.take();
+    }
+    if let Ok(mut target) = core.target.lock() {
+        let _ = target.take();
+    }
+    for thread in core.threads {
+        let _ = thread.join();
+    }
+    let _ = core.live_thread.join();
 }
 
 pub fn is_admin() -> bool {
@@ -410,41 +504,82 @@ fn ensure_auto_watcher() {
     if AUTO_WATCHER_STARTED.swap(true, Ordering::SeqCst) {
         return;
     }
-    std::thread::spawn(|| loop {
-        std::thread::sleep(AUTO_CAPTURE_POLL);
-        let handle_to_stop = {
-            let mut auto = match AUTO_CAPTURE.lock() {
-                Ok(guard) => guard,
-                Err(poisoned) => poisoned.into_inner(),
-            };
-            let capture_present = CAPTURE.lock().map(|guard| guard.is_some()).unwrap_or(false);
-            if !auto.owned {
-                auto.no_clients_since = None;
-                None
-            } else if !capture_present {
-                auto.stop_owned();
-                None
-            } else {
-                let clients = if auto.launch_active > 0 {
-                    None
-                } else {
-                    match crate::launcher::running_client_pids() {
-                        Ok(pids) => Some(!pids.is_empty()),
-                        Err(_) => None,
-                    }
+    std::thread::spawn(|| {
+        let mut warm_without_game_since: Option<Instant> = None;
+        loop {
+            std::thread::sleep(AUTO_CAPTURE_POLL);
+            let handle_to_stop = {
+                let mut auto = match AUTO_CAPTURE.lock() {
+                    Ok(guard) => guard,
+                    Err(poisoned) => poisoned.into_inner(),
                 };
-                if auto.tick(clients, Instant::now(), AUTO_CAPTURE_STOP_GRACE) {
-                    auto.stop_owned();
-                    // Забираем запись под тем же замком, что и отметка нового запуска:
-                    // запуск, пришедший в последний момент, не останется без записи.
-                    CAPTURE.lock().ok().and_then(|mut guard| guard.take())
-                } else {
+                let (active_present, _warm_present) = CAPTURE
+                    .lock()
+                    .map(|guard| (guard.active.is_some(), guard.warm.is_some()))
+                    .unwrap_or((false, false));
+                if !auto.owned {
+                    auto.no_clients_since = None;
                     None
+                } else if !active_present {
+                    auto.stop_owned();
+                    None
+                } else {
+                    let clients = if auto.launch_active > 0 {
+                        None
+                    } else {
+                        match crate::launcher::running_client_pids() {
+                            Ok(pids) => Some(!pids.is_empty()),
+                            Err(_) => None,
+                        }
+                    };
+                    if auto.tick(clients, Instant::now(), AUTO_CAPTURE_STOP_GRACE) {
+                        auto.stop_owned();
+                        // Забираем запись под тем же замком, что и отметка нового запуска:
+                        // запуск, пришедший в последний момент, не останется без записи.
+                        CAPTURE
+                            .lock()
+                            .ok()
+                            .and_then(|mut guard| guard.active.take())
+                    } else {
+                        None
+                    }
                 }
+            };
+            if let Some(handle) = handle_to_stop {
+                let _ = finish_stop_capture(handle);
             }
-        };
-        if let Some(handle) = handle_to_stop {
-            let _ = finish_stop_capture(handle);
+
+            // Тёплый захват после ручной остановки закрываем, если игра уже не запущена.
+            let (owned, active, warm) = {
+                let auto = match AUTO_CAPTURE.lock() {
+                    Ok(guard) => guard,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
+                match CAPTURE.lock() {
+                    Ok(guard) => (auto.owned, guard.active.is_some(), guard.warm.is_some()),
+                    Err(_) => (auto.owned, false, false),
+                }
+            };
+            if !owned && !active && warm {
+                let game_closed = match crate::launcher::running_client_pids() {
+                    Ok(pids) => pids.is_empty(),
+                    Err(_) => false,
+                };
+                if game_closed {
+                    let since = *warm_without_game_since.get_or_insert_with(Instant::now);
+                    if since.elapsed() >= AUTO_CAPTURE_STOP_GRACE {
+                        let warm = CAPTURE.lock().ok().and_then(|mut guard| guard.warm.take());
+                        if let Some(core) = warm {
+                            shutdown_capture_core(core);
+                        }
+                        warm_without_game_since = None;
+                    }
+                } else {
+                    warm_without_game_since = None;
+                }
+            } else {
+                warm_without_game_since = None;
+            }
         }
     });
 }
@@ -460,6 +595,7 @@ pub fn auto_capture_mark_if_running() -> Result<Option<WardenCaptureStatus>, Str
     let running = CAPTURE
         .lock()
         .map_err(|_| "warden_state_unavailable".to_string())?
+        .active
         .is_some();
     if !running {
         return Ok(None);
@@ -497,19 +633,19 @@ pub fn auto_capture_launch_end() -> Result<(), String> {
 pub fn capture_status() -> Result<WardenCaptureStatus, String> {
     let guard = CAPTURE.lock().map_err(|_| "warden_state_unavailable")?;
     let admin = is_admin();
-    if let Some(h) = guard.as_ref() {
+    if let Some(h) = guard.active.as_ref() {
         Ok(WardenCaptureStatus {
             running: true,
             admin,
             recording: Some(h.recording_name.clone()),
             pcap: h.pcap.display().to_string(),
             keys: h.recording_dir.join(KEYS_FILE).display().to_string(),
-            packets: h.packets.load(Ordering::Relaxed),
-            bytes: h.bytes.load(Ordering::Relaxed),
-            skipped: h.skipped.load(Ordering::Relaxed),
+            packets: h.core.packets.load(Ordering::Relaxed),
+            bytes: h.core.bytes.load(Ordering::Relaxed),
+            skipped: h.core.skipped.load(Ordering::Relaxed),
             seconds: h.started.elapsed().as_secs_f64(),
-            keys_count: h.keys.lock().map(|n| *n).unwrap_or(0),
-            decoded_packets: h.decoded_packets.lock().map(|n| *n).unwrap_or(0),
+            keys_count: h.core.keys.lock().map(|n| *n).unwrap_or(0),
+            decoded_packets: h.core.decoded_packets.lock().map(|n| *n).unwrap_or(0),
         })
     } else {
         Ok(WardenCaptureStatus {
@@ -533,16 +669,25 @@ pub fn start_capture(
     recording_name: &str,
 ) -> Result<WardenCaptureStatus, String> {
     let mut guard = CAPTURE.lock().map_err(|_| "warden_state_unavailable")?;
-    if guard.is_some() {
+    if guard.active.is_some() {
         return Err("warden_capture_busy".to_string());
     }
     if !pwcap::capture::is_admin() {
         return Err("warden_admin_required".to_string());
     }
     // Захватываем со всех локальных IPv4-интерфейсов: выбор IP пользователю не показывается.
-    let targets: Vec<[u8; 4]> = pwcap::capture::local_ipv4s();
+    let mut targets: Vec<[u8; 4]> = pwcap::capture::local_ipv4s();
+    targets.sort();
+    targets.dedup();
     if targets.is_empty() {
         return Err("warden_no_ipv4".to_string());
+    }
+    // Тёплый захват подходит, только если слушает те же адреса.
+    if let Some(warm) = guard.warm.as_ref() {
+        if warm.targets != targets {
+            let warm = guard.warm.take().unwrap();
+            shutdown_capture_core(warm);
+        }
     }
     let Some(parent) = recording_dir.parent() else {
         return Err("warden_recording_write_failed".to_string());
@@ -559,44 +704,144 @@ pub fn start_capture(
         .create(true)
         .append(true)
         .open(&keys_path);
+    let _ = fs::write(
+        recording_dir.join("session_start.txt"),
+        now_secs().to_string(),
+    );
+    let pcap = recording_dir.join(PCAP_FILE);
+    let started = Instant::now();
+
+    if let Some(core) = guard.warm.take() {
+        // Продолжаем уже идущий захват: RC4/MPPC/сборка TCP не сбрасываются.
+        let writer = match pwcap::pcapio::PcapWriter::create(&pcap.display().to_string(), 101) {
+            Ok(writer) => writer,
+            Err(e) => {
+                guard.warm = Some(core);
+                return Err(format!("warden_pcap_write_failed: {e}"));
+            }
+        };
+        // Маркер продолжения: в pcap нет рукопожатия, потоки уже расшифрованы
+        // живым движком. Его же кладём в архив, чтобы запись можно было
+        // разобрать заново без рукопожатия (как в PW Warden).
+        let _ = fs::write(
+            recording_dir.join(CONTINUATION_MARKER),
+            "{\"schema\":1,\"mode\":\"live-continuation\"}\n",
+        );
+        if let Ok(known) = core.known_keys.lock() {
+            let _ = merge_key_lines(&keys_path, known.clone());
+        }
+        let sink = WardenStreamSink {
+            dir: streams_dir.clone(),
+            files: BTreeMap::new(),
+            conns: BTreeMap::new(),
+            pids: BTreeMap::new(),
+            map_pids: true,
+            packets: core.decoded_packets.clone(),
+        };
+        {
+            let mut wg = core
+                .writer
+                .lock()
+                .map_err(|_| "warden_state_unavailable".to_string())?;
+            // Барьер под замком pcap: пакеты до старта уже обработаны движком,
+            // а новые, начиная со следующего, попадут и в pcap, и в потоки.
+            flush_live(&core.live_tx);
+            core.packets.store(0, Ordering::Relaxed);
+            core.bytes.store(0, Ordering::Relaxed);
+            core.skipped.store(0, Ordering::Relaxed);
+            if let Ok(mut d) = core.decoded_packets.lock() {
+                *d = 0;
+            }
+            if let Ok(mut k) = core.keys.lock() {
+                *k = 0;
+            }
+            *wg = Some(writer);
+            let mut tg = core
+                .target
+                .lock()
+                .map_err(|_| "warden_state_unavailable".to_string())?;
+            *tg = Some(LiveTarget {
+                sink,
+                keys_path: keys_path.clone(),
+            });
+        }
+        let status = WardenCaptureStatus {
+            running: true,
+            admin: true,
+            recording: Some(recording_name.to_string()),
+            pcap: pcap.display().to_string(),
+            keys: keys_path.display().to_string(),
+            packets: 0,
+            bytes: 0,
+            skipped: 0,
+            seconds: 0.0,
+            keys_count: 0,
+            decoded_packets: 0,
+        };
+        guard.active = Some(CaptureHandle {
+            core,
+            recording_dir: recording_dir.to_path_buf(),
+            recording_name: recording_name.to_string(),
+            pcap,
+            started,
+        });
+        return Ok(status);
+    }
 
     // Правило брандмауэра нужно до открытия сокетов, иначе входящие пакеты
     // (в том числе рукопожатие) могут не дойти.
     pwcap::capture::refresh_firewall_rule();
     let mut caps = Vec::new();
     let mut errors = Vec::new();
-    for ip in targets {
-        match pwcap::capture::RawCapture::open(ip) {
+    for ip in &targets {
+        match pwcap::capture::RawCapture::open(*ip) {
             Ok(cap) => caps.push(cap),
-            Err(e) => errors.push(format!("{}: {e}", pwcap::net::ip_str(ip))),
+            Err(e) => errors.push(format!("{}: {e}", pwcap::net::ip_str(*ip))),
         }
     }
     if caps.is_empty() {
         return Err(format!("warden_capture_open_failed: {}", errors.join("; ")));
     }
-    let _ = fs::write(
-        recording_dir.join("session_start.txt"),
-        now_secs().to_string(),
-    );
-    let pcap = recording_dir.join(PCAP_FILE);
     let writer = pwcap::pcapio::PcapWriter::create(&pcap.display().to_string(), 101)
         .map_err(|e| format!("warden_pcap_write_failed: {e}"))?;
-    let writer = Arc::new(Mutex::new(writer));
+    let writer = Arc::new(Mutex::new(Some(writer)));
     let stop = Arc::new(AtomicBool::new(false));
     let packets = Arc::new(AtomicU64::new(0));
     let bytes = Arc::new(AtomicU64::new(0));
     let skipped = Arc::new(AtomicU64::new(0));
     let keys_count = Arc::new(Mutex::new(0usize));
     let decoded_packets = Arc::new(Mutex::new(0u64));
-    let started = Instant::now();
-    let (tx, rx) = mpsc::channel::<(f64, Vec<u8>)>();
+    let known_keys = Arc::new(Mutex::new(Vec::<String>::new()));
+    let sink = WardenStreamSink {
+        dir: streams_dir.clone(),
+        files: BTreeMap::new(),
+        conns: BTreeMap::new(),
+        pids: BTreeMap::new(),
+        map_pids: true,
+        packets: decoded_packets.clone(),
+    };
+    let target = Arc::new(Mutex::new(Some(LiveTarget {
+        sink,
+        keys_path: keys_path.clone(),
+    })));
+    let (tx, rx) = mpsc::channel::<LiveMsg>();
     let live_thread = {
         let keys_path = keys_path.clone();
-        let streams_dir = streams_dir.clone();
+        let target = target.clone();
+        let stop_live = stop.clone();
         let keys_count = keys_count.clone();
         let decoded_packets = decoded_packets.clone();
+        let known_keys = known_keys.clone();
         std::thread::spawn(move || {
-            live_decoder_loop(rx, keys_path, streams_dir, keys_count, decoded_packets);
+            live_decoder_loop(
+                rx,
+                keys_path,
+                target,
+                stop_live,
+                keys_count,
+                decoded_packets,
+                known_keys,
+            );
         })
     };
     let mut threads = Vec::new();
@@ -620,9 +865,13 @@ pub fn start_capture(
                         bytes.fetch_add(n as u64, Ordering::Relaxed);
                         let ts = now_ts();
                         if let Ok(mut w) = writer.lock() {
-                            let _ = w.write_packet(ts, &buf[..n]);
+                            if let Some(w) = w.as_mut() {
+                                let _ = w.write_packet(ts, &buf[..n]);
+                            }
+                            // Отправка под тем же замком: остановка ставит барьер
+                            // и гарантирует, что всё из pcap уже обработано декодером.
+                            let _ = tx.send(LiveMsg::Packet(ts, buf[..n].to_vec()));
                         }
-                        let _ = tx.send((ts, buf[..n].to_vec()));
                     }
                     Ok(None) => continue,
                     Err(_) => break,
@@ -630,7 +879,6 @@ pub fn start_capture(
             }
         }));
     }
-    drop(tx);
     let status = WardenCaptureStatus {
         running: true,
         admin: true,
@@ -644,21 +892,157 @@ pub fn start_capture(
         keys_count: 0,
         decoded_packets: 0,
     };
-    *guard = Some(CaptureHandle {
+    let core = CaptureCore {
         stop,
         threads,
         live_thread,
         writer,
-        recording_dir: recording_dir.to_path_buf(),
-        recording_name: recording_name.to_string(),
-        pcap,
+        live_tx: tx,
+        target,
         packets,
         bytes,
         skipped,
         keys: keys_count,
         decoded_packets,
+        known_keys,
+        targets,
+    };
+    guard.active = Some(CaptureHandle {
+        core,
+        recording_dir: recording_dir.to_path_buf(),
+        recording_name: recording_name.to_string(),
+        pcap,
         started,
     });
+    Ok(status)
+}
+
+/// Бесшовно заархивировать текущий сегмент и сразу открыть следующий на том же
+/// захвате и том же состоянии движка (без промежутка и повторного входа в игру).
+pub fn rotate_capture(
+    recording_dir: &Path,
+    recording_name: &str,
+) -> Result<WardenCaptureStatus, String> {
+    let mut guard = CAPTURE.lock().map_err(|_| "warden_state_unavailable")?;
+    if guard.active.is_none() {
+        return Err("warden_no_recording".to_string());
+    }
+    let Some(parent) = recording_dir.parent() else {
+        return Err("warden_recording_write_failed".to_string());
+    };
+    fs::create_dir_all(parent).map_err(|_| "warden_recording_write_failed".to_string())?;
+    if recording_dir.exists() {
+        return Err("warden_recording_exists".to_string());
+    }
+    fs::create_dir_all(recording_dir).map_err(|_| "warden_recording_write_failed".to_string())?;
+    let streams_dir = recording_dir.join(DECODED_DIR);
+    fs::create_dir_all(&streams_dir).map_err(|_| "warden_recording_write_failed".to_string())?;
+    let keys_path = recording_dir.join(KEYS_FILE);
+    let _ = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&keys_path);
+    let _ = fs::write(
+        recording_dir.join("session_start.txt"),
+        now_secs().to_string(),
+    );
+    let pcap = recording_dir.join(PCAP_FILE);
+    let writer = match pwcap::pcapio::PcapWriter::create(&pcap.display().to_string(), 101) {
+        Ok(writer) => writer,
+        Err(e) => {
+            let _ = fs::remove_dir_all(recording_dir);
+            return Err(format!("warden_pcap_write_failed: {e}"));
+        }
+    };
+    let _ = fs::write(
+        recording_dir.join(CONTINUATION_MARKER),
+        "{\"schema\":1,\"mode\":\"live-continuation\"}\n",
+    );
+
+    let h = guard.active.as_mut().unwrap();
+    if let Ok(known) = h.core.known_keys.lock() {
+        let _ = merge_key_lines(&keys_path, known.clone());
+    }
+    let sink = WardenStreamSink {
+        dir: streams_dir.clone(),
+        files: BTreeMap::new(),
+        conns: BTreeMap::new(),
+        pids: BTreeMap::new(),
+        map_pids: true,
+        packets: h.core.decoded_packets.clone(),
+    };
+    {
+        let mut wg = h
+            .core
+            .writer
+            .lock()
+            .map_err(|_| "warden_state_unavailable".to_string())?;
+        // Барьер и переключение под одним замком: пакеты до переключения
+        // остаются в старом сегменте, после — уже в новом.
+        flush_live(&h.core.live_tx);
+        if let Some(w) = wg.as_mut() {
+            let _ = w.flush();
+        }
+        let _ = wg.take();
+        h.core.packets.store(0, Ordering::Relaxed);
+        h.core.bytes.store(0, Ordering::Relaxed);
+        h.core.skipped.store(0, Ordering::Relaxed);
+        if let Ok(mut d) = h.core.decoded_packets.lock() {
+            *d = 0;
+        }
+        if let Ok(mut k) = h.core.keys.lock() {
+            *k = 0;
+        }
+        *wg = Some(writer);
+        let mut tg = h
+            .core
+            .target
+            .lock()
+            .map_err(|_| "warden_state_unavailable".to_string())?;
+        *tg = Some(LiveTarget {
+            sink,
+            keys_path: keys_path.clone(),
+        });
+    }
+    let old_dir = h.recording_dir.clone();
+    let old_name = h.recording_name.clone();
+    let old_pcap = h.pcap.clone();
+    let known_keys = h.core.known_keys.clone();
+    h.recording_dir = recording_dir.to_path_buf();
+    h.recording_name = recording_name.to_string();
+    h.pcap = pcap.clone();
+    h.started = Instant::now();
+    let status = WardenCaptureStatus {
+        running: true,
+        admin: true,
+        recording: Some(recording_name.to_string()),
+        pcap: pcap.display().to_string(),
+        keys: keys_path.display().to_string(),
+        packets: 0,
+        bytes: 0,
+        skipped: 0,
+        seconds: 0.0,
+        keys_count: 0,
+        decoded_packets: 0,
+    };
+    drop(guard);
+
+    // Старый сегмент обрабатываем уже после переключения: новая запись идёт.
+    if old_pcap.is_file() {
+        let derived = pwkeys::derive(&old_pcap);
+        let lines: Vec<String> = derived.iter().map(key_line).collect();
+        if !lines.is_empty() {
+            let _ = merge_key_lines(&old_dir.join(KEYS_FILE), lines.clone());
+            if let Ok(mut known) = known_keys.lock() {
+                for line in lines {
+                    if !known.iter().any(|value| value == &line) {
+                        known.push(line);
+                    }
+                }
+            }
+        }
+    }
+    let _ = archive_recording(&old_dir, &old_name);
     Ok(status)
 }
 
@@ -677,8 +1061,9 @@ fn write_stop_summary(dir: &Path, recording_name: &str) -> Result<(), String> {
 }
 
 /// Упаковать запись в один ZIP: pcap, ключи, метаданные и краткая сводка.
-/// Расшифрованные потоки не дублируются — при необходимости pcap можно
-/// расшифровать заново по ключам. После успешной упаковки папка удаляется.
+/// Для продолженных записей (без рукопожатия в pcap) в архив также кладутся
+/// расшифрованные потоки и маркер `продолжение.json` — такую запись можно
+/// разобрать заново без рукопожатия. После успешной упаковки папка удаляется.
 fn archive_recording(dir: &Path, recording_name: &str) -> Result<PathBuf, String> {
     write_stop_summary(dir, recording_name)?;
     let parent = dir
@@ -689,61 +1074,124 @@ fn archive_recording(dir: &Path, recording_name: &str) -> Result<PathBuf, String
         .and_then(|value| value.to_str())
         .ok_or_else(|| "warden_archive_failed".to_string())?;
     let archive = parent.join(format!("{name}.zip"));
-    let files: Vec<(&str, PathBuf)> = vec![
-        (PCAP_FILE, dir.join(PCAP_FILE)),
-        (KEYS_FILE, dir.join(KEYS_FILE)),
-        ("session_start.txt", dir.join("session_start.txt")),
-        ("описание.txt", dir.join("описание.txt")),
-        (ARCHIVE_SUMMARY_FILE, dir.join(ARCHIVE_SUMMARY_FILE)),
+    let continuation = dir.join(CONTINUATION_MARKER).is_file();
+    let mut files: Vec<(String, PathBuf)> = vec![
+        (PCAP_FILE.to_string(), dir.join(PCAP_FILE)),
+        (KEYS_FILE.to_string(), dir.join(KEYS_FILE)),
+        ("session_start.txt".to_string(), dir.join("session_start.txt")),
+        ("описание.txt".to_string(), dir.join("описание.txt")),
         (
-            "расшифровка/stream_pids.txt",
+            ARCHIVE_SUMMARY_FILE.to_string(),
+            dir.join(ARCHIVE_SUMMARY_FILE),
+        ),
+        (
+            format!("{DECODED_DIR}/stream_pids.txt"),
             dir.join(DECODED_DIR).join("stream_pids.txt"),
         ),
     ];
+    if continuation {
+        files.push((
+            CONTINUATION_MARKER.to_string(),
+            dir.join(CONTINUATION_MARKER),
+        ));
+        if let Ok(rd) = fs::read_dir(dir.join(DECODED_DIR)) {
+            let mut streams: Vec<PathBuf> = rd
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| {
+                    path.is_file()
+                        && path
+                            .extension()
+                            .and_then(|ext| ext.to_str())
+                            .is_some_and(|ext| ext.eq_ignore_ascii_case("bin"))
+                })
+                .collect();
+            streams.sort();
+            for path in streams {
+                if let Some(file_name) = path.file_name().and_then(|value| value.to_str()) {
+                    files.push((format!("{DECODED_DIR}/{file_name}"), path));
+                }
+            }
+        }
+    }
     crate::warden_archive::write_zip(&archive, &files)?;
     fs::remove_dir_all(dir).map_err(|_| "warden_archive_failed".to_string())?;
     Ok(archive)
 }
 
-fn finish_stop_capture(h: CaptureHandle) -> Result<WardenCaptureStatus, String> {
+fn stop_capture_handle(h: CaptureHandle, keep_warm: bool) -> Result<WardenCaptureStatus, String> {
     let status = WardenCaptureStatus {
         running: false,
         admin: is_admin(),
         recording: Some(h.recording_name.clone()),
         pcap: h.pcap.display().to_string(),
         keys: h.recording_dir.join(KEYS_FILE).display().to_string(),
-        packets: h.packets.load(Ordering::Relaxed),
-        bytes: h.bytes.load(Ordering::Relaxed),
-        skipped: h.skipped.load(Ordering::Relaxed),
+        packets: h.core.packets.load(Ordering::Relaxed),
+        bytes: h.core.bytes.load(Ordering::Relaxed),
+        skipped: h.core.skipped.load(Ordering::Relaxed),
         seconds: h.started.elapsed().as_secs_f64(),
-        keys_count: h.keys.lock().map(|n| *n).unwrap_or(0),
-        decoded_packets: h.decoded_packets.lock().map(|n| *n).unwrap_or(0),
+        keys_count: h.core.keys.lock().map(|n| *n).unwrap_or(0),
+        decoded_packets: h.core.decoded_packets.lock().map(|n| *n).unwrap_or(0),
     };
-    h.stop.store(true, Ordering::SeqCst);
-    for thread in h.threads {
-        let _ = thread.join();
+    // Отсоединяем запись от тёплого захвата: барьер гарантирует, что все
+    // пакеты из pcap уже обработаны движком, затем потоки закрываются.
+    {
+        let mut writer = h
+            .core
+            .writer
+            .lock()
+            .map_err(|_| "warden_state_unavailable".to_string())?;
+        flush_live(&h.core.live_tx);
+        if let Some(w) = writer.as_mut() {
+            let _ = w.flush();
+        }
+        let _ = writer.take();
+        if let Ok(mut target) = h.core.target.lock() {
+            *target = None;
+        }
     }
-    if let Ok(mut writer) = h.writer.lock() {
-        let _ = writer.flush();
-    }
-    let _ = h.live_thread.join();
-    // Дополнительно выводим ключи из файла: на случай, если живой поток
+    // Дополнительно выводим ключи из pcap: на случай, если живой поток
     // не успел обработать рукопожатие до остановки.
     if h.pcap.is_file() {
         let derived = pwkeys::derive(&h.pcap);
-        let _ = merge_key_lines(
-            &h.recording_dir.join(KEYS_FILE),
-            derived.iter().map(key_line),
-        );
+        let lines: Vec<String> = derived.iter().map(key_line).collect();
+        if !lines.is_empty() {
+            let _ = merge_key_lines(&h.recording_dir.join(KEYS_FILE), lines.clone());
+            if let Ok(mut known) = h.core.known_keys.lock() {
+                for line in lines {
+                    if !known.iter().any(|value| value == &line) {
+                        known.push(line);
+                    }
+                }
+            }
+        }
     }
     let _ = archive_recording(&h.recording_dir, &h.recording_name);
+    let mut core = Some(h.core);
+    if keep_warm {
+        // Ручную остановку оставляем тёплой: следующая запись продолжится
+        // без перезахода в игру. Закроется она, когда закроется игра.
+        ensure_auto_watcher();
+        if let Ok(mut guard) = CAPTURE.lock() {
+            if guard.warm.is_none() && guard.active.is_none() {
+                guard.warm = core.take();
+            }
+        }
+    }
+    if let Some(core) = core {
+        shutdown_capture_core(core);
+    }
     Ok(status)
+}
+
+fn finish_stop_capture(h: CaptureHandle) -> Result<WardenCaptureStatus, String> {
+    stop_capture_handle(h, false)
 }
 
 pub fn stop_capture() -> Result<Option<WardenCaptureStatus>, String> {
     let handle = {
         let mut guard = CAPTURE.lock().map_err(|_| "warden_state_unavailable")?;
-        guard.take()
+        guard.active.take()
     };
     if let Ok(mut auto) = AUTO_CAPTURE.lock() {
         auto.stop_owned();
@@ -751,7 +1199,7 @@ pub fn stop_capture() -> Result<Option<WardenCaptureStatus>, String> {
     let Some(h) = handle else {
         return Ok(None);
     };
-    Ok(Some(finish_stop_capture(h)?))
+    Ok(Some(stop_capture_handle(h, true)?))
 }
 
 enum PcapInput {
@@ -812,6 +1260,35 @@ pub fn decode_recording(recording_dir: &Path) -> Result<WardenDecodeResult, Stri
     let derived = pwkeys::derive(&pcap);
     let derived_n = derived.len();
     let _ = merge_key_lines(&keys_path, derived.iter().map(key_line));
+
+    // Продолженная запись: в pcap нет рукопожатия, но рядом лежат потоки,
+    // расшифрованные живым движком. Заново pcap расшифровать нельзя —
+    // проверяем готовые потоки и возвращаем результат без пере-расшифровки.
+    if recording_dir.join(CONTINUATION_MARKER).is_file() {
+        let has_streams = fs::read_dir(&decoded_dir)
+            .map(|rd| {
+                rd.flatten().any(|entry| {
+                    entry.file_name().to_string_lossy().ends_with(".bin")
+                        && entry.metadata().map(|m| m.len() > 0).unwrap_or(false)
+                })
+            })
+            .unwrap_or(false);
+        if !has_streams {
+            return Err("warden_decode_no_packets".to_string());
+        }
+        return Ok(WardenDecodeResult {
+            recording: recording_dir
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default()
+                .to_string(),
+            frames: 0,
+            packets: 0,
+            keys: count_key_lines(&keys_path),
+            derived_keys: derived_n,
+            decoded_dir: decoded_dir.display().to_string(),
+        });
+    }
 
     let store = pwcap::KeyStore::new(Some(&keys_path.display().to_string()));
     let mut engine = pwcap::Engine::new(Some(store), SERVER_PORT);
@@ -904,6 +1381,46 @@ mod tests {
             crate::warden_archive::read_entry(&archive, "расшифровка/s2c_1.bin")
                 .unwrap()
                 .is_none()
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(feature = "warden-private")]
+    #[test]
+    fn continuation_archive_keeps_streams_and_marker() {
+        let root = std::env::temp_dir().join(format!("tf-warden-cont-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let dir = root.join("01-01-2026").join("запись-2");
+        let streams = dir.join(DECODED_DIR);
+        fs::create_dir_all(&streams).unwrap();
+        fs::write(dir.join(PCAP_FILE), vec![7u8; 1024]).unwrap();
+        fs::write(dir.join(KEYS_FILE), "conn=test\n").unwrap();
+        fs::write(dir.join("session_start.txt"), "1").unwrap();
+        fs::write(
+            dir.join(CONTINUATION_MARKER),
+            "{\"schema\":1,\"mode\":\"live-continuation\"}\n",
+        )
+        .unwrap();
+        fs::write(streams.join("s2c_1.bin"), vec![5u8; 2048]).unwrap();
+        fs::write(streams.join("c2s_1.bin"), vec![3u8; 1024]).unwrap();
+        let archive = archive_recording(&dir, "01-01-2026/запись-2").unwrap();
+        assert!(!dir.exists());
+        assert!(archive.is_file());
+        let marker = crate::warden_archive::read_entry(&archive, CONTINUATION_MARKER)
+            .unwrap()
+            .expect("маркер продолжения не попал в архив");
+        assert!(String::from_utf8_lossy(&marker).contains("live-continuation"));
+        assert_eq!(
+            crate::warden_archive::read_entry(&archive, "расшифровка/s2c_1.bin")
+                .unwrap()
+                .unwrap(),
+            vec![5u8; 2048]
+        );
+        assert_eq!(
+            crate::warden_archive::read_entry(&archive, "расшифровка/c2s_1.bin")
+                .unwrap()
+                .unwrap(),
+            vec![3u8; 1024]
         );
         let _ = fs::remove_dir_all(&root);
     }

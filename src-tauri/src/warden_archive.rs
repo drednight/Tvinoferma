@@ -15,7 +15,7 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 const ARCHIVE_ERROR: &str = "warden_archive_failed";
 
 #[cfg_attr(not(feature = "warden-private"), allow(dead_code))]
-pub(crate) fn write_zip(archive: &Path, files: &[(&str, PathBuf)]) -> Result<u64, String> {
+pub(crate) fn write_zip(archive: &Path, files: &[(String, PathBuf)]) -> Result<u64, String> {
     let Some(parent) = archive.parent() else {
         return Err(ARCHIVE_ERROR.to_string());
     };
@@ -38,7 +38,7 @@ pub(crate) fn write_zip(archive: &Path, files: &[(&str, PathBuf)]) -> Result<u64
                 continue;
             }
             writer
-                .start_file(entry_name.to_string(), options)
+                .start_file(entry_name.clone(), options)
                 .map_err(|_| ARCHIVE_ERROR.to_string())?;
             let source = File::open(path).map_err(|_| ARCHIVE_ERROR.to_string())?;
             total += std::io::copy(&mut BufReader::new(source), &mut writer)

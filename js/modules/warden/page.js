@@ -29,6 +29,7 @@ const ERROR_TEXT = {
   warden_disabled: 'Warden недоступен в этой сборке.',
   warden_admin_required: 'Для захвата нужны права администратора.',
   warden_capture_busy: 'Запись уже идёт.',
+  warden_no_recording: 'Запись сейчас не идёт.',
   warden_capture_running: 'Сначала остановите запись.',
   warden_no_ipv4: 'Не найден ни один IPv4-адрес для захвата.',
   warden_state_unavailable: 'Состояние записи сейчас недоступно.',
@@ -158,7 +159,8 @@ function guideHtml() {
         <li>Включите Warden в <b>«Настройки → Данные и безопасность → 🛡 Warden»</b>. Там же можно добавить его на основную панель меню или открыть из «Инструментов».</li>
         <li>Запустите игру и нажмите <b>«Начать запись»</b> либо включите автозапись при запуске персонажа или пати. Для захвата нужны права администратора.</li>
         <li>Во время записи Warden расшифровывает игровой трафик на лету и обновляет у сопоставленных персонажей проходки, характеристики, небо и (по желанию) ник.</li>
-        <li>Остановите запись. Она автоматически упакуется в один <code>.zip</code> с pcap, ключами и краткой сводкой; дублирующие расшифрованные потоки не хранятся, чтобы экономить место.</li>
+        <li>Остановите запись. Она автоматически упакуется в один <code>.zip</code> с pcap, ключами и краткой сводкой; для обычной записи дублирующие расшифрованные потоки не хранятся, чтобы экономить место, а для продолженной — сохраняются вместе с маркером продолжения.</li>
+        <li>После ручной остановки новый старт без перезахода в игру продолжает расшифровку с того же места. Кнопка <b>«Новый сегмент»</b> закрывает текущий сегмент в архив и сразу начинает следующий без разрыва захвата. Для продолженных записей в архив дополнительно кладутся расшифрованные потоки и маркер, чтобы их можно было разобрать заново без рукопожатия.</li>
         <li>Кнопка <b>«Открыть папку записей»</b> показывает архивы в проводнике. Записи остаются только на этом компьютере.</li>
       </ol>
     </section>
@@ -246,6 +248,7 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
         <div class="row gap warden-row">
           <input class="input warden-grow" data-w-cap-name placeholder="Имя записи (необязательно)" value="${escapeHtml(captureName)}"/>
           <button type="button" class="btn primary" data-w-capture-start ${running || !admin ? 'disabled' : ''}>▶ Начать запись</button>
+          <button type="button" class="btn" data-w-capture-rotate ${running ? '' : 'disabled'} title="Закрыть текущий сегмент в архив и сразу начать следующий без остановки захвата">⟳ Новый сегмент</button>
           <button type="button" class="btn danger" data-w-capture-stop ${running ? '' : 'disabled'}>⏹ Остановить</button>
         </div>
       </section>`;
@@ -413,7 +416,7 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
 
   wrapper.addEventListener('click', event => {
     const target = event.target.closest?.(
-      '[data-w-relaunch-admin],[data-w-capture-start],[data-w-capture-stop],[data-w-summary-reset],[data-w-refresh],[data-w-open-folder],[data-w-hide]'
+      '[data-w-relaunch-admin],[data-w-capture-start],[data-w-capture-rotate],[data-w-capture-stop],[data-w-summary-reset],[data-w-refresh],[data-w-open-folder],[data-w-hide]'
     );
     if (!target) return;
     event.preventDefault();
@@ -464,6 +467,20 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
       void act(event, async () => {
         capture = await warden.wardenCaptureStart({ name: captureName.trim() || null });
         setNote('Запись запущена. Захват идёт со всех локальных интерфейсов.', 'ok');
+        ensureWardenLiveSync();
+        await refresh();
+      });
+      return;
+    }
+    if (target.dataset.wCaptureRotate !== undefined) {
+      void act(event, async () => {
+        const previous = capture?.recording || null;
+        capture = await warden.wardenCaptureRotate();
+        setNote(
+          `Сегмент${previous ? ` ${previous}` : ''} сохранён в архив, запись продолжается${capture?.recording ? `: ${capture.recording}` : ''}.`,
+          'ok'
+        );
+        if (previous) await syncWardenNow(previous);
         ensureWardenLiveSync();
         await refresh();
       });

@@ -425,6 +425,7 @@ pub fn run() {
             warden::warden_auto_capture_begin,
             warden::warden_auto_capture_end,
             warden::warden_capture_stop,
+            warden::warden_capture_rotate,
             warden::warden_capture_status,
             warden::warden_open_recordings,
             warden::warden_summary,

@@ -16,5 +16,6 @@ export const wardenAutoCaptureBegin = () => call('warden_auto_capture_begin');
 export const wardenAutoCaptureEnd = () => call('warden_auto_capture_end');
 export const wardenCaptureStatus = () => call('warden_capture_status');
 export const wardenCaptureStop = () => call('warden_capture_stop');
+export const wardenCaptureRotate = () => call('warden_capture_rotate');
 export const wardenSummary = name => call('warden_summary', { name: name || null });
 export const wardenSummaryReset = () => call('warden_summary_reset');

@@ -160,7 +160,7 @@ fn recording_location_at(
     Err("warden_recording_name_busy".to_string())
 }
 
-fn recording_location(root: &Path, requested: Option<String>) -> Result<(String, PathBuf), String> {
+pub(crate) fn recording_location(root: &Path, requested: Option<String>) -> Result<(String, PathBuf), String> {
     recording_location_at(root, requested, epoch_secs(SystemTime::now()))
 }
 
@@ -352,6 +352,28 @@ pub async fn warden_capture_stop() -> Result<Option<WardenCaptureStatus>, String
     }
     #[cfg(not(feature = "warden-private"))]
     {
+        Err("warden_disabled".to_string())
+    }
+}
+
+/// Бесшовная ротация: закрыть текущий сегмент в архив и сразу начать следующий
+/// на том же захвате и состоянии движка (без разрыва и перезахода в игру).
+#[tauri::command]
+pub async fn warden_capture_rotate(app: AppHandle) -> Result<WardenCaptureStatus, String> {
+    ensure_enabled()?;
+    #[cfg(feature = "warden-private")]
+    {
+        let root = root_dir(&app).ok_or_else(|| "warden_root_missing".to_string())?;
+        let (recording, recording_dir) = recording_location(&root, None)?;
+        return tauri::async_runtime::spawn_blocking(move || {
+            crate::warden_private::rotate_capture(&recording_dir, &recording)
+        })
+        .await
+        .map_err(|_| "warden_capture_failed".to_string())?;
+    }
+    #[cfg(not(feature = "warden-private"))]
+    {
+        let _ = app;
         Err("warden_disabled".to_string())
     }
 }
