@@ -6,6 +6,17 @@
   font-family: 'PW Game', 'Inter', 'Segoe UI', system-ui, Arial, sans-serif;
 }
 
+.warden-page > [data-w-body] {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+}
+
+.warden-page > [data-w-body] > * {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+
 .warden-footer {
   display: flex;
   align-items: center;
