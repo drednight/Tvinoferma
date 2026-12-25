@@ -35,7 +35,9 @@ import {
   pruneRosters,
   recordTransfer,
   limitsMap,
-  saveLimits
+  saveLimits,
+  availabilityMap,
+  saveAvailability
 } from './transferStore.js';
 import { scanRosters, runTransferBatch } from './transferRunner.js';
 import { getServerStatus, refreshServerStatus, onServerStatus } from '../servers/serverStatus.js';
@@ -113,7 +115,7 @@ export function openTransferDialog({ ids = [] } = {}) {
   let lastReports = []; // включает прошлые попытки текущего повтора
   let confirming = false;
   let confirmationAbort = null;
-  let force = false; // «обойти ограничения приложения»: запомненные ограничения по серверам не применяются (не запоминается между открытиями)
+  let force = false; // «обойти ограничения приложения»: запомненные ограничения по серверам и времени не применяются (не запоминается между открытиями)
 
   let offStatus = () => {};
   const dlg = openOverlay({
@@ -188,7 +190,7 @@ export function openTransferDialog({ ids = [] } = {}) {
     const n = r.shards.reduce((s, x) => s + x.chars.length, 0);
     const p =
       r.pending && !r.pending.stale
-        ? `к передаче: ${r.pending.items.length}${r.pending.chests ? `, сундуков: ${r.pending.chests}` : ''}`
+        ? `к передаче: ${r.pending.items.length}${r.pending.waiting?.length ? ` (позже: ${r.pending.waiting.length})` : ''}${r.pending.chests ? `, сундуков: ${r.pending.chests}` : ''}`
         : 'к передаче: обновите';
     return `${r.shards.length ? r.shards.map(s => s.name).join(', ') : 'нет персонажей'} · перс.: ${n} · ${p} · ${when(r.at)}`;
   }
@@ -321,7 +323,10 @@ export function openTransferDialog({ ids = [] } = {}) {
     planTransfer(selectedChars(), rosters, {
       shards: serverMap(),
       picks: picksOf(),
-      limits: ignoreLimits ? {} : limitsMap()
+      limits: ignoreLimits ? {} : limitsMap(),
+      availability: ignoreLimits ? {} : availabilityMap(new Date()),
+      now: Date.now(),
+      ignoreAvailability: ignoreLimits
     });
 
   const currentPlans = (options = {}) =>
@@ -329,7 +334,7 @@ export function openTransferDialog({ ids = [] } = {}) {
       const pending = rosters[p.char.id]?.pending;
       if (!pending || pending.stale || !verifiedItems.has(p.char.id))
         return p.run ? { ...p, run: false, status: 'selection_required' } : p;
-      const excluded = new Set((p.skipped || []).map(i => i.id));
+      const excluded = new Set([...(p.skipped || []), ...(p.waiting || [])].map(i => i.id).filter(Boolean));
       const choices = itemChoices.get(p.char.id);
       const itemSelection = pending.items.filter(i => !excluded.has(i.id) && choices?.has(i.id));
       return {
@@ -349,7 +354,7 @@ export function openTransferDialog({ ids = [] } = {}) {
       return '<div class="promo-muted">Отметьте браузеры (аккаунты сайта), с которых нужно передать предметы.</div>';
     const run = plans.filter(p => p.run).length;
     const skipped = plans.length - run;
-    return `${invalidItemChoices.size ? '<p class="promo-warn">Исправьте количество в «Что будет передано»: передача заблокирована.</p>' : ''}${force ? '<div class="promo-alert">⚠ Обход ограничений включён: приложение не пропускает акции, которые сайт ранее принимал только на другой сервер. Сайт может отклонить такие предметы предупреждением.</div>' : ''}
+    return `${invalidItemChoices.size ? '<p class="promo-warn">Исправьте количество в «Что будет передано»: передача заблокирована.</p>' : ''}${force ? '<div class="promo-alert">⚠ Обход ограничений включён: приложение не пропускает акции, которые сайт ранее принимал только на другой сервер или разрешит позже. Сайт может отклонить такие предметы предупреждением.</div>' : ''}
       <div class="sd-summary">
         <div class="sd-summary-line">Будет передано с аккаунтов: <b>${run}</b> из <b>${plans.length}</b>${skipped ? `. Пропущено: <b>${skipped}</b> — причины в блоке «Что будет передано».` : '.'}</div>
         <div class="promo-muted tr-notes">Передача необратима. Среднее время передачи в игру — около 30 минут. Передаются только выбранные наборы. Для выбора и свежей проверки откройте «Что будет передано».</div>
@@ -362,6 +367,14 @@ export function openTransferDialog({ ids = [] } = {}) {
       ? `<div class="promo-warn tr-limited">🔒 Не передаём — сайт принимает их только на другой сервер:
         <ul class="tr-items">${list.map(i => `<li class="tr-item-line">${siteItemIconHtml(i.image, i.name)}<span>${escapeHtml(i.name)}${i.qty > 1 ? ` <b>×${i.qty}</b>` : ''} <span class="promo-muted">— «${escapeHtml(i.source)}»: только на «${escapeHtml(i.server)}»</span></span></li>`).join('')}</ul></div>`
       : '';
+
+  /** Предметы акций, которые сайт разрешит передать только после указанного времени. */
+  const waitingHtml = list => {
+    if (!list?.length) return '';
+    const times = [...new Set(list.map(i => i.availableAfter).filter(Boolean))];
+    return `<div class="promo-warn tr-limited"><div>⏳ Доступно после ${escapeHtml(times.join(', ') || 'указанного времени')}:</div>
+      <ul class="tr-items">${list.map(i => `<li class="tr-item-line">${siteItemIconHtml(i.image, i.name)}<span>${escapeHtml(i.name)}${i.qty > 1 ? ` <b>×${i.qty}</b>` : ''} <span class="promo-muted">— доступно после ${escapeHtml(i.availableAfter || '')}${i.source ? ` · «${escapeHtml(i.source)}»` : ''}</span></span></li>`).join('')}</ul></div>`;
+  };
 
   function updateAll() {
     const count = dlg.body.querySelector('#tr-count');
@@ -453,40 +466,48 @@ export function openTransferDialog({ ids = [] } = {}) {
             '<div class="tr-preview-tools"><input class="input" type="search" data-item-search placeholder="Найти предмет" aria-label="Найти предмет"><button type="button" class="btn ghost small" data-items-clear>Снять всё</button><button type="button" class="btn ghost small" data-items-all>Поставить всё</button><span data-transfer-total role="status"></span></div><small class="promo-muted">Фильтр и поиск только скрывают строки, не изменяя выбор. Скрытые выбранные наборы тоже могут быть переданы, если выполнены остальные условия. «Максимум видимых» действует только на видимые строки персонажа; «Поставить всё» выбирает и скрытые строки.</small>' +
             notesHtml() +
             plans
-              .filter(
-                p =>
+              .filter(p => {
+                const pending = rosters[p.char.id]?.pending;
+                return (
                   freshIds.has(p.char.id) &&
-                  rosters[p.char.id]?.pending?.items?.length &&
-                  !rosters[p.char.id].pending.stale
-              )
+                  pending &&
+                  !pending.stale &&
+                  (pending.items?.length > 0 || p.waiting?.length > 0)
+                );
+              })
               .map(p => {
-                const items = rosters[p.char.id].pending.items;
-                if (!items.length) return '';
+                const items = rosters[p.char.id].pending.items || [];
+                const waiting = p.waiting || [];
+                if (!items.length && !waiting.length) return '';
                 const choices = itemChoices.get(p.char.id);
                 const groups = groupTransferItems(items);
                 groupsByChar.set(p.char.id, groups);
-                return `<section data-transfer-section><div class="tr-character-heading"><h4>${classIconHtml(p.char)} ${escapeHtml(p.char.nick)}</h4><button type="button" class="btn ghost small" data-char-max title="Выбрать максимальное число наборов в видимых строках этого персонажа">Максимум видимых</button></div>${p.run ? `<p>→ ${escapeHtml(p.serverName)} → ${escapeHtml(charLine(p.recipient))}${p.auto ? ' (единственный на сервере)' : ''}</p>` : skipLine(p)}${p.run ? limitedHtml(p.skipped) : ''}
-                  <div class="promo-scroll"><table class="promo-table tr-item-groups tr-item-grid ${groups.length >= 9 ? 'is-many' : groups.length >= 4 ? 'is-medium' : 'is-few'}"><thead><tr><th>Предмет</th><th>Доступно</th><th>Передать наборов</th></tr></thead><tbody>${groups
-                    .map((group, index) => {
-                      const count = group.items.filter(item => choices?.has(item.id)).length;
-                      const batches = new Map();
-                      for (const item of group.items) {
-                        const key = JSON.stringify([item.source || '', item.until || '']);
-                        const batch = batches.get(key) || { ...item, count: 0 };
-                        batch.count++;
-                        batches.set(key, batch);
-                      }
-                      const first = group.items.find(item => Number.isFinite(transferExpiry(item.until)));
-                      const expiry = first
-                        ? `Ближайший срок: ${escapeHtml(first.until)}`
-                        : 'Срок не указан / не распознан';
-                      const details =
-                        new Set(group.items.map(item => item.until || '')).size > 1
-                          ? `<details class="tr-packet-details"><summary>${expiry}</summary><ul>${[...batches.values()].map(batch => `<li>${batch.count * group.qty} шт. · ${escapeHtml(batch.source || 'Без категории')} · ${escapeHtml(batch.until || 'Без срока')}</li>`).join('')}</ul></details>`
-                          : `<small>${expiry}</small>`;
-                      return `<tr data-transfer-group-row data-filter-name="${nameIndex.get(group.name)}"><td>${siteItemIconHtml(group.image, group.name)}<b>${escapeHtml(group.name)}</b><small>В наборе ×${group.qty} штук</small>${details}</td><td>${setsLabel(group.items.length)}<small>${group.items.length * group.qty} шт. предмета</small></td><td><div class="tr-packet-count"><input class="input" type="number" min="0" max="${group.items.length}" step="1" value="${count}" data-transfer-char="${escapeHtml(p.char.id)}" data-item-group="${index}" aria-label="Передать наборов: ${escapeHtml(group.name)}"><button type="button" class="btn ghost small" data-group-max title="Выбрать все предметы этой позиции">Все</button></div><small data-selected-quantity>Выбрано: ${setsLabel(count)} (${count * group.qty} шт.)</small></td></tr>`;
-                    })
-                    .join('')}</tbody></table></div></section>`;
+                return `<section data-transfer-section><div class="tr-character-heading"><h4>${classIconHtml(p.char)} ${escapeHtml(p.char.nick)}</h4><button type="button" class="btn ghost small" data-char-max title="Выбрать максимальное число наборов в видимых строках этого персонажа">Максимум видимых</button></div>${p.run ? `<p>→ ${escapeHtml(p.serverName)} → ${escapeHtml(charLine(p.recipient))}${p.auto ? ' (единственный на сервере)' : ''}</p>` : skipLine(p)}${p.run ? limitedHtml(p.skipped) : ''}${waitingHtml(waiting)}
+                  ${
+                    groups.length
+                      ? `<div class="promo-scroll"><table class="promo-table tr-item-groups tr-item-grid ${groups.length >= 9 ? 'is-many' : groups.length >= 4 ? 'is-medium' : 'is-few'}"><thead><tr><th>Предмет</th><th>Доступно</th><th>Передать наборов</th></tr></thead><tbody>${groups
+                          .map((group, index) => {
+                            const count = group.items.filter(item => choices?.has(item.id)).length;
+                            const batches = new Map();
+                            for (const item of group.items) {
+                              const key = JSON.stringify([item.source || '', item.until || '']);
+                              const batch = batches.get(key) || { ...item, count: 0 };
+                              batch.count++;
+                              batches.set(key, batch);
+                            }
+                            const first = group.items.find(item => Number.isFinite(transferExpiry(item.until)));
+                            const expiry = first
+                              ? `Ближайший срок: ${escapeHtml(first.until)}`
+                              : 'Срок не указан / не распознан';
+                            const details =
+                              new Set(group.items.map(item => item.until || '')).size > 1
+                                ? `<details class="tr-packet-details"><summary>${expiry}</summary><ul>${[...batches.values()].map(batch => `<li>${batch.count * group.qty} шт. · ${escapeHtml(batch.source || 'Без категории')} · ${escapeHtml(batch.until || 'Без срока')}</li>`).join('')}</ul></details>`
+                                : `<small>${expiry}</small>`;
+                            return `<tr data-transfer-group-row data-filter-name="${nameIndex.get(group.name)}"><td>${siteItemIconHtml(group.image, group.name)}<b>${escapeHtml(group.name)}</b><small>В наборе ×${group.qty} штук</small>${details}</td><td>${setsLabel(group.items.length)}<small>${group.items.length * group.qty} шт. предмета</small></td><td><div class="tr-packet-count"><input class="input" type="number" min="0" max="${group.items.length}" step="1" value="${count}" data-transfer-char="${escapeHtml(p.char.id)}" data-item-group="${index}" aria-label="Передать наборов: ${escapeHtml(group.name)}"><button type="button" class="btn ghost small" data-group-max title="Выбрать все предметы этой позиции">Все</button></div><small data-selected-quantity>Выбрано: ${setsLabel(count)} (${count * group.qty} шт.)</small></td></tr>`;
+                          })
+                          .join('')}</tbody></table></div>`
+                      : ''
+                  }</section>`;
               })
               .join('') || '<p>Нет перечисленных предметов для передачи.</p>';
         const updateTotal = () => {
@@ -522,7 +543,9 @@ export function openTransferDialog({ ids = [] } = {}) {
               !row.textContent.toLocaleLowerCase('ru-RU').includes(query);
           });
           preview.body.querySelectorAll('[data-transfer-section]').forEach(section => {
-            section.hidden = !section.querySelector('[data-transfer-group-row]:not([hidden])');
+            section.hidden =
+              !section.querySelector('[data-transfer-group-row]:not([hidden])') &&
+              !section.querySelector('.tr-limited');
           });
         };
         updateTotal();
@@ -845,6 +868,7 @@ export function openTransferDialog({ ids = [] } = {}) {
           if (!dry && row.clicked) {
             recordTransfer(row);
             if (row.limit) saveLimits(row.limit); // сайт сказал, на какой сервер принимает эти акции — больше не отмечаем их на других
+            if (row.availability?.length) saveAvailability(row.availability);
             if (row.status === 'success' || row.status === 'partial') clearPending(row.charId);
           }
           if (alive()) updateRunning(row, done, all);
@@ -857,8 +881,8 @@ export function openTransferDialog({ ids = [] } = {}) {
     rosters = loadRosters();
     const s = summarize(rows);
     task.finish(
-      `${signal.cancelled ? 'Остановлено. ' : ''}${dry ? `Пробный запуск: готово к передаче ${s.dry}` : `Передано ${s.ok}${s.partial ? `, не всё ${s.partial}` : ''}${s.wrong ? `, не тот сервер ${s.wrong}` : ''}`}, не распознано ${s.unknown}, ошибок ${s.failed}, пропущено ${s.skipped}`,
-      s.failed || s.unknown || s.partial || s.wrong ? 'warn' : 'done'
+      `${signal.cancelled ? 'Остановлено. ' : ''}${dry ? `Пробный запуск: готово к передаче ${s.dry}` : `Передано ${s.ok}${s.partial ? `, не всё ${s.partial}` : ''}${s.wrong ? `, не тот сервер ${s.wrong}` : ''}`}${s.tooEarly ? `, доступно позже ${s.tooEarly}` : ''}, не распознано ${s.unknown}, ошибок ${s.failed}, пропущено ${s.skipped}`,
+      s.failed || s.unknown || s.partial || s.wrong || s.tooEarly ? 'warn' : 'done'
     );
     rows
       .filter(r => !['same_site', 'no_recipient', 'no_server', 'no_roster'].includes(r.status))
@@ -925,6 +949,7 @@ export function openTransferDialog({ ids = [] } = {}) {
             { icon: '✅', label: 'передано', value: s.ok, tone: 'ok' },
             { icon: '⚠️', label: 'передано не всё', value: s.partial, tone: 'warn' },
             { icon: '🚫', label: 'не тот сервер', value: s.wrong, tone: 'warn' },
+            { icon: '⏳', label: 'доступно позже', value: s.tooEarly, tone: 'warn' },
             { icon: '❓', label: 'не распознано', value: s.unknown, tone: 'warn' },
             { icon: '❌', label: 'ошибок', value: s.failed, tone: 'err' },
             { icon: '⏭', label: 'пропущено', value: s.skipped }
@@ -935,7 +960,7 @@ export function openTransferDialog({ ids = [] } = {}) {
     const s = summarize(lastRows);
     dlg.sub.textContent =
       `${stopped ? '⏹ Остановлено. ' : ''}${lastDry ? `Пробный запуск: готово к передаче ${s.dry} из ${s.total}.` : `Передано: ${s.ok} из ${s.total}${s.items ? ` (предметов: ${s.items})` : ''}.`}` +
-      `${s.partial ? ` Не всё: ${s.partial}.` : ''}${s.wrong ? ` Не тот сервер: ${s.wrong}.` : ''}${s.unknown ? ` Не распознано: ${s.unknown}.` : ''}${s.failed ? ` Ошибок: ${s.failed}.` : ''}${s.skipped ? ` Пропущено: ${s.skipped}.` : ''}`;
+      `${s.partial ? ` Не всё: ${s.partial}.` : ''}${s.wrong ? ` Не тот сервер: ${s.wrong}.` : ''}${s.tooEarly ? ` Доступно позже: ${s.tooEarly}.` : ''}${s.unknown ? ` Не распознано: ${s.unknown}.` : ''}${s.failed ? ` Ошибок: ${s.failed}.` : ''}${s.skipped ? ` Пропущено: ${s.skipped}.` : ''}`;
     const byId = new Map(lastRows.map(r => [r.charId, r]));
     const list = items =>
       `<ul class="tr-items">${itemTotals(items)
@@ -963,9 +988,19 @@ export function openTransferDialog({ ids = [] } = {}) {
             `<div class="tr-plan-item"><b>${classIconHtml(state.characters.find(c => c.id === r.charId) || {})} ${escapeHtml(r.nick)}</b>${limitedHtml(r.limited)}</div>`
         )
         .join('');
+    const sentIds = new Set(sent.map(r => r.charId));
+    const waitingResult = lastRows
+      .filter(r => r.waiting?.length && !sentIds.has(r.charId))
+      .map(
+        r =>
+          `<div class="tr-plan-item"><b>${classIconHtml(state.characters.find(c => c.id === r.charId) || {})} ${escapeHtml(r.nick)}${r.recipient ? ` → ${escapeHtml(r.recipient)}` : ''}</b>${waitingHtml(r.waiting)}</div>`
+      )
+      .join('');
     dlg.body.innerHTML = `${resultChips(s, lastDry)}
       ${sectionHtml('Результат по браузерам', { body: tableHtml(lastPlans, byId) })}
       ${sentHtml ? sectionHtml('Что ушло в игру', { body: sentHtml }) : ''}
+      ${waitingResult ? sectionHtml('Доступно позже', { body: waitingResult }) : ''}
+      ${s.tooEarly ? '<p class="promo-warn">⏳ «Доступно позже»: сайт разрешит передачу этих предметов после указанного времени. Приложение запомнило время и до его наступления не будет отмечать эти акции; после указанного времени ограничение снимется само.</p>' : ''}
       ${s.wrong ? '<p class="promo-warn">🚫 «Не тот сервер»: эти предметы сайт передаёт только на другой сервер (указан в строке результата). Приложение запомнило это и в следующий раз не будет их отмечать на других серверах — выберите в строке нужный сервер и запустите заново.</p>' : ''}
       ${s.unknown || s.partial ? '<p class="promo-warn">❓ «Не распознано» и «Передано не всё»: сверьте результат с «Историей передачи» на сайте. Автоматически эти аккаунты не повторяются, чтобы не отправить предметы дважды.</p>' : ''}
       ${!lastDry && s.ok ? '<p class="promo-muted">Предметы дойдут до персонажа примерно через 30 минут. Строки со статусом «В обработке» на сайте — это нормально.</p>' : ''}`;

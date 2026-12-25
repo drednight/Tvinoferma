@@ -884,6 +884,78 @@ it('selects 20 out of 21 real sets of 25, not fractional items, and preserves ex
   await wait(100);
 });
 
+it('акция с временем разблокировки показывается в «Что будет передано»', async () => {
+  const TEXT = '20:00 10.04.2099';
+  const AT = Date.UTC(2099, 3, 10, 17, 0);
+  const items = [
+    { id: 'wait', name: 'Закрытый подарок', qty: 1, source: 'Закрытая акция', availableAfter: TEXT, availableAt: AT },
+    { id: 'ok', name: 'Открытый метеорит', qty: 100, source: 'Открытая акция' }
+  ];
+  setRoster('a', rosterOf('77', { items }));
+  mocks.invoke.mockImplementation(async cmd =>
+    cmd === 'read_transfer_page' ? { status: 'ok', roster: rosterOf('a', { items }) } : { charId: 'a' }
+  );
+  openTransferDialog({ ids: ['a'] });
+  pickRow('a', '3');
+  pick('[data-pick="a"]', K(3, 2));
+  $('#tr-plan-btn').click();
+  await vi.waitFor(() => expect($('.tr-preview-dialog .tf-dialog-body').textContent).not.toContain('Читаю сайт…'));
+  const body = $('.tr-preview-dialog .tf-dialog-body').textContent;
+  expect(body).toContain('Доступно после 20:00 10.04.2099');
+  expect(body).toContain('Закрытый подарок');
+  expect(body).toContain('Открытый метеорит');
+  $('.tr-preview-dialog .tf-close').click();
+});
+
+it('предупреждение с временем разблокировки: «Доступно позже» в итоге и журнале', async () => {
+  const TEXT = '20:00 10.04.2099';
+  const AT = Date.UTC(2099, 3, 10, 17, 0);
+  const SRC = 'Закрытая акция';
+  const items = [{ id: '1', name: 'Метеорит', qty: 100, source: SRC }];
+  preload();
+  setRoster('a', rosterOf('77', { items }));
+  mocks.invoke.mockImplementation(async (cmd, a) =>
+    cmd === 'read_transfer_page'
+      ? { status: 'ok', roster: rosterOf(a.charId, { items }) }
+      : {
+          charId: a.charId,
+          status: 'submitted',
+          clicked: true,
+          count: 1,
+          items: [{ name: 'Метеорит', qty: 100, source: SRC }],
+          history: [
+            {
+              name: 'Старый',
+              qty: 1,
+              char: 'Первый',
+              server: 'Фенрир',
+              status: 'В обработке',
+              at: '2020-01-01 00:00:00'
+            }
+          ],
+          warning: {
+            message: `награды можно будет перевести после ${TEXT}`,
+            onlyServer: '',
+            availableAfter: TEXT,
+            availableAt: AT
+          }
+        }
+  );
+  openTransferDialog({ ids: ['a'] });
+  pickRow('a', '3');
+  pick('[data-pick="a"]', K(3, 1));
+  await confirmTransfer();
+  await wait(400);
+  expect($('.tf-dialog-sub').textContent).toContain('Доступно позже');
+  expect(document.body.textContent).toContain('Доступно после 20:00 10.04.2099');
+  const { loadAvailability } = await import('../js/modules/automation/transferStore.js');
+  expect(Object.keys(loadAvailability())).toHaveLength(1);
+  const log = loadTransferLog();
+  expect(log[0].status).toBe('too_early');
+  renderTransferLog();
+  expect(document.body.textContent).toContain('Доступно позже');
+});
+
 it('an explicit override in the confirmation can run an otherwise restricted selection; it is not remembered', async () => {
   const { saveLimits, loadLimits } = await import('../js/modules/automation/transferStore.js');
   preload();

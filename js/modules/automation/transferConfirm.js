@@ -1,6 +1,6 @@
 import { openOverlay } from '../marathons/overlay.js';
 import { confirmModal } from '../../core/ui.js';
-import { loadLimits, clearLimits } from './transferStore.js';
+import { loadLimits, clearLimits, loadAvailability, clearAvailability } from './transferStore.js';
 
 // The acknowledgement is per launch, never a remembered checkbox in the sidebar.
 export function confirmTransfer({ parent, plansFor, signal }) {
@@ -24,7 +24,7 @@ export function confirmTransfer({ parent, plansFor, signal }) {
     dlg.el.querySelector('.modal-container').classList.add('tr-confirm-dialog');
     dlg.body.innerHTML = `<div class="tr-confirm-controls">
       <label class="tr-ack"><input type="checkbox" id="tr-ack"><span>⚠ Понимаю, что передача необратима: предметы уйдут в игру и вернуть их нельзя.</span></label>
-      <label class="tr-force"><input type="checkbox" id="tr-force"><span><b>Обойти ограничения приложения</b> и попытаться передать выбранные предметы на указанных персонажей: запомненные ограничения («только на другой сервер») не применяются. Ограничения самого сайта (например, «награды можно перевести после 20:00…») это не отменяет: сайт может отклонить передачу.</span></label>
+      <label class="tr-force"><input type="checkbox" id="tr-force"><span><b>Обойти ограничения приложения</b> и попытаться передать выбранные предметы на указанных персонажей: запомненные ограничения («только на другой сервер» и «доступно после…») не применяются. Ограничения самого сайта (например, «награды можно перевести после 20:00…») это не отменяет: сайт может отклонить передачу.</span></label>
       <button type="button" class="btn ghost small" id="tr-forget"></button>
       <p data-confirm-summary role="status"></p></div>`;
     dlg.foot.innerHTML =
@@ -36,7 +36,7 @@ export function confirmTransfer({ parent, plansFor, signal }) {
         `Аккаунтов: ${plans.length}. Наборов: ${items.length}. Перед отправкой сайт проверяется заново.`;
       dlg.foot.querySelector('[data-confirm-transfer]').disabled =
         !dlg.body.querySelector('#tr-ack').checked || !items.length;
-      const n = Object.keys(loadLimits()).length;
+      const n = Object.keys(loadLimits()).length + Object.keys(loadAvailability()).length;
       const forget = dlg.body.querySelector('#tr-forget');
       forget.textContent = n ? `🧹 Забыть запомненные ограничения (${n})` : '🧹 Запомненных ограничений нет';
       forget.disabled = !n;
@@ -46,12 +46,14 @@ export function confirmTransfer({ parent, plansFor, signal }) {
       if (
         await confirmModal({
           title: 'Забыть запомненные ограничения?',
-          text: 'Это очистит только запомненные отказы по серверам. Ограничения сайта сохранятся; приложение запомнит новые отказы заново.',
+          text: 'Это очистит запомненные отказы по серверам и времени разблокировки. Ограничения сайта сохранятся; приложение запомнит новые отказы заново.',
           okText: 'Забыть',
           danger: true
         })
-      )
+      ) {
         clearLimits();
+        clearAvailability();
+      }
       if (dlg.el.isConnected) update();
     };
     dlg.foot.querySelector('[data-confirm-cancel]').onclick = () => dlg.close();

@@ -146,6 +146,7 @@
     "transfer.historyDate": ["^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}$"],
     "transfer.historyPromo": ["^\\((.*)\\)$"],
     "transfer.onlyServer": ["только на сервер\\s*[«\"“]([^»\"”]+)[»\"”]"],
+    "transfer.availableAfter": ["[Пп]осле\\s+(\\d{1,2}):(\\d{2})\\s+(\\d{1,2})\\.(\\d{1,2})\\.(\\d{4})"],
     "caravan.cartId": ["[?&]cart_id=(\\d+)"],
     "shop.available": ["Доступно(?:\\s+Вам)?\\s*:?\\s*(\\d+)"],
     "shop.availableMax": ["Доступно(?:\\s+Вам)?\\s*:?\\s*\\d+\\s+из\\s+(\\d+)"],

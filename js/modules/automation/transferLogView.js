@@ -28,6 +28,7 @@ export function detailsHtml(e) {
     ${e.done?.length ? `<div class="promo-log-h">✅ Передано — есть в истории сайта (${e.done.length})</div><ul class="promo-log-list">${e.done.map(i => logItem(i)).join('')}</ul>` : ''}
     ${e.missing?.length ? `<div class="promo-log-h">⚠ Не передано (${e.missing.length})</div><ul class="promo-log-list">${e.missing.map(i => logItem(i, i.source ? ` — «${escapeHtml(i.source)}»` : '')).join('')}</ul>` : ''}
     ${e.limited?.length ? `<div class="promo-log-h">🔒 Не отмечались — сайт принимает только на другой сервер (${e.limited.length})</div><ul class="promo-log-list">${e.limited.map(i => logItem(i, ` — «${escapeHtml(i.source)}»: только на «${escapeHtml(i.server)}»`)).join('')}</ul>` : ''}
+    ${e.waiting?.length ? `<div class="promo-log-h">⏳ Доступно позже (${e.waiting.length})</div><ul class="promo-log-list">${e.waiting.map(i => logItem(i, i.availableAfter ? ` — доступно после ${escapeHtml(i.availableAfter)}` : '')).join('')}</ul>` : ''}
     <div class="promo-log-h">Предметы (${e.count || itemsCount(e)})</div>
     ${e.items?.length ? `<ul class="promo-log-list">${e.items.map(i => logItem(i)).join('')}</ul>` : '<div class="muted">Список предметов не записан.</div>'}
     ${e.status === 'success' ? '' : '<p class="promo-warn">Сверьте с «Историей передачи» на сайте: приложение само ничего не повторяет, чтобы не отправить предметы дважды.</p>'}`;

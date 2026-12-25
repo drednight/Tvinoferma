@@ -1,8 +1,9 @@
 // Передача предметов в игру на странице /promo_items.php (Issue #26). Режим задаёт Rust: window.__TF_XFER = { mode, ... }.
 // Настоящие страницы: tests/fixtures/site-promoitems*.html. Страница сама подставляет в список серверов и персонажей
 // данные из переменной `shards` (promo_items.js), а «Передать» отправляет форму `.js-transfer-form` (POST).
-//   scan   — только чтение: что ждёт передачи (предметы, сундуки) и на какие серверы и к каким персонажам можно передать.
-//            Ответ: { state: 'scan', siteId, accountName, shards, items, chests, locked, empty }.
+//   scan   — только чтение: что ждёт передачи (предметы, сундуки, строки с временем разблокировки) и на какие серверы и
+//            к каким персонажам можно передать.
+//            Ответ: { state: 'scan', siteId, accountName, shards, items, waiting, chests, locked, empty }.
 //   fill   — НИЧЕГО НЕ ОТПРАВЛЯЕТ: выбирает сервер и персонажа в списках сайта и отмечает ВСЕ предметы (лимит сайта в 6 штук
 //            проверяется только при клике по галочке, поэтому программная отметка его не включает). Предметы акций из
 //            `skipSources` (их сайт принимает только на другой сервер) не отмечаются.
@@ -14,7 +15,8 @@
 //   result — только чтение: страница «История передачи» (?do=history). Ответ: { state: 'history', rows } — строки самой
 //            новой передачи; решение «успех или нет» принимает приложение (transferCore.js), сверяя их с отправленным.
 //            Если вместо истории сайт показал страницу «Предупреждение» (например, «данные предметы можно перевести только
-//            на сервер «Мицар»»), ответ: { state: 'warning', message, onlyServer }.
+//            на сервер «Мицар»» или «награды можно будет перевести после 20:00 10.04.2026»), ответ:
+//            { state: 'warning', message, onlyServer, availableAfter, availableAt }.
 // Ответ: #TF_XFER_V1_<json> = { data, error }. Все тексты и селекторы: selectors.json (transfer.*).
 (function () {
   // A visible manual window survives Stop. Its delayed confirmation must not,
@@ -65,6 +67,37 @@
     }
     return '';
   }
+  // «Награды можно будет перевести после 20:00 10.04.2026» → { text, at } (время московское, UTC+3)
+  function parseAvailable(text) {
+    var m = TF.match('transfer.availableAfter', text);
+    if (!m) return null;
+    var hh = Number(m[1]), mm = Number(m[2]), dd = Number(m[3]), mo = Number(m[4]), yy = Number(m[5]);
+    if (!(hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59 && dd >= 1 && dd <= 31 && mo >= 1 && mo <= 12 && yy >= 2000 && yy <= 9999)) return null;
+    var at = Date.UTC(yy, mo - 1, dd, hh - 3, mm);
+    var check = new Date(at + 3 * 3600000);
+    if (check.getUTCFullYear() !== yy || check.getUTCMonth() !== mo - 1 || check.getUTCDate() !== dd || check.getUTCHours() !== hh || check.getUTCMinutes() !== mm) return null;
+    var label = (hh < 10 ? '0' : '') + hh + ':' + (mm < 10 ? '0' : '') + mm + ' ' + (dd < 10 ? '0' : '') + dd + '.' + (mo < 10 ? '0' : '') + mo + '.' + yy;
+    return { text: label, at: at };
+  }
+  // Время разблокировки может стоять в строке, в её описании или в заголовке/описании акции над таблицей.
+  function availabilityOf(row, block) {
+    var texts = [textOf(block), textOf(row)];
+    var box = row.closest('.promo_container') || row.parentElement;
+    var heads = TF.qa('transfer.promoHead');
+    for (var n = box && box.previousElementSibling; n; n = n.previousElementSibling) {
+      if (heads.indexOf(n) !== -1) {
+        var h = TF.q('transfer.promoTitle', n);
+        if (h) texts.push(textOf(h));
+        texts.push(textOf(n));
+        break;
+      }
+    }
+    for (var i = 0; i < texts.length; i++) {
+      var found = parseAvailable(texts[i]);
+      if (found) return found;
+    }
+    return null;
+  }
   // «Тайная пилюля: Покой  x2(до 21:01 29.03.2027)» → { name, qty, until }
   function parseLabel(label) {
     var clone = label.cloneNode(true);
@@ -77,7 +110,7 @@
   }
   // Предметы страницы: те, что можно передать (есть галочка), сундуки (их выбирают на сайте) и строки без галочки
   function readItems() {
-    var out = { items: [], chests: 0, locked: 0 };
+    var out = { items: [], waiting: [], chests: 0, locked: 0 };
     TF.qa('transfer.row').forEach(function (row) {
       if (TF.q('transfer.chest', row)) { out.chests++; return; }
       var block = TF.q('transfer.itemBlock', row);
@@ -85,12 +118,23 @@
       var label = TF.q('transfer.label', block);
       var box = TF.q('transfer.checkbox', block);
       if (!label) return;
-      if (!box || box.disabled) { out.locked++; return; }
       var info = parseLabel(label);
+      var source = sourceOf(row);
+      var avail = availabilityOf(row, block);
       var image = block.querySelector('img[src]');
       var imageUrl = '';
       try { imageUrl = image && String(image.getAttribute('src') || '').trim() ? new URL(image.getAttribute('src'), location.href).href : ''; } catch (_) {}
-      var item = { id: String(box.value), name: info.name, qty: info.qty, until: info.until, source: sourceOf(row) };
+      if (!box || box.disabled) {
+        out.locked++;
+        if (avail) {
+          var blocked = { name: info.name, qty: info.qty, until: info.until, source: source, availableAfter: avail.text, availableAt: avail.at };
+          if (imageUrl) blocked.image = imageUrl;
+          out.waiting.push(blocked);
+        }
+        return;
+      }
+      var item = { id: String(box.value), name: info.name, qty: info.qty, until: info.until, source: source };
+      if (avail) { item.availableAfter = avail.text; item.availableAt = avail.at; }
       if (imageUrl) item.image = imageUrl;
       out.items.push(item);
     });
@@ -210,7 +254,10 @@
         var message = wbox ? textOf(wbox).substring(0, 240) : '';
         if (message) {
           var only = TF.match('transfer.onlyServer', message);
-          report({ state: 'warning', message: message, onlyServer: only ? squash(only[1]).substring(0, 40) : '' }, null);
+          var avail = parseAvailable(message);
+          var warning = { state: 'warning', message: message, onlyServer: only ? squash(only[1]).substring(0, 40) : '' };
+          if (avail) { warning.availableAfter = avail.text; warning.availableAt = avail.at; }
+          report(warning, null);
           return;
         }
       }
@@ -235,7 +282,7 @@
         TF.has(textOf(content), 'transfer.emptyText');
       if (emptyCart && (mode === 'scan' || mode === 'fill')) {
         if (mode === 'scan') {
-          report({ state: 'scan', siteId: siteId(), accountName: '', shards: [], items: [], chests: 0, locked: 0, empty: true }, null);
+          report({ state: 'scan', siteId: siteId(), accountName: '', shards: [], items: [], waiting: [], chests: 0, locked: 0, empty: true }, null);
         } else {
           report(null, 'no_items');
         }
@@ -250,7 +297,7 @@
       var acc = TF.q('transfer.accountName');
       report({
         state: 'scan', siteId: siteId(), accountName: acc ? textOf(acc).substring(0, 60) : '',
-        shards: shards, items: read.items, chests: read.chests, locked: read.locked, empty: false
+        shards: shards, items: read.items, waiting: read.waiting, chests: read.chests, locked: read.locked, empty: false
       }, null);
       return;
     }

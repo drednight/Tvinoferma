@@ -19,6 +19,8 @@ import {
   statusInfo,
   compareItems,
   splitByLimits,
+  splitByAvailability,
+  waitingItems,
   normKey,
   charTitle
 } from '../js/modules/automation/transferCore.js';
@@ -39,6 +41,10 @@ import {
   limitsMap,
   saveLimits,
   clearLimits,
+  loadAvailability,
+  availabilityMap,
+  saveAvailability,
+  clearAvailability,
   reconcileRoster
 } from '../js/modules/automation/transferStore.js';
 
@@ -96,7 +102,7 @@ describe('список серверов и получатель', () => {
     );
     expect(r.shards.map(s => s.name)).toEqual(['Девятый', 'Мицар', 'Фенрир']);
     expect(r.shards[0].chars).toEqual([]);
-    expect(r.pending).toEqual({ items: expect.any(Array), chests: 2, locked: 1 });
+    expect(r.pending).toEqual({ items: expect.any(Array), waiting: [], chests: 2, locked: 1 });
     expect(r.pending.items).toHaveLength(2);
     expect(r.siteId).toBe('77');
     expect(normalizeRoster(null).shards).toEqual([]);
@@ -857,6 +863,200 @@ describe('акции, привязанные к серверу', () => {
         warning: 'только на сервер «Мицар»'
       });
     });
+  });
+});
+
+describe('акции, доступные после времени (too_early)', () => {
+  const SRC = 'Награды после даты';
+  const TEXT = '20:00 10.10.2026'; // 17:00 UTC, Москва UTC+3
+  const AT = Date.UTC(2026, 9, 10, 17, 0);
+  const BEFORE = new Date(AT - 3600000);
+  const AFTER = new Date(AT + 3600000);
+  const waitingItem = { name: 'Метеорит', qty: 100, source: SRC, availableAfter: TEXT, availableAt: AT };
+  const normalItem = { name: 'Печенье', qty: 5, source: 'Другая акция' };
+
+  it('normalizeRoster сохраняет waiting и время предмета; setRoster запоминает акцию до её времени', () => {
+    const r = normalizeRoster(
+      scan({
+        items: [
+          { id: '1', ...waitingItem },
+          { id: '2', ...normalItem }
+        ],
+        waiting: [{ ...waitingItem }]
+      }),
+      BEFORE
+    );
+    expect(r.pending.items[0]).toMatchObject({ availableAfter: TEXT, availableAt: AT });
+    expect(r.pending.items[1].availableAfter).toBeUndefined();
+    expect(r.pending.waiting).toHaveLength(1);
+    expect(r.pending.waiting[0]).toMatchObject({ name: 'Метеорит', availableAfter: TEXT, availableAt: AT });
+    setRoster('a', { ...scan({ items: [{ id: '1', ...waitingItem }] }) }, BEFORE);
+    expect(loadAvailability(BEFORE)[normKey(SRC)]).toMatchObject({ source: SRC, availableAfter: TEXT });
+    expect(availabilityMap(AFTER)).toEqual({});
+    expect(loadAvailability(AFTER)).toEqual({});
+    clearAvailability();
+    expect(loadAvailability(BEFORE)).toEqual({});
+  });
+
+  it('splitByAvailability и waitingItems: до времени ждут, после — доступны; мусор не ломает', () => {
+    const plain = [
+      { id: '1', name: 'Метеорит', qty: 100, source: SRC },
+      { id: '2', ...normalItem }
+    ];
+    expect(splitByAvailability(plain, {}, BEFORE.getTime())).toEqual({ keep: plain, waiting: [] });
+    const av = { [normKey(SRC)]: { source: SRC, availableAfter: TEXT, availableAt: AT } };
+    const before = splitByAvailability(plain, av, BEFORE.getTime());
+    expect(before.keep.map(i => i.id)).toEqual(['2']);
+    expect(before.waiting.map(i => i.id)).toEqual(['1']);
+    const items = [
+      { id: '1', ...waitingItem },
+      { id: '2', ...normalItem }
+    ];
+    expect(splitByAvailability(items, {}, BEFORE.getTime()).waiting.map(i => i.id)).toEqual(['1']);
+    expect(splitByAvailability(items, av, AFTER.getTime()).keep).toHaveLength(2);
+    expect(waitingItems([waitingItem, { ...waitingItem, availableAt: AT - 7200000 }], BEFORE.getTime())).toHaveLength(
+      1
+    );
+    expect(waitingItems([{ ...waitingItem, availableAt: AT - 7200000 }], BEFORE.getTime())).toEqual([]);
+    expect(waitingItems(null, BEFORE.getTime())).toEqual([]);
+  });
+
+  it('planTransfer: недоступную акцию не отмечает и показывает время; обход игнорирует ограничение', () => {
+    const roster = normalizeRoster(
+      scan({
+        items: [
+          { id: '1', ...waitingItem },
+          { id: '2', ...normalItem }
+        ]
+      }),
+      BEFORE
+    );
+    const chars = [{ id: 'a', nick: 'А' }];
+    const av = availabilityMap(BEFORE);
+    const p = planTransfer(
+      chars,
+      { a: roster },
+      {
+        shards: { a: '3' },
+        picks: { a: { 3: K(3, 2) } },
+        availability: av,
+        now: BEFORE.getTime()
+      }
+    )[0];
+    expect(p).toMatchObject({ run: true, pendingCount: 1, skipSources: [normKey(SRC)] });
+    expect(p.waiting.map(i => i.name)).toEqual(['Метеорит']);
+    expect(p.skipped).toEqual([]);
+    const forced = planTransfer(
+      chars,
+      { a: roster },
+      {
+        shards: { a: '3' },
+        picks: { a: { 3: K(3, 2) } },
+        availability: av,
+        now: BEFORE.getTime(),
+        ignoreAvailability: true
+      }
+    )[0];
+    expect(forced).toMatchObject({ run: true, pendingCount: 2, waiting: [] });
+    expect(forced.skipSources).toEqual([]);
+    // после времени ограничение снимается само
+    expect(
+      planTransfer(
+        chars,
+        { a: roster },
+        {
+          shards: { a: '3' },
+          picks: { a: { 3: K(3, 2) } },
+          availability: availabilityMap(AFTER),
+          now: AFTER.getTime()
+        }
+      )[0]
+    ).toMatchObject({ run: true, pendingCount: 2, waiting: [] });
+  });
+
+  it('planTransfer: если доступна только будущая акция — too_early с понятной причиной', () => {
+    const roster = normalizeRoster(scan({ items: [{ id: '1', ...waitingItem }], waiting: [waitingItem] }), BEFORE);
+    const p = planTransfer(
+      [{ id: 'a', nick: 'А' }],
+      { a: roster },
+      {
+        shards: { a: '3' },
+        picks: { a: { 3: K(3, 2) } },
+        now: BEFORE.getTime()
+      }
+    )[0];
+    expect(p).toMatchObject({ run: false, status: 'too_early', detail: `после ${TEXT}` });
+    expect(p.waiting).toHaveLength(1);
+    const row = plainRow(p, p.status, p.detail);
+    expect(row.waiting).toHaveLength(1);
+    expect(summarize([row])).toMatchObject({ tooEarly: 1, skipped: 0 });
+    expect(statusInfo('too_early').icon).toBe('⏳');
+  });
+
+  it('rowFromPayload: предупреждение с датой → too_early, а не unknown; журнал сохраняет waiting', () => {
+    const plan = {
+      char: { id: 'a', nick: 'А' },
+      shardId: '3',
+      serverName: 'Фенрир',
+      recipient: { key: K(3, 2), name: '#Тест' },
+      run: true,
+      waiting: []
+    };
+    const warning = {
+      message: `Уважаемый пользователь, награды можно будет перевести после ${TEXT}`,
+      onlyServer: '',
+      availableAfter: TEXT,
+      availableAt: AT
+    };
+    const payload = {
+      charId: 'a',
+      status: 'submitted',
+      clicked: true,
+      count: 1,
+      items: [{ name: 'Метеорит', qty: 100, source: SRC }],
+      history: [hist({ at: '2026-09-15 20:15:56' })],
+      warning
+    };
+    const r = rowFromPayload(plan, payload, null, BEFORE);
+    expect(r).toMatchObject({
+      status: 'too_early',
+      clicked: true,
+      detail: `доступно после ${TEXT}`,
+      availableAfter: TEXT,
+      availableAt: AT
+    });
+    expect(r.waiting[0]).toMatchObject({ name: 'Метеорит', availableAfter: TEXT });
+    expect(r.availability).toEqual([{ source: SRC, availableAfter: TEXT, availableAt: AT }]);
+    expect(summarize([r])).toMatchObject({ tooEarly: 1, unknown: 0 });
+    expect(isRerunnable(r)).toBe(false);
+    const entry = recordTransfer(r);
+    expect(entry.status).toBe('too_early');
+    expect(entry.waiting[0]).toMatchObject({ name: 'Метеорит', availableAfter: TEXT });
+    // история после предупреждения не прочиталась: всё равно too_early по известной дате
+    const unknown = rowFromPayload(
+      plan,
+      { charId: 'a', status: 'unknown', clicked: true, count: 1, items: payload.items, warning },
+      null,
+      BEFORE
+    );
+    expect(unknown.status).toBe('too_early');
+  });
+
+  it('хранилище времени: мусор не ломает, после времени запись исчезает', () => {
+    window.localStorage.setItem('tf_transfer_availability_v1', '[1,2]');
+    expect(loadAvailability(BEFORE)).toEqual({});
+    window.localStorage.setItem(
+      'tf_transfer_availability_v1',
+      JSON.stringify({ a: { source: 'x', availableAfter: '20:00 10.10.2026', availableAt: AT } })
+    );
+    expect(availabilityMap(BEFORE)).toHaveProperty('a');
+    expect(availabilityMap(AFTER)).toEqual({});
+    saveAvailability([{ source: SRC, availableAfter: TEXT, availableAt: AT }], BEFORE);
+    expect(availabilityMap(BEFORE)[normKey(SRC)]).toMatchObject({ availableAfter: TEXT, availableAt: AT });
+    saveAvailability([{ source: SRC, availableAfter: TEXT, availableAt: AT }], AFTER);
+    expect(loadAvailability(AFTER)).toEqual({});
+    clearAvailability();
+    expect(loadAvailability(BEFORE)).toEqual({});
   });
 });
 

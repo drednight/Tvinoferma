@@ -42,6 +42,7 @@ export const STATUS_INFO = {
     level: 'warn'
   },
   wrong_server: { icon: '🚫', label: 'Сайт не принял предметы: они передаются только на другой сервер', level: 'warn' },
+  too_early: { icon: '⏳', label: 'Доступно позже', level: 'info' },
   unknown: { icon: '❓', label: 'Результат не распознан — проверьте историю на сайте', level: 'warn' },
   error: { icon: '❌', label: 'Ошибка', level: 'error' },
   cancelled: { icon: '⏹', label: 'Остановлено кнопкой «Стоп» — не передавалось', level: 'info' },
@@ -49,7 +50,8 @@ export const STATUS_INFO = {
 };
 export const statusInfo = status => STATUS_INFO[status] || STATUS_INFO.error;
 export const rowLabel = row =>
-  row?.detail && ['not_run', 'partial', 'unknown', 'success', 'wrong_server', 'only_other_server'].includes(row.status)
+  row?.detail &&
+  ['not_run', 'partial', 'unknown', 'success', 'wrong_server', 'only_other_server', 'too_early'].includes(row.status)
     ? `${statusInfo(row.status).label}: ${row.detail}`
     : statusInfo(row?.status).label;
 
@@ -87,22 +89,33 @@ export function normalizeRoster(data, now = new Date()) {
         }))
     }))
     .sort(byName);
-  const items = (Array.isArray(data?.items) ? data.items : [])
-    .filter(i => i && squash(i.name))
-    .map(i => ({
-      id: String(i.id ?? ''),
+  const normalizePendingItem = (i, withId = true) => {
+    const availableAt = Number(i.availableAt);
+    const availableAfter = squash(i.availableAfter).slice(0, 30);
+    const image = siteItemImage(i.image);
+    return {
+      ...(withId ? { id: String(i.id ?? '') } : {}),
       name: squash(i.name).slice(0, 120),
       qty: Number(i.qty) > 0 ? Number(i.qty) : 1,
       until: squash(i.until).slice(0, 30),
       source: squash(i.source).slice(0, 120),
-      ...(siteItemImage(i.image) ? { image: siteItemImage(i.image) } : {})
-    }));
+      ...(image ? { image } : {}),
+      ...(Number.isFinite(availableAt) && availableAt > 0 && availableAfter ? { availableAfter, availableAt } : {})
+    };
+  };
+  const items = (Array.isArray(data?.items) ? data.items : [])
+    .filter(i => i && squash(i.name))
+    .map(i => normalizePendingItem(i, true));
+  const waiting = (Array.isArray(data?.waiting) ? data.waiting : [])
+    .filter(i => i && squash(i.name))
+    .map(i => normalizePendingItem(i, false))
+    .filter(i => i.availableAfter && i.availableAt > 0);
   return {
     at: now.toISOString(),
     siteId: String(data?.siteId ?? '').slice(0, 40),
     accountName: squash(data?.accountName).slice(0, 60),
     shards,
-    pending: { items, chests: Number(data?.chests) || 0, locked: Number(data?.locked) || 0 }
+    pending: { items, waiting, chests: Number(data?.chests) || 0, locked: Number(data?.locked) || 0 }
   };
 }
 
@@ -231,6 +244,48 @@ export function splitByLimits(pendingItems, limits, serverName) {
   return { keep, skipped };
 }
 
+/** Время разблокировки предмета: из самого предмета или из запомненной акции. */
+const itemAvailability = (item, availability, now) => {
+  const stored = item?.source ? availability?.[normKey(item.source)] : null;
+  const availableAt = Number(item?.availableAt || stored?.availableAt) || 0;
+  const availableAfter = squash(item?.availableAfter || stored?.availableAfter);
+  return availableAt > now && availableAfter ? { availableAfter: availableAfter.slice(0, 30), availableAt } : null;
+};
+
+/** Предметы акции, которые сайт разрешит передать только после времени разблокировки. */
+export function splitByAvailability(pendingItems, availability = {}, now = Date.now()) {
+  const keep = [];
+  const waiting = [];
+  (pendingItems || []).forEach(i => {
+    const av = itemAvailability(i, availability, now);
+    if (av) waiting.push({ ...i, ...av });
+    else keep.push(i);
+  });
+  return { keep, waiting };
+}
+
+/** Строки без галочки с распознанным временем разблокировки (после времени ограничение снимается само). */
+export function waitingItems(waiting, now = Date.now()) {
+  return (Array.isArray(waiting) ? waiting : [])
+    .filter(i => i && squash(i.name) && i.availableAfter && Number(i.availableAt) > now)
+    .map(i => ({ ...i, availableAt: Number(i.availableAt), availableAfter: squash(i.availableAfter).slice(0, 30) }));
+}
+
+const availabilityText = list => {
+  const labels = [...new Set(list.map(i => i.availableAfter).filter(Boolean))];
+  return labels.length ? `после ${labels.join(', ')}` : '';
+};
+
+const uniqueWaiting = list => {
+  const seen = new Set();
+  return list.filter(i => {
+    const key = `${normKey(i.source)}|${normKey(i.name)}|${qtyOf(i)}|${i.availableAt || ''}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+};
+
 /** Полный список «Название ×N; …». `max` нужен только там, где места мало (по умолчанию показывается всё). */
 export const totalsText = (items, max = Infinity) => {
   const t = itemTotals(items);
@@ -243,10 +298,22 @@ export const totalsText = (items, max = Infinity) => {
  * общие, поэтому запускается только первый из них, остальные получают `same_site`.
  * @param {Array<{id:string,nick:string}>} chars выбранные браузеры
  * @param {Record<string, object>} rosters сохранённые списки
- * @param {{ shards?: Record<string,string>, shardId?: string, picks?: Record<string, Record<string,string>>, limits?: Record<string,string> }} opts shards — сервер каждого браузера; picks — выбранные получатели по браузеру и серверу; limits — акции, которые сайт принимает только на один сервер (ключ `normKey(акция)` → сервер)
- * @returns {Array<{ char: object, run: boolean, status?: string, detail?: string, shardId: string, serverName: string, recipient?: object, auto?: boolean, pendingCount: number|null }>}
+ * @param {{ shards?: Record<string,string>, shardId?: string, picks?: Record<string, Record<string,string>>, limits?: Record<string,string>, availability?: Record<string,{availableAfter:string,availableAt:number}>, now?: number, ignoreAvailability?: boolean }} opts shards — сервер каждого браузера; picks — выбранные получатели по браузеру и серверу; limits — акции, которые сайт принимает только на один сервер (ключ `normKey(акция)` → сервер); availability — акции с временем разблокировки; ignoreAvailability — обойти ограничения приложения (заблокированные строки сайта всё равно не трогаются)
+ * @returns {Array<{ char: object, run: boolean, status?: string, detail?: string, shardId: string, serverName: string, recipient?: object, auto?: boolean, pendingCount: number|null, waiting: object[] }>}
  */
-export function planTransfer(chars, rosters, { shards = {}, shardId = '', picks = {}, limits = {} }) {
+export function planTransfer(
+  chars,
+  rosters,
+  {
+    shards = {},
+    shardId = '',
+    picks = {},
+    limits = {},
+    availability = {},
+    now = Date.now(),
+    ignoreAvailability = false
+  } = {}
+) {
   const seenSite = new Map();
   return chars.map(char => {
     const roster = rosters?.[char.id];
@@ -255,21 +322,43 @@ export function planTransfer(chars, rosters, { shards = {}, shardId = '', picks 
     const serverName = (roster?.shards || []).find(s => s.id === sid)?.name || '';
     // Сколько ждёт передачи — по сохранённому списку (может устареть); окончательно это выяснится на странице сайта
     const known = roster?.pending && !roster.pending.stale;
+    const lockedWaiting = known && !ignoreAvailability ? waitingItems(roster.pending.waiting, now) : [];
     const base = { char, shardId: sid, serverName, pendingCount: known ? roster.pending.items.length : null };
     // Передавать нечего (проверено на сайте: подарков нет) — персонаж сразу пропускаем.
     // Серверы и персонажи при этом остаются в сохранённом списке: знание о них не устаревает.
-    if (known && !roster.pending.items.length) return { ...base, run: false, status: 'nothing_to_transfer' };
-    if (roster && !sid) return { ...base, run: false, status: 'no_server_chosen' };
+    if (known && !roster.pending.items.length && !lockedWaiting.length)
+      return { ...base, run: false, status: 'nothing_to_transfer', waiting: [] };
+    if (roster && !sid) return { ...base, run: false, status: 'no_server_chosen', waiting: lockedWaiting };
     const rec = resolveRecipient(roster, sid, picks?.[char.id]?.[sid]);
     if (!rec.ok)
       return {
         ...base,
         run: false,
         status: rec.status,
+        waiting: lockedWaiting,
         ...(rec.stale ? { detail: 'сохранённый получатель пропал с сайта — выберите заново' } : {})
       };
     // Предметы акций, которые сайт принимает только на другой сервер, не отмечаются: сайт отвечает на них предупреждением
     const lim = splitByLimits(known ? roster.pending.items : [], limits, serverName);
+    const avail = ignoreAvailability
+      ? { keep: lim.keep, waiting: [] }
+      : splitByAvailability(lim.keep, availability, now);
+    const waiting = uniqueWaiting([...avail.waiting, ...lockedWaiting]);
+    if (known && (!roster.pending.items.length ? waiting.length : lim.keep.length && !avail.keep.length)) {
+      const only = [...new Set(lim.skipped.map(i => i.server))].join(', ');
+      const waitText = availabilityText(waiting);
+      const allWaiting = !lim.keep.length || !lim.skipped.length;
+      return {
+        ...base,
+        run: false,
+        status: allWaiting && waitText ? 'too_early' : 'only_other_server',
+        detail: allWaiting && waitText ? waitText : `только на «${only}»`,
+        skipped: lim.skipped,
+        waiting,
+        recipient: rec.char,
+        auto: rec.auto
+      };
+    }
     if (known && roster.pending.items.length && !lim.keep.length) {
       const only = [...new Set(lim.skipped.map(i => i.server))].join(', ');
       return {
@@ -278,15 +367,29 @@ export function planTransfer(chars, rosters, { shards = {}, shardId = '', picks 
         status: 'only_other_server',
         detail: `только на «${only}»`,
         skipped: lim.skipped,
+        waiting,
         recipient: rec.char,
         auto: rec.auto
       };
     }
-    base.pendingCount = known ? lim.keep.length : null;
-    // Акции, которые сайт принимает только на другой сервер, не отмечаем, даже если что ждёт передачи, пока неизвестно
-    const skipSources = Object.entries(limits || {})
-      .filter(([, srv]) => normKey(srv) !== normKey(serverName))
-      .map(([key]) => key);
+    base.pendingCount = known ? avail.keep.length : null;
+    // Акции, которые сайт принимает только на другой сервер или которые ещё недоступны, не отмечаем,
+    // даже если что ждёт передачи, пока неизвестно
+    const skipSources = [
+      ...Object.entries(limits || {})
+        .filter(([, srv]) => normKey(srv) !== normKey(serverName))
+        .map(([key]) => key),
+      ...(ignoreAvailability
+        ? []
+        : Object.entries(availability || {})
+            .filter(([, av]) => Number(av?.availableAt) > now)
+            .map(([key]) => key)),
+      ...waiting
+        .map(i => i.source)
+        .filter(Boolean)
+        .map(normKey)
+    ];
+    const uniqueSkip = [...new Set(skipSources)];
     // Один аккаунт сайта в нескольких браузерах передаёт один раз, на сервер и персонажа первого из них
     const site = roster.siteId;
     if (site && seenSite.has(site))
@@ -296,10 +399,19 @@ export function planTransfer(chars, rosters, { shards = {}, shardId = '', picks 
         status: 'same_site',
         detail: `как у «${seenSite.get(site)}»`,
         recipient: rec.char,
-        auto: rec.auto
+        auto: rec.auto,
+        waiting
       };
     if (site) seenSite.set(site, char.nick);
-    return { ...base, run: true, recipient: rec.char, auto: rec.auto, skipSources, skipped: lim.skipped };
+    return {
+      ...base,
+      run: true,
+      recipient: rec.char,
+      auto: rec.auto,
+      skipSources: uniqueSkip,
+      skipped: lim.skipped,
+      waiting
+    };
   });
 }
 
@@ -395,10 +507,34 @@ export const plainRow = (plan, status, detail = null, now = new Date()) => ({
   done: [],
   missing: [],
   limited: plan.skipped || [],
+  waiting: plan.waiting || [],
   warning: null,
   limit: null,
+  availableAfter: null,
+  availableAt: null,
+  availability: [],
   at: now.toISOString()
 });
+
+const withWarningAvailability = (row, warning, now) => {
+  const availableAt = Number(warning?.availableAt);
+  const availableAfter = squash(warning?.availableAfter);
+  if (!availableAfter || !(availableAt > now.getTime())) return row;
+  const waiting = row.items.map(i => ({ ...i, availableAfter, availableAt }));
+  const sources = [...new Set(row.items.map(i => i.source).filter(Boolean))];
+  return {
+    ...row,
+    status: 'too_early',
+    detail: `доступно после ${availableAfter}`,
+    availableAfter,
+    availableAt,
+    waiting,
+    done: [],
+    missing: [],
+    history: [],
+    availability: sources.map(source => ({ source, availableAfter, availableAt }))
+  };
+};
 
 /**
  * Строка результата из ответа Rust-команды `transfer_items` (или из ошибки вызова).
@@ -407,11 +543,14 @@ export const plainRow = (plan, status, detail = null, now = new Date()) => ({
 export function rowFromPayload(plan, payload, error, now = new Date()) {
   const base = plainRow(plan, 'error', null, now);
   if (error || !payload) return { ...base, error: String(error?.message || error || 'no_response') };
+  const warningAfter = squash(payload.warning?.availableAfter).slice(0, 30);
+  const warningAt = Number(payload.warning?.availableAt) || 0;
   const warning =
     payload.warning && typeof payload.warning === 'object' && squash(payload.warning.message)
       ? {
           message: squash(payload.warning.message).slice(0, 240),
-          onlyServer: squash(payload.warning.onlyServer).slice(0, 40)
+          onlyServer: squash(payload.warning.onlyServer).slice(0, 40),
+          ...(warningAfter && warningAt > 0 ? { availableAfter: warningAfter, availableAt: warningAt } : {})
         }
       : null;
   const row = {
@@ -435,7 +574,9 @@ export function rowFromPayload(plan, payload, error, now = new Date()) {
         };
       })
   };
-  if (row.status !== 'submitted') return row;
+  if (row.status !== 'submitted') {
+    return warning?.availableAfter && row.clicked ? withWarningAvailability(row, warning, now) : row;
+  }
 
   const v = verifyHistory(
     payload.history,
@@ -463,10 +604,13 @@ export function rowFromPayload(plan, payload, error, now = new Date()) {
   } else if (nothingNew && warning.onlyServer) {
     out.status = 'wrong_server';
     out.detail = `предметы можно передать только на сервер «${warning.onlyServer}»; новых записей в истории сайта нет`;
+  } else if (nothingNew && warning.availableAfter && warning.availableAt > now.getTime()) {
+    Object.assign(out, withWarningAvailability(out, warning, now));
   } else {
     out.status = 'unknown';
     out.detail = warning.message;
   }
+  if (out.status === 'too_early') return out;
   // Запоминаем: эти акции сайт принимает только на указанный сервер (в следующий раз их не отмечаем)
   if (warning.onlyServer && v.missing.length && ['partial', 'wrong_server'].includes(out.status)) {
     const doneSources = new Set(v.done.map(i => normKey(i.source)).filter(Boolean));
@@ -494,6 +638,7 @@ export function summarize(rows) {
     partial: count(r => r.status === 'partial'),
     unknown: count(r => r.status === 'unknown'),
     wrong: count(r => r.status === 'wrong_server'),
+    tooEarly: count(r => r.status === 'too_early'),
     dry: count(r => r.status === 'dry_run'),
     skipped: count(r =>
       ['same_site', 'nothing', 'no_roster', 'no_server', 'no_recipient', 'not_run', 'only_other_server'].includes(

@@ -96,6 +96,9 @@ function transferRow(row) {
     !row.dryRun && unconfirmed && planned ? `Выбрано, но результат не подтверждён: ${planned}` : '',
     unconfirmed ? 'Сверьте историю на сайте: действие могло выполниться, повтор заблокирован.' : '',
     row.limited?.length ? `Не отмечалось из-за ограничений: ${itemText(row.limited)}` : '',
+    row.waiting?.length
+      ? `Доступно позже${row.availableAfter ? ` (после ${row.availableAfter})` : ''}: ${itemText(row.waiting)}`
+      : '',
     row.status === 'error' && row.error ? errorText(row.error) : ''
   );
   const itemGroups = itemGroupsOf([
@@ -108,7 +111,8 @@ function transferRow(row) {
       label: row.dryRun ? 'Выбрано для пробной проверки, не передано' : 'Выбрано, но результат не подтверждён',
       items: (row.dryRun || unconfirmed) && row.items?.length ? row.items : []
     },
-    { label: 'Не отмечалось из-за ограничений', items: row.limited || [] }
+    { label: 'Не отмечалось из-за ограничений', items: row.limited || [] },
+    { label: 'Доступно позже', items: row.waiting || [] }
   ]);
   if (itemGroups.length) result.itemGroups = itemGroups;
   return result;

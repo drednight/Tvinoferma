@@ -167,7 +167,7 @@ struct Outcome {
     detail: Option<String>,
     /// Строки самой новой передачи из «Истории передачи» (только для `submitted`).
     history: Value,
-    /// Страница «Предупреждение» после нажатия: `{ message, onlyServer }` (иначе null).
+    /// Страница «Предупреждение» после нажатия: `{ message, onlyServer, availableAfter, availableAt }` (иначе null).
     warning: Value,
 }
 
@@ -202,7 +202,12 @@ fn classify_result(res: Wait) -> Outcome {
                 error: None,
                 detail: text(&data["message"]),
                 history: Value::Null,
-                warning: json!({ "message": data["message"], "onlyServer": data["onlyServer"] }),
+                warning: json!({
+                    "message": data["message"],
+                    "onlyServer": data["onlyServer"],
+                    "availableAfter": data["availableAfter"],
+                    "availableAt": data["availableAt"],
+                }),
             }
         }
         Some((None, _)) => Outcome::unknown(Some("bad_response".to_string()), None),
@@ -746,6 +751,20 @@ mod tests {
             classify_result(ok(json!({ "state": "warning" }))).status,
             "unknown"
         );
+    }
+
+    #[test]
+    fn warning_keeps_unlock_time() {
+        let o = classify_result(ok(json!({
+            "state": "warning",
+            "message": "Уважаемый пользователь, награды можно будет перевести после 20:00 10.04.2026",
+            "onlyServer": "",
+            "availableAfter": "20:00 10.04.2026",
+            "availableAt": 1775840400000u64
+        })));
+        assert_eq!(o.status, "warning");
+        assert_eq!(o.warning["availableAfter"], "20:00 10.04.2026");
+        assert_eq!(o.warning["availableAt"], 1775840400000u64);
     }
 
     #[test]

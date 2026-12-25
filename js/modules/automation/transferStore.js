@@ -12,6 +12,7 @@ export const ROSTER_KEY = 'tf_transfer_roster_v1';
 export const PREFS_KEY = 'tf_transfer_prefs_v1';
 export const STATUS_KEY = 'tf_transfer_servers_v1';
 export const LIMITS_KEY = 'tf_transfer_limits_v1';
+export const AVAILABILITY_KEY = 'tf_transfer_availability_v1';
 export const LIMITS_TTL_DAYS = 60;
 export const LOG_KEY = 'tf_transfer_log_v1';
 export const LOG_MAX = 300;
@@ -83,6 +84,10 @@ export function setRoster(charId, data, now = new Date(), { preserveLookup = fal
       })
       .concat([...fresh.values()]);
   }
+  const detected = [...next.pending.waiting, ...next.pending.items].filter(
+    item => item.source && item.availableAfter && Number(item.availableAt) > now.getTime()
+  );
+  if (detected.length) saveAvailability(detected, now);
   all[charId] = next;
   saveRosters(all);
   return all[charId];
@@ -208,6 +213,63 @@ export function clearLimits() {
   store()?.removeItem(LIMITS_KEY);
 }
 
+/* ---------------- акции, доступные после времени ---------------- */
+
+const isActiveAvailability = (value, now) =>
+  isObj(value) &&
+  typeof value.source === 'string' &&
+  value.source.trim() &&
+  typeof value.availableAfter === 'string' &&
+  value.availableAfter.trim() &&
+  Number.isFinite(Number(value.availableAt)) &&
+  Number(value.availableAt) > now.getTime();
+
+/**
+ * Акции, которые ещё нельзя передавать: ключ — normKey(акции), значение — { source, availableAfter, availableAt, at }.
+ * После наступления времени разблокировки запись сама перестаёт учитываться.
+ */
+export function loadAvailability(now = new Date()) {
+  const raw = readJson(AVAILABILITY_KEY, {});
+  if (!isObj(raw)) return {};
+  return Object.fromEntries(Object.entries(raw).filter(([, value]) => isActiveAvailability(value, now)));
+}
+
+export function availabilityMap(now = new Date()) {
+  return Object.fromEntries(
+    Object.entries(loadAvailability(now)).map(([key, value]) => [
+      key,
+      {
+        source: value.source,
+        availableAfter: value.availableAfter,
+        availableAt: Number(value.availableAt)
+      }
+    ])
+  );
+}
+
+/** Запоминает время разблокировки для акций (только ещё не наступившее). */
+export function saveAvailability(entries, now = new Date()) {
+  const all = loadAvailability(now);
+  const list = Array.isArray(entries) ? entries : [entries];
+  list.forEach(item => {
+    const source = String(item?.source || '')
+      .trim()
+      .slice(0, 120);
+    const availableAfter = String(item?.availableAfter || '')
+      .trim()
+      .slice(0, 30);
+    const availableAt = Number(item?.availableAt);
+    if (!source || !availableAfter || !(availableAt > now.getTime())) return;
+    all[normKey(source)] = { source, availableAfter, availableAt, at: now.toISOString() };
+  });
+  writeJson(AVAILABILITY_KEY, all);
+  return all;
+}
+
+export function clearAvailability() {
+  store()?.removeItem(AVAILABILITY_KEY);
+}
+
 /* -------------------------------- журнал ------------------------------- */
 
 /** От новых записей к старым. */
@@ -254,6 +316,17 @@ export function logEntry(row) {
         qty: i.qty,
         source: i.source || '',
         server: i.server || '',
+        ...(image ? { image } : {})
+      };
+    }),
+    waiting: (row.waiting || []).map(i => {
+      const image = siteItemImage(i.image);
+      return {
+        name: i.name,
+        qty: i.qty,
+        source: i.source || '',
+        availableAfter: i.availableAfter || row.availableAfter || '',
+        availableAt: Number(i.availableAt || row.availableAt) || null,
         ...(image ? { image } : {})
       };
     }),

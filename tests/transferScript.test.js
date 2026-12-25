@@ -222,6 +222,38 @@ describe('transfer.js: scan (только чтение)', () => {
     ]);
   });
 
+  it('строка без галочки с «после ЧЧ:ММ ДД.ММ.ГГГГ» попадает в waiting с временем по Москве', () => {
+    const html = editDom(fixture('site-promoitems.html'), d => {
+      const block = [...d.querySelectorAll('.item_input_block')].find(b => !b.querySelector('input[type=checkbox]'));
+      block.insertAdjacentHTML(
+        'beforeend',
+        '<div class="descr">Награды можно будет перевести после 20:00 10.04.2026</div>'
+      );
+    });
+    const r = run(html, 'scan');
+    expect(r.error).toBeNull();
+    expect(r.data.waiting).toHaveLength(1);
+    expect(r.data.waiting[0]).toMatchObject({
+      name: 'Песчаная отметка',
+      qty: 1,
+      availableAfter: '20:00 10.04.2026',
+      availableAt: Date.UTC(2026, 3, 10, 17, 0)
+    });
+    expect(r.data.waiting[0].source).toBeTruthy();
+  });
+
+  it('предмет с галочкой, у акции которого указано «после …», помечается временем разблокировки', () => {
+    const html = editDom(fixture('site-promoitems.html'), d => {
+      const head = [...d.querySelectorAll('.promo_container_content_body')].find(el => el.querySelector('h6'));
+      head.querySelector('p').textContent += ' Награды можно будет перевести после 20:00 10.04.2026';
+    });
+    const r = run(html, 'scan');
+    expect(r.data.items[0]).toMatchObject({
+      availableAfter: '20:00 10.04.2026',
+      availableAt: Date.UTC(2026, 3, 10, 17, 0)
+    });
+  });
+
   it('название без количества: qty = 1', () => {
     const html = editDom(fixture('site-promoitems.html'), d => {
       const l = d.querySelector('.item_input_block label');
@@ -517,6 +549,21 @@ describe('transfer.js: result (история передачи)', () => {
       state: 'warning',
       onlyServer: 'Мицар',
       message: 'Уважаемый пользователь, данные предметы можно перевести только на сервер «Мицар»'
+    });
+  });
+
+  it('предупреждение с датой разблокировки распознаётся вместе с временем по Москве', () => {
+    const html = fixture('site-promoitems-warning.html').replace(
+      'данные предметы можно перевести только на сервер «Мицар»',
+      'награды можно будет перевести после 20:00 10.04.2026'
+    );
+    const r = run(html, 'result', {}, { shards: undefined });
+    expect(r.error).toBeNull();
+    expect(r.data).toMatchObject({
+      state: 'warning',
+      onlyServer: '',
+      availableAfter: '20:00 10.04.2026',
+      availableAt: Date.UTC(2026, 3, 10, 17, 0)
     });
   });
 
