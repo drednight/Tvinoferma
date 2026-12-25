@@ -618,6 +618,19 @@ function bindSettingInputs() {
         el.value = value;
         updateHoursHints();
       } else value = el.value;
+      // Останавливаем запись и автозапись, пока Warden ещё разрешён в состоянии:
+      // клиент Warden не выполняет команды после выключения.
+      if (path === 'warden.enabled' && !value && isTauri()) {
+        try {
+          const { wardenCaptureStatus, wardenCaptureStop, wardenAutoCaptureEnd } =
+            await import('../modules/warden/client.js');
+          await wardenAutoCaptureEnd().catch(() => null);
+          const status = await wardenCaptureStatus().catch(() => null);
+          if (status?.running) await wardenCaptureStop();
+        } catch {
+          /* модуль Warden может отсутствовать в сборке */
+        }
+      }
       setSetting(path, value);
       if (path === 'browser.linkOpenMode') updateBrowserLinkModeInputs();
       if (path === 'updates.mode') setSetting('updates.checkOnStartup', true); // совместимость со старыми версиями
@@ -656,15 +669,6 @@ function bindSettingInputs() {
         );
       }
       if (path.startsWith('warden.')) {
-        if (path === 'warden.enabled' && !value && isTauri()) {
-          try {
-            const { wardenCaptureStatus, wardenCaptureStop } = await import('../modules/warden/client.js');
-            const status = await wardenCaptureStatus().catch(() => null);
-            if (status?.running) await wardenCaptureStop();
-          } catch {
-            /* модуль Warden может отсутствовать в сборке */
-          }
-        }
         applySections(document, state.settings);
         const active = document.querySelector('.page.active')?.dataset.section;
         if (active === 'warden' && path === 'warden.enabled' && !value) {

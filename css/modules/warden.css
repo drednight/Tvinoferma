@@ -1,5 +1,10 @@
 /* css/modules/warden.css — страница Warden (включается в «Настройки → Данные и безопасность»). */
 
+/* Скрытые элементы блока настроек не должны перебиваться display у .btn/.settings-checks. */
+#settings-warden [hidden] {
+  display: none;
+}
+
 .warden-page {
   display: grid;
   gap: 12px;

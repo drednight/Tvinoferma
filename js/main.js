@@ -689,7 +689,12 @@ function renderActiveTab(sectionName) {
         if (isTauri()) refreshRunningWindows().catch(() => {});
         break;
       case 'warden':
-        // Warden подгружается лениво: раздел доступен после включения в настройках.
+        // Warden закрыт по умолчанию: раздел недоступен, пока пользователь сам не включит его
+        // в «Настройки → Данные и безопасность → 🛡 Warden».
+        if (state.settings?.warden?.enabled !== true) {
+          document.querySelector('.tab[data-tab="settings"]')?.click();
+          break;
+        }
         void import('./modules/warden/page.js')
           .then(({ renderWardenPage }) => renderWardenPage(document.getElementById('warden-root')))
           .catch(err => {

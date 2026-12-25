@@ -2,9 +2,10 @@
 // Клиент встроенного Warden Твинофермы: захват и сводка.
 
 import { WARDEN_ENABLED } from './features.js';
+import { wardenEnabled } from './state.js';
 
 async function call(command, args = {}) {
-  if (!WARDEN_ENABLED) throw new Error('warden_disabled');
+  if (!WARDEN_ENABLED || !wardenEnabled()) throw new Error('warden_disabled');
   const { invoke } = await import('@tauri-apps/api/core');
   return invoke(command, args);
 }

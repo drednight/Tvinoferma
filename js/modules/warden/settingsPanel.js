@@ -13,10 +13,20 @@ function wardenSettings() {
 
 export async function refreshWardenSettingsPanel() {
   const settings = wardenSettings();
-  const enabled = settings.enabled === true;
+  const enabled = WARDEN_ENABLED && settings.enabled === true;
   document.querySelectorAll('[data-warden-option]').forEach(input => {
     input.disabled = !enabled;
   });
+  // Пока Warden не включён, настройки и кнопки открытия страницы/папки скрыты,
+  // чтобы функция оставалась закрытой до осознанного включения пользователем.
+  const options = document.querySelector('[data-warden-options]');
+  if (options) options.hidden = !enabled;
+  for (const id of ['warden-open-page', 'warden-open-folder']) {
+    const btn = document.getElementById(id);
+    if (!btn) continue;
+    btn.hidden = !enabled;
+    btn.disabled = !enabled;
+  }
   const statusEl = document.getElementById('warden-settings-status');
   if (!statusEl) return;
   if (!WARDEN_ENABLED) {
@@ -48,6 +58,14 @@ export async function refreshWardenSettingsPanel() {
 }
 
 async function openRecordingsFolder() {
+  if (!WARDEN_ENABLED) {
+    toast('Warden отключён в этой сборке.', 'warning');
+    return;
+  }
+  if (wardenSettings().enabled !== true) {
+    toast('Сначала включите Warden.', 'warning');
+    return;
+  }
   if (!window.__TAURI_INTERNALS__) {
     toast('Папка записей доступна только в настольном приложении.', 'warning');
     return;
@@ -63,6 +81,10 @@ async function openRecordingsFolder() {
 }
 
 async function openWarden() {
+  if (!WARDEN_ENABLED) {
+    toast('Warden отключён в этой сборке.', 'warning');
+    return;
+  }
   if (wardenSettings().enabled !== true) {
     toast('Сначала включите Warden.', 'warning');
     return;

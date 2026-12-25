@@ -91,7 +91,7 @@ function statsHtml(stats) {
     .filter(([, value]) => value != null)
     .map(([key, value]) => `${key}: ${value}`)
     .join(', ');
-  const sets = c.stats_sets;
+  const sets = stats.stats_sets;
   const setVal = value => (value == null || value === '' ? '—' : fmtNum(value));
   const setsNote =
     sets?.pa || sets?.pz
@@ -179,6 +179,17 @@ function guideHtml() {
 export function renderWardenPage(root = document.getElementById('warden-root')) {
   if (!root) return null;
   if (typeof root._wardenCleanup === 'function') root._wardenCleanup();
+  if (!wardenEnabled()) {
+    const locked = document.createElement('div');
+    locked.className = 'warden-page';
+    locked.innerHTML = `
+      <section class="warden-card">
+        <h4>Warden выключен</h4>
+        <p class="muted">Функция закрыта. Включите Warden в «Настройки → Данные и безопасность → 🛡 Warden», чтобы открыть запись трафика и обновление карточек.</p>
+      </section>`;
+    root.replaceChildren(locked);
+    return locked;
+  }
 
   let closed = false;
   let busy = false;
@@ -431,6 +442,7 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
     if (target.dataset.wHide !== undefined) {
       void act(event, async () => {
         const wasRunning = !!capture?.running;
+        await warden.wardenAutoCaptureEnd().catch(() => null);
         if (wasRunning) await warden.wardenCaptureStop().catch(() => null);
         await setWardenEnabled(false);
         setNote(null);

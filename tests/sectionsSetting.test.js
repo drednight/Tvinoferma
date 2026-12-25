@@ -334,6 +334,7 @@ describe('закреплённые разделы', () => {
       'runes',
       'characters',
       'tools',
+      'warden',
       'game-macros',
       'parties',
       'marathons',
@@ -367,7 +368,8 @@ describe('панель показывает сохранённый порядо�
   it('строки идут в том же порядке, что сохранён', () => {
     const saved = normalizeSectionsSettings({ order: ['today', 'runes', 'characters', 'parties', 'settings'] });
     const html = sectionsListHtml({ ui: { sections: saved } });
-    expect(orderOf(html)).toEqual(saved.order);
+    // Warden скрыт из списка, пока не включён в настройках «Данные и безопасность».
+    expect(orderOf(html)).toEqual(saved.order.filter(id => id !== 'warden'));
   });
 
   it('переставленный раздел реально меняет место в списке', () => {
@@ -381,7 +383,7 @@ describe('панель показывает сохранённый порядо�
 
 it('inserts the macros page after Tools in legacy order while preserving existing custom order', () => {
   const result = normalizeSectionsSettings({ order: ['today', 'tools', 'runes', 'parties', 'settings'] });
-  expect(result.order.slice(0, 5)).toEqual(['today', 'tools', 'game-macros', 'runes', 'parties']);
+  expect(result.order.slice(0, 5)).toEqual(['today', 'tools', 'warden', 'game-macros', 'runes']);
   const custom = normalizeSectionsSettings({ order: ['today', 'game-macros', 'tools', 'settings'] });
   expect(custom.order.slice(0, 3)).toEqual(['today', 'game-macros', 'tools']);
 });
