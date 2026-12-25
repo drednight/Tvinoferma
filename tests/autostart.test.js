@@ -49,6 +49,17 @@ describe('автозапуск: тексты', () => {
     expect(admin).toContain('не видно');
     expect(admin).toContain('от администратора');
   });
+
+  it('в обычной сборке автозапуск всегда от администратора; старая запись Run получает предупреждение', () => {
+    const note = autostartNote(info({ enabled: true, minimized: true, current: true }), { alwaysAdmin: true });
+    expect(note).toContain('всегда работает от администратора');
+    expect(note).toContain('без прав администратора');
+    const ok = autostartNote(info({ enabled: true, minimized: true, current: true, admin: true }), {
+      alwaysAdmin: true
+    });
+    expect(ok).toContain('включён от администратора');
+    expect(ok).not.toContain('без прав администратора');
+  });
 });
 
 describe('автозапуск: команды Rust', () => {
@@ -70,6 +81,19 @@ describe('автозапуск: команды Rust', () => {
     // запись «от администратора» молча не пересоздаётся: это был бы запрос UAC при каждом запуске
     expect(await healAutostart(info({ enabled: true, broken: true, admin: true }), { invoke })).toBeNull();
     expect(invoke).not.toHaveBeenCalled();
+    // старый Run без прав при уже полученных правах переводится на Планировщик
+    await healAutostart(info({ enabled: true, current: true, selfElevated: true }), { invoke }, { alwaysAdmin: true });
+    expect(invoke).toHaveBeenCalledWith('autostart_set', { enabled: true, minimized: true, admin: true });
+    invoke.mockClear();
+    // без прав администратора старую запись не трогаем (UAC не должен появляться сам)
+    expect(
+      await healAutostart(
+        info({ enabled: true, current: true, selfElevated: false }),
+        { invoke },
+        { alwaysAdmin: true }
+      )
+    ).toBeNull();
+    expect(invoke).not.toHaveBeenCalled();
   });
 });
 
@@ -90,10 +114,17 @@ describe('автозапуск: переключатели в настройка
   });
 
   it('показывает текущее состояние, а изменение переключателя отправляется в Rust', async () => {
-    let current = info({ enabled: true, minimized: true, current: true });
+    let current = info({ enabled: true, minimized: true, current: true, selfElevated: true });
     const invoke = vi.fn(async (cmd, args) => {
+      if (cmd === 'app_build_profile') return 'stable';
       if (cmd === 'autostart_set')
-        current = info({ enabled: args.enabled, minimized: args.minimized, admin: args.admin, current: true });
+        current = info({
+          enabled: args.enabled,
+          minimized: args.minimized,
+          admin: args.admin,
+          current: true,
+          selfElevated: true
+        });
       return current;
     });
     await bindAutostart({ invoke });
@@ -102,38 +133,52 @@ describe('автозапуск: переключатели в настройка
     expect(document.getElementById('autostart-block').hidden).toBe(false);
     expect(on.checked).toBe(true);
     expect(min.checked).toBe(true);
+    expect(document.getElementById('autostart-admin').checked).toBe(true);
+    expect(document.getElementById('autostart-admin').disabled).toBe(true);
 
     min.checked = false;
     min.dispatchEvent(new Event('change'));
     await vi.waitFor(() =>
-      expect(invoke).toHaveBeenCalledWith('autostart_set', { enabled: true, minimized: false, admin: false })
+      expect(invoke).toHaveBeenCalledWith('autostart_set', { enabled: true, minimized: false, admin: true })
     );
     await vi.waitFor(() => expect(document.getElementById('autostart-note').textContent).toContain('с окном'));
 
     on.checked = false;
     on.dispatchEvent(new Event('change'));
     await vi.waitFor(() =>
-      expect(invoke).toHaveBeenCalledWith('autostart_set', { enabled: false, minimized: false, admin: false })
+      expect(invoke).toHaveBeenCalledWith('autostart_set', { enabled: false, minimized: false, admin: true })
     );
     await vi.waitFor(() => expect(min.disabled).toBe(true)); // режим без автозапуска не выбирается
     expect(document.getElementById('autostart-admin').disabled).toBe(true);
   });
 
-  it('«От имени администратора» отправляет admin=true и показывает предупреждение про запрос Windows', async () => {
-    let current = info({ enabled: true, minimized: true, current: true });
+  it('в обычной сборке автозапуск всегда отправляет admin=true и предупреждает про запрос Windows', async () => {
+    let current = info({ enabled: false, minimized: true, current: false });
     const invoke = vi.fn(async (cmd, args) => {
-      if (cmd === 'autostart_set') current = info({ ...current, admin: args.admin });
+      if (cmd === 'app_build_profile') return 'stable';
+      if (cmd === 'autostart_set') {
+        current = info({
+          enabled: args.enabled,
+          minimized: args.minimized,
+          admin: args.admin,
+          current: true,
+          selfElevated: false
+        });
+      }
       return current;
     });
-    await bindAutostart({ invoke });
+    await bindAutostart({ invoke, profile: 'stable' });
     const adm = document.getElementById('autostart-admin');
-    expect(adm.checked).toBe(false);
-    adm.checked = true;
-    adm.dispatchEvent(new Event('change'));
+    const on = document.getElementById('autostart-enabled');
+    await vi.waitFor(() => expect(document.getElementById('autostart-block').hidden).toBe(false));
+    expect(adm.checked).toBe(true);
+    expect(adm.disabled).toBe(true);
+    on.checked = true;
+    on.dispatchEvent(new Event('change'));
     await vi.waitFor(() =>
       expect(invoke).toHaveBeenCalledWith('autostart_set', { enabled: true, minimized: true, admin: true })
     );
-    expect(toast.mock.calls[0][0]).toContain('спросит разрешение');
+    expect(toast.mock.calls.some(call => String(call[0]).includes('спросит разрешение'))).toBe(true);
     await vi.waitFor(() =>
       expect(document.getElementById('autostart-note').textContent).toContain('от администратора')
     );
@@ -183,8 +228,7 @@ describe('автозапуск: переключатели в настройка
     const on = document.getElementById('autostart-enabled');
     on.checked = true;
     on.dispatchEvent(new Event('change'));
-    await vi.waitFor(() => expect(toast).toHaveBeenCalled());
-    expect(toast.mock.calls[0][0]).toContain('код 5');
+    await vi.waitFor(() => expect(toast.mock.calls.some(call => String(call[0]).includes('код 5'))).toBe(true));
     await vi.waitFor(() => expect(on.checked).toBe(false));
   });
 });
@@ -284,12 +328,14 @@ describe('автозапуск: Rust', () => {
     expect(lib).toMatch(/started_minimized\(\)[\s\S]{0,200}hide\(\)/);
   });
 
-  it('тестовая сборка запускает автозапуск от администратора', () => {
-    // Тестовая сборка всегда работает от администратора: обычная запись в `Run`
-    // запустила бы её без прав, и при входе в систему был бы запрос UAC.
+  it('обычная сборка тоже запускает автозапуск от администратора', () => {
+    // Без прав администратора не работают Warden, подпись/закрытие окон игры и часть макросов.
     const rs = readFileSync('src-tauri/src/autostart.rs', 'utf8');
     expect(rs).toContain('fn admin_autostart_required()');
     expect(rs).toMatch(/let admin = admin \|\| admin_autostart_required\(\)/);
+    expect(rs).toContain('!cfg!(feature = "acceptance-shared")');
+    expect(rs).toContain('migrate_legacy_run_if_elevated');
+    expect(rs).toContain('<RestartOnFailure>');
   });
 });
 

@@ -1,9 +1,11 @@
 //! Автозапуск вместе с Windows.
 //!
-//! Обычный режим: запись в `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (права администратора не нужны).
-//! Режим «от администратора»: задание Планировщика («при входе в систему», наивысшие права). Run-запись для этого не годится:
-//! Windows не запускает из неё программы, которым нужен запрос UAC. Задание создаётся один раз (Windows спросит разрешение),
-//! дальше при входе в систему Твиноферма стартует с правами администратора без вопросов.
+//! Стандартный режим — задание Планировщика («при входе в систему», наивысшие права):
+//! при входе в Windows Твиноферма стартует от администратора без запроса UAC, поэтому
+//! сразу доступны Warden, управление окнами игры от администратора и остальные функции.
+//! Задание создаётся один раз (Windows спросит разрешение при включении автозапуска).
+//! Старая запись в `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` остаётся только
+//! для чтения/миграции и удаляется после перехода на задание Планировщика.
 //! Режим «в трее» хранится прямо в команде запуска (`--autostart --minimized`): окно прячется ещё до
 //! того, как интерфейс успеет что-то прочитать, поэтому настройки приложения для этого не нужны.
 //! Запись можно изменить и вручную («Диспетчер задач → Автозагрузка»): мы читаем её как есть.
@@ -177,12 +179,16 @@ fn task_xml(exe: &str, minimized: bool, user: &str) -> String {
     </Principal>
   </Principals>
   <Settings>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <RestartOnFailure>
+      <Interval>PT1M</Interval>
+      <Count>3</Count>
+    </RestartOnFailure>
     <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
     <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
     <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
     <AllowHardTerminate>true</AllowHardTerminate>
     <StartWhenAvailable>true</StartWhenAvailable>
-    <AllowStartOnDemand>true</AllowStartOnDemand>
     <Enabled>true</Enabled>
     <Hidden>false</Hidden>
     <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
@@ -280,13 +286,83 @@ fn task_read() -> Option<(String, bool)> {
     parse_task_output(&String::from_utf8_lossy(&out.stdout))
 }
 
-fn task_create(exe: &str, minimized: bool) -> Result<(), String> {
+/// Текущий пользователь в виде SID: надёжнее, чем `USERDOMAIN\USERNAME` для
+/// учетных записей Microsoft, Azure AD и доменных профилей с не-ASCII именем.
+#[cfg(windows)]
+fn current_user_sid() -> Option<String> {
+    use std::ffi::c_void;
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn OpenProcessToken(process: *mut c_void, access: u32, token: *mut *mut c_void) -> i32;
+        fn GetTokenInformation(
+            token: *mut c_void,
+            class: u32,
+            info: *mut c_void,
+            len: u32,
+            returned: *mut u32,
+        ) -> i32;
+        fn ConvertSidToStringSidW(sid: *mut c_void, text: *mut *mut u16) -> i32;
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> *mut c_void;
+        fn CloseHandle(handle: *mut c_void) -> i32;
+        fn LocalFree(memory: *mut c_void) -> *mut c_void;
+    }
+    unsafe {
+        let mut token = std::ptr::null_mut();
+        if OpenProcessToken(GetCurrentProcess(), 8, &mut token) == 0 {
+            return None;
+        }
+        let mut needed = 0u32;
+        GetTokenInformation(token, 1, std::ptr::null_mut(), 0, &mut needed);
+        if needed == 0 || needed > 65536 {
+            CloseHandle(token);
+            return None;
+        }
+        let mut buffer = vec![0usize; (needed as usize).div_ceil(std::mem::size_of::<usize>())];
+        if GetTokenInformation(token, 1, buffer.as_mut_ptr().cast(), needed, &mut needed) == 0 {
+            CloseHandle(token);
+            return None;
+        }
+        let sid = *(buffer.as_ptr() as *const *mut c_void);
+        let mut text: *mut u16 = std::ptr::null_mut();
+        let ok = ConvertSidToStringSidW(sid, &mut text) != 0 && !text.is_null();
+        let result = if ok {
+            let mut len = 0usize;
+            while *text.add(len) != 0 {
+                len += 1;
+            }
+            Some(String::from_utf16_lossy(std::slice::from_raw_parts(
+                text, len,
+            )))
+        } else {
+            None
+        };
+        if !text.is_null() {
+            LocalFree(text as *mut c_void);
+        }
+        CloseHandle(token);
+        result
+    }
+}
+
+#[cfg(not(windows))]
+fn current_user_sid() -> Option<String> {
+    None
+}
+
+fn current_user_name() -> String {
     let user = format!(
         "{}\\{}",
         std::env::var("USERDOMAIN").unwrap_or_default(),
         std::env::var("USERNAME").unwrap_or_default()
     );
-    let user = user.trim_matches('\\').to_string();
+    user.trim_matches('\\').to_string()
+}
+
+fn task_create(exe: &str, minimized: bool) -> Result<(), String> {
+    let user = current_user_sid().unwrap_or_else(current_user_name);
     let file = std::env::temp_dir().join(crate::profile::AUTOSTART_XML);
     std::fs::write(&file, utf16le_with_bom(&task_xml(exe, minimized, &user)))
         .map_err(|e| format!("Не удалось подготовить задание: {}", e))?;
@@ -485,11 +561,43 @@ pub async fn autostart_status() -> Result<AutostartInfo, String> {
         .map_err(|e| e.to_string())?
 }
 
-/// Тестовая сборка всегда работает от администратора (см. `elevate::ensure_admin_start`).
-/// Значит, автозапуск тоже должен быть от администратора: обычная запись в `Run`
-/// запустила бы её без прав, и при входе в систему появлялся бы запрос UAC.
+/// Автозапуск с наивысшими правами обязателен для всех обычных и тестовых сборок:
+/// без администратора не работают Warden, подпись/закрытие окон игры от администратора
+/// и часть макросов. Общий тестовый профиль вообще не меняет системный автозапуск.
 fn admin_autostart_required() -> bool {
-    cfg!(feature = "acceptance")
+    !cfg!(feature = "acceptance-shared")
+}
+
+/// При уже полученных правах чинит автозапуск без запроса UAC: переводит старую
+/// запись `Run` на задание Планировщика и обновляет задание, если программа переехала.
+/// При следующем входе в Windows сразу запустится актуальная копия от администратора.
+pub fn migrate_legacy_run_if_elevated() {
+    if !cfg!(windows) || cfg!(feature = "acceptance-shared") || !self_elevated() {
+        return;
+    }
+    let Ok(exe) = current_exe() else {
+        return;
+    };
+    let mut has_task = false;
+    if let Some((path, minimized)) = task_read() {
+        if same_path(&path, &exe) {
+            has_task = true;
+        } else if task_create(&exe, minimized).is_ok() {
+            has_task = true;
+        }
+    }
+    let Some(run) = reg::get(VALUE_NAME) else {
+        return;
+    };
+    let Some((path, minimized)) = parse_command(&run) else {
+        return;
+    };
+    if !same_path(&path, &exe) {
+        return;
+    }
+    if has_task || task_create(&exe, minimized).is_ok() {
+        let _ = reg::remove(VALUE_NAME);
+    }
 }
 
 fn apply(enabled: bool, minimized: bool, admin: bool) -> Result<AutostartInfo, String> {
@@ -632,7 +740,26 @@ mod tests {
         assert!(xml.contains("<WorkingDirectory>C:\\Program Files\\Tvinoferma</WorkingDirectory>"));
         assert!(xml.contains("<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>"));
         assert!(xml.contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>"));
+        assert!(xml.contains("<RestartOnFailure>"));
+        assert!(xml.contains("<Interval>PT1M</Interval>"));
+        assert!(xml.contains("<Count>3</Count>"));
         assert!(task_xml(r"C:\T\t.exe", false, "u").contains("<Arguments>--autostart</Arguments>"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn current_user_is_identified_by_sid_when_available() {
+        if let Some(sid) = current_user_sid() {
+            assert!(sid.starts_with("S-1-"), "{}", sid);
+        }
+        assert!(!current_user_name().trim().is_empty());
+    }
+
+    #[test]
+    fn admin_autostart_is_required_outside_shared_test_profile() {
+        if !cfg!(feature = "acceptance-shared") {
+            assert!(admin_autostart_required());
+        }
     }
 
     #[test]

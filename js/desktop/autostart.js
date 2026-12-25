@@ -1,6 +1,7 @@
 // js/desktop/autostart.js
 // Автозапуск вместе с Windows: переключатели в «Настройки → Трей и фоновые проверки».
-// Сама запись (HKCU\...\Run) делается в Rust (src-tauri/src/autostart.rs); режим «в трее» хранится в команде запуска.
+// Автозапуск всегда создаётся через Планировщик заданий с наивысшими правами (Rust:
+// src-tauri/src/autostart.rs); режим «в трее» хранится в команде запуска.
 
 import { toast, confirmModal } from '../core/ui.js';
 
@@ -50,33 +51,50 @@ export function relaunchElevated(minimized, deps = {}) {
  * и потому её не видит), иначе выглядит как «автозагрузка не работает».
  *
  * @param {{ taskName?: string }} [info] состояние автозапуска
- * @param {{ alwaysAdmin?: boolean }} [options] `alwaysAdmin` — тестовая сборка: она всегда
- *   работает от администратора, поэтому переключатель «от имени администратора» лишний.
+ * @param {{ alwaysAdmin?: boolean }} [options] `alwaysAdmin` — автозапуск всегда
+ *   работает от администратора через Планировщик заданий.
  */
 export function autostartNote(info, options = {}) {
   if (!info?.supported) return 'Автозапуск доступен только в Windows.';
   const alwaysAdmin = !!options.alwaysAdmin;
-  const head = alwaysAdmin ? 'Тестовая сборка всегда работает от администратора. ' : '';
+  const head = alwaysAdmin ? 'Автозапуск всегда работает от администратора. ' : '';
   const now = info.selfElevated ? 'Сейчас Твиноферма запущена от администратора. ' : '';
   if (!info.enabled) return `${head}${now}Выключен.`;
   const how = info.minimized ? 'сразу в трей, без окна' : 'с окном';
+  const warning =
+    alwaysAdmin && !info.admin
+      ? ' Внимание: текущая запись без прав администратора — выключите и включите автозапуск заново или нажмите «Перезапустить от администратора».'
+      : '';
   if (!info.current)
-    return `${head}${now}Включён (${how}), но запись ведёт на другую копию: ${info.path}. Чтобы привязать к этой копии, выключите и включите снова.`;
+    return `${head}${now}Включён (${how}), но запись ведёт на другую копию: ${info.path}. Чтобы привязать к этой копии, выключите и включите снова.${warning}`;
   const taskName = info.taskName || 'Tvinoferma autostart';
   const where = info.admin
     ? `Запись: Планировщик заданий → «${taskName}» (Панель управления → Планировщик заданий). В «Диспетчере задач → Автозагрузка» её не видно — там только записи реестра и папки «Автозагрузка».`
     : 'Запись: «Диспетчер задач → Автозагрузка», имя — Tvinoferma.';
-  return `${head}${now}Включён${info.admin ? ' от администратора' : ''}: при входе в Windows Твиноферма запустится ${how}. ${where}`;
+  return `${head}${now}Включён${info.admin ? ' от администратора' : ''}: при входе в Windows Твиноферма запустится ${how}. ${where}${warning}`;
 }
 
 /**
  * Если программу переустановили или перенесли и запись автозапуска указывает на несуществующий файл — перезаписываем её.
  * @returns {Promise<AutostartInfo | null>} обновлённое состояние или `null`, если чинить нечего
  */
-export async function healAutostart(info, deps = {}) {
-  // запись «от администратора» молча не пересоздаём: это вызвало бы запрос UAC при каждом запуске
-  if (!info?.supported || !info.enabled || !info.broken || info.admin) return null;
-  return setAutostart(true, info.minimized, false, deps);
+export async function healAutostart(info, deps = {}, options = {}) {
+  if (!info?.supported || !info.enabled) return null;
+  const alwaysAdmin = !!options.alwaysAdmin;
+  const wantAdmin = alwaysAdmin || info.admin;
+  if (info.broken) {
+    // Старое задание от администратора без своих прав молча не пересоздаём: это вызвало бы
+    // неожиданный запрос UAC. Если приложение уже администратор — можно починить сразу.
+    if (info.admin && !info.selfElevated) return null;
+    return setAutostart(true, info.minimized, wantAdmin, deps);
+  }
+  // Старая запись Run без прав: переводим на Планировщик только когда уже есть права,
+  // иначе оставляем предупреждение в подсказке (пользователь сам нажмёт перезапуск).
+  if (alwaysAdmin && !info.admin) {
+    if (!info.selfElevated) return null;
+    return setAutostart(true, info.minimized, true, deps);
+  }
+  return null;
 }
 
 /** Подключает переключатели. Вне приложения (в браузере) блок остаётся скрытым. */
@@ -90,19 +108,21 @@ export async function bindAutostart(deps = {}) {
   if (!block || !on || !min || !adm) return;
   if (!deps.invoke && !window.__TAURI_INTERNALS__) return;
   const invoke = deps.invoke || tauriInvoke;
-  // Тестовая сборка всегда работает от администратора: переключатель «от имени
-  // администратора» ей не нужен, а автозапуск идёт через Планировщик.
+  // Автозапуск всегда работает от администратора: Warden и управление окнами игры
+  // требуют повышенных прав. Общий тестовый профиль автозапуск не меняет.
   const rawProfile = deps.profile ?? (await invoke('app_build_profile').catch(() => 'stable'));
-  const alwaysAdmin =
-    typeof rawProfile === 'string' && (rawProfile === 'acceptance' || rawProfile === 'acceptance-shared');
+  const alwaysAdmin = typeof rawProfile === 'string' ? rawProfile !== 'acceptance-shared' : true;
+  let currentInfo = null;
 
   const show = info => {
+    currentInfo = info;
     block.hidden = !info.supported;
     on.checked = info.enabled;
     min.checked = info.minimized;
     adm.checked = info.admin || alwaysAdmin;
     min.disabled = !info.enabled;
-    // У тестовой сборки переключатель закрыт навсегда: она всегда работает от администратора.
+    // Переключатель администратора закреплён: без прав автозапуск не сможет работать
+    // с Warden и окнами игры от администратора.
     adm.disabled = alwaysAdmin || !info.enabled;
     if (note) note.textContent = autostartNote(info, { alwaysAdmin });
     // Кнопка перезапуска нужна ровно тогда, когда прав нет, а пользователь их хочет.
@@ -116,17 +136,16 @@ export async function bindAutostart(deps = {}) {
 
   try {
     let info = await getAutostart(deps);
-    info = (await healAutostart(info, deps)) || info;
+    info = (await healAutostart(info, deps, { alwaysAdmin })) || info;
     show(info);
   } catch (e) {
     console.warn('[AUTOSTART]', e);
     return;
   }
 
-  let wasAdmin = adm.checked;
   const apply = async () => {
     on.disabled = min.disabled = adm.disabled = true;
-    if (adm.checked !== wasAdmin)
+    if ((alwaysAdmin || adm.checked || currentInfo?.admin) && currentInfo && !currentInfo.selfElevated)
       toast('Windows спросит разрешение на изменение автозапуска от администратора', 'info', 5000);
     try {
       show(await setAutostart(on.checked, min.checked, adm.checked, deps));
@@ -140,12 +159,11 @@ export async function bindAutostart(deps = {}) {
     } finally {
       on.disabled = false;
       min.disabled = !on.checked;
-      // Тестовая сборка всегда работает от администратора: переключатель остаётся
+      // Автозапуск всегда работает от администратора: переключатель остаётся
       // закрытым навсегда. Если вернуть ему доступность после записи, человек
       // снимет галочку и следующим запуском получит сборку без прав.
       adm.disabled = alwaysAdmin ? true : !on.checked;
       if (alwaysAdmin) adm.checked = true;
-      wasAdmin = adm.checked;
     }
   };
   on.addEventListener('change', apply);

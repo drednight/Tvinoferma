@@ -409,7 +409,7 @@
           <div class="settings-checks" id="autostart-block" hidden style="margin-top: 12px;">
             <label><input type="checkbox" id="autostart-enabled" /> Запускать Твиноферму вместе с Windows</label>
             <label style="margin-left: 24px;"><input type="checkbox" id="autostart-minimized" /> Сразу в трей, без окна</label>
-            <label style="margin-left: 24px;" title="Нужно, если игра запущена от администратора: иначе Windows не даёт Твиноферме менять название и значок окон игры и закрывать их без запроса. Windows спросит разрешение один раз."><input type="checkbox" id="autostart-admin" /> От имени администратора (Windows спросит разрешение один раз)</label>
+            <label style="margin-left: 24px;" title="Warden и управление окнами игры требуют прав администратора. Автозапуск всегда создаётся через Планировщик заданий; Windows спросит разрешение один раз при включении или изменении настроек, при входе в Windows запроса не будет."><input type="checkbox" id="autostart-admin" checked disabled /> Всегда от имени администратора (через Планировщик заданий)</label>
             <p class="muted" id="autostart-note" style="margin: 0;"></p>
             <p style="margin: 0;"><button class="btn secondary small" type="button" id="autostart-relaunch" title="Нужен, если Твиноферму запустили вручную или она перезапустилась после обновления: автозапуск от администратора настроен, а ручной запуск идёт обычным. Windows спросит разрешение один раз.">🔄 Перезапустить от администратора</button></p>
           </div>
