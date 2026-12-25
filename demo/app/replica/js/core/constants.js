@@ -22,8 +22,21 @@ export const CLASSES = [
   'Дух Крови',
   'Жнец',
   'Призрак',
-  'Канглонг'
+  'Гвардеец'
 ];
+
+// Старые названия классов из сохранённых данных и импорта.
+const CLASS_ALIASES = new Map([
+  ['канглонг', 'Гвардеец'],
+  ['канг лонг', 'Гвардеец'],
+  ['canglong', 'Гвардеец']
+]);
+
+/** Привести название класса к актуальному (например, старый «Канглонг» → «Гвардеец»). */
+export function normalizeClassName(value) {
+  const raw = String(value ?? '').trim();
+  return CLASS_ALIASES.get(raw.toLowerCase()) || raw;
+}
 
 // Маппинг: Название класса -> Имя файла
 export const CLASS_ICON_MAP = {
@@ -44,12 +57,12 @@ export const CLASS_ICON_MAP = {
   'Дух Крови': 'dk.webp',
   Жнец: 'kosa.webp',
   Призрак: 'gost.webp',
-  Канглонг: 'canglong.webp'
+  Гвардеец: 'canglong.webp'
 };
 
 // Функция-помощник для получения URL иконки или fallback-буквы
 export function getClassIconSrc(className) {
-  const fileName = CLASS_ICON_MAP[className];
+  const fileName = CLASS_ICON_MAP[normalizeClassName(className)];
   if (fileName) {
     return `${ICON_BASE_PATH}${fileName}`;
   }

@@ -24,6 +24,19 @@ describe('название и значок окна клиента', () => {
     for (const c of CLASSES) expect(CLASS_ICON_MAP[c], c).toMatch(/\.webp$/);
   });
 
+  it('старое название класса «Канглонг» превращается в «Гвардеец» при загрузке', () => {
+    expect(CLASSES).toContain('Гвардеец');
+    expect(CLASS_ICON_MAP['Гвардеец']).toBe('canglong.webp');
+    const st = normalizeState({
+      characters: [
+        { id: 'a', nick: 'Старый', class: 'Канглонг' },
+        { id: 'b', nick: 'Пробел', class: 'Канг Лонг' },
+        { id: 'c', nick: 'Новый', class: 'Гвардеец' }
+      ]
+    });
+    expect(st.characters.map(c => c.class)).toEqual(['Гвардеец', 'Гвардеец', 'Гвардеец']);
+  });
+
   it('значки запрашиваются в двух размерах; без класса значков нет', async () => {
     const asked = [];
     const loadIcon = async (cls, size) => {

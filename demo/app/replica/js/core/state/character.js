@@ -10,6 +10,7 @@ import { STATS_HISTORY_LIMIT } from '../../modules/characters/statsHistory.js';
 import { DEFAULT_STATS } from '../../modules/characters/stateManager.js';
 import { roundCoins, normalizeCoinHistory } from '../coins.js';
 import { normalizePartyIds, resolveMainPartyId } from '../../modules/parties/membership.js';
+import { normalizeClassName } from '../constants.js';
 import { preserveSyncId } from './syncIdentity.js';
 
 /** Максимальная длина примечания к персонажу (символов). */
@@ -98,7 +99,7 @@ export function normalizeCharacter(input = {}) {
     ...preserveSyncId(input), // не зависит от ника или папки профиля; назначается только при настройке облака
     nick: String(input.nick || ''),
     favorite: input.favorite === true,
-    class: String(input.class || ''),
+    class: normalizeClassName(input.class),
     partyIds: normalizePartyIds(input.partyIds), // id всех партий; миграция v5 переводит старое поле `party`
     mainPartyId: resolveMainPartyId(input.partyIds, input.mainPartyId), // основная пати (входит в partyIds)
     // Порядок внутри пати (перетаскивание на вкладке «Пати»): { [partyId]: номер }

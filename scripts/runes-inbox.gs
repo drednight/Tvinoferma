@@ -18,8 +18,13 @@ const VALID_CLASSES = [
   'Дух Крови',
   'Жнец',
   'Призрак',
-  'Канглонг'
+  'Гвардеец'
 ];
+const CLASS_ALIASES = { Канглонг: 'Гвардеец', 'Канг Лонг': 'Гвардеец', Canglong: 'Гвардеец' };
+function canonicalClass(value) {
+  const raw = String(value || '').trim();
+  return CLASS_ALIASES[raw] || raw;
+}
 const HEADERS = [
   'Дата получения',
   'Класс',
@@ -73,9 +78,10 @@ function doPost(event) {
 }
 
 function validateSubmission(data) {
-  if (!VALID_CLASSES.includes(data.class)) throw new Error('Неизвестный класс.');
+  const className = canonicalClass(data.class);
+  if (!VALID_CLASSES.includes(className)) throw new Error('Неизвестный класс.');
   const fields = { author: 100, pve: 2000, pvp: 2000, additional: 2000, note: 500 };
-  const result = { class: data.class };
+  const result = { class: className };
   Object.entries(fields).forEach(([field, max]) => {
     const value = String(data[field] || '').trim();
     if (value.length > max) throw new Error(`Поле ${field} слишком длинное.`);
@@ -107,7 +113,7 @@ function refreshCatalogEntries_(sheet) {
     const id = row[8] || `rune-${Utilities.getUuid()}`;
     const receivedAt = row[0] instanceof Date ? row[0] : new Date(row[0] || Date.now());
     const submission = {
-      class: String(row[1]),
+      class: canonicalClass(row[1]),
       author: String(row[2] || ''),
       pve: String(row[3] || ''),
       pvp: String(row[4] || ''),

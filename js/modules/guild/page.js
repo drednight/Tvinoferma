@@ -13,7 +13,7 @@ import { openWebLink } from '../../core/linkBrowser.js';
 import { toast } from '../../core/ui.js';
 import { escapeHtml as esc, copyToClipboard } from '../../core/utils.js';
 import { isTauri, assertStateWriteAvailable } from '../../core/storage.js';
-import { getClassIconSrcByStem, getClassIconSrc, CLASSES } from '../../core/constants.js';
+import { getClassIconSrcByStem, getClassIconSrc, CLASSES, normalizeClassName } from '../../core/constants.js';
 import { createResponseQueue } from './responseQueue.js';
 import { createPollVoteQueue } from './pollVoteQueue.js';
 import {
@@ -445,13 +445,8 @@ function eventsHtml(data) {
 
 /** Один участник пати: иконка класса и ник. Свой ник помечен — в копирование он не идёт. */
 function memberHtml(member, selfNick) {
-  const className = CLASSES.find(
-    name =>
-      name.toLowerCase() ===
-      String(member.title || '')
-        .trim()
-        .toLowerCase()
-  );
+  const titleClass = normalizeClassName(String(member.title || '').trim());
+  const className = CLASSES.find(name => name.toLowerCase() === titleClass.toLowerCase());
   const icon = (className && getClassIconSrc(className)) || getClassIconSrcByStem(member.cls);
   const ico = icon ? `<img class="guild-member-ico" src="${esc(icon)}" alt="" loading="lazy">` : '';
   const self = isSelfNick(member.nick, selfNick) ? ' is-self' : '';

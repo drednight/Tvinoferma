@@ -3322,8 +3322,16 @@ fn class_icon_bytes(class: &str) -> Option<Vec<u8>> {
         ("Дух Крови", "dk.webp"),
         ("Жнец", "kosa.webp"),
         ("Призрак", "gost.webp"),
-        ("Канглонг", "canglong.webp"),
+        ("Гвардеец", "canglong.webp"),
     ];
+    // Старое название класса из прежних карточек и открытых окон.
+    let mut class = class.trim();
+    if class.eq_ignore_ascii_case("Канглонг")
+        || class.eq_ignore_ascii_case("Канг Лонг")
+        || class.eq_ignore_ascii_case("Canglong")
+    {
+        class = "Гвардеец";
+    }
     let file = ICONS.iter().find(|(name, _)| *name == class)?.1;
     let exe = std::env::current_exe().ok()?;
     let dir = exe.parent()?;

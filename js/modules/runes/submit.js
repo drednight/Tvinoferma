@@ -1,7 +1,7 @@
 // js/modules/runes/submit.js
 // Публичный URL Apps Script не является секретом; он задаётся после развёртывания приёмника.
 
-import { CLASSES } from '../../core/constants.js';
+import { CLASSES, normalizeClassName } from '../../core/constants.js';
 
 export const RUNE_SUBMISSION_ENDPOINT =
   'https://script.google.com/macros/s/AKfycbwXnA-Fn_BtMo3RAMYeaO-0urnPEeCqdXh05E8GxS8m187TDRKe57K3NoPebvUA3VoU/exec';
@@ -10,7 +10,7 @@ const LIMITS = { author: 100, pve: 2000, pvp: 2000, additional: 2000, note: 500 
 
 export function createRuneSubmission(values) {
   const submission = {
-    class: String(values.class || '').trim(),
+    class: normalizeClassName(values.class),
     author: String(values.author || '').trim(),
     pve: String(values.pve || '').trim(),
     pvp: String(values.pvp || '').trim(),

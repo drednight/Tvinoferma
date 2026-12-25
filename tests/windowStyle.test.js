@@ -158,7 +158,7 @@ describe('связка с Rust', () => {
   it('значки классов есть и в Rust, и в интерфейсе — списки должны совпадать', () => {
     const jsClasses = readFileSync('js/core/constants.js', 'utf8');
     // Каждый класс из интерфейса должен встречаться в списке Rust, иначе значок не поставится
-    for (const cls of ['Оборотень', 'Друид', 'Воин', 'Маг', 'Бард', 'Канглонг']) {
+    for (const cls of ['Оборотень', 'Друид', 'Воин', 'Маг', 'Бард', 'Гвардеец']) {
       expect(jsClasses, cls).toContain(`'${cls}'`);
       expect(rust, cls).toContain(`("${cls}"`);
     }

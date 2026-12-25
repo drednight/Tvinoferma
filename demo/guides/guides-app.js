@@ -218,7 +218,7 @@ function renderFilters() {
     'Дух Крови',
     'Жнец',
     'Призрак',
-    'Канглонг'
+    'Гвардеец'
   ];
   const CLASS_ICON_FILES = {
     Оборотень: 'tank.webp',
@@ -238,7 +238,7 @@ function renderFilters() {
     'Дух Крови': 'dk.webp',
     Жнец: 'kosa.webp',
     Призрак: 'gost.webp',
-    Канглонг: 'canglong.webp'
+    Гвардеец: 'canglong.webp'
   };
 
   els.filterClass.innerHTML = `
@@ -470,7 +470,7 @@ function classIconFile(className) {
     'Дух Крови': 'dk.webp',
     Жнец: 'kosa.webp',
     Призрак: 'gost.webp',
-    Канглонг: 'canglong.webp'
+    Гвардеец: 'canglong.webp'
   };
   return map[className] || 'var.webp';
 }
