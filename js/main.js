@@ -689,7 +689,7 @@ function renderActiveTab(sectionName) {
         if (isTauri()) refreshRunningWindows().catch(() => {});
         break;
       case 'warden':
-        // Модуль Warden подгружается лениво: в публичном меню раздела нет до активации.
+        // Warden подгружается лениво: раздел доступен после включения в настройках.
         void import('./modules/warden/page.js')
           .then(({ renderWardenPage }) => renderWardenPage(document.getElementById('warden-root')))
           .catch(err => {

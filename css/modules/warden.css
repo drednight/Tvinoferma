@@ -1,4 +1,4 @@
-/* css/modules/warden.css — скрытая страница Warden (активируется фразой в пробном промокоде). */
+/* css/modules/warden.css — страница Warden (включается в «Настройки → Данные и безопасность»). */
 
 .warden-page {
   display: grid;
@@ -78,7 +78,6 @@
   font-size: 0.9rem;
 }
 
-.warden-devices,
 .warden-badges {
   display: flex;
   flex-wrap: wrap;
@@ -195,4 +194,38 @@
   background: var(--surface-2, rgba(0, 0, 0, 0.04));
   font-size: 0.78rem;
   word-break: break-all;
+}
+
+.warden-guide-list {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding-left: 22px;
+  line-height: 1.45;
+}
+
+.warden-faq details {
+  padding: 6px 0;
+  border-top: 1px solid var(--border, #d8ddd8);
+}
+
+.warden-faq details:first-of-type {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.warden-faq summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.warden-faq p {
+  margin: 6px 0 0;
+  color: var(--muted, #68736b);
+  line-height: 1.45;
+}
+
+.warden-settings-options label:has(input:disabled) {
+  opacity: 0.55;
+  cursor: not-allowed;
 }

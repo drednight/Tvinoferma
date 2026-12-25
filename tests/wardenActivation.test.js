@@ -9,11 +9,18 @@ const promo = readFileSync('js/modules/automation/promo.js', 'utf8');
 const tools = readFileSync('js/modules/tools/index.js', 'utf8');
 const html = readFileSync('index.html', 'utf8');
 const page = readFileSync('js/modules/warden/page.js', 'utf8');
+const client = readFileSync('js/modules/warden/client.js', 'utf8');
+const settingsHtml = readFileSync('index.html', 'utf8');
+const settingsPanel = readFileSync('js/modules/warden/settingsPanel.js', 'utf8');
+const warden = readFileSync('src-tauri/src/warden.rs', 'utf8');
+const wardenPrivate = readFileSync('src-tauri/src/warden_private.rs', 'utf8');
+const archive = readFileSync('src-tauri/src/warden_archive.rs', 'utf8');
 
-describe('Warden: скрытая активация через пробный промокод', () => {
+describe('Warden: включение и настройки', () => {
   it('по умолчанию страница Warden выключена и сохраняется после нормализации', () => {
     expect(DEFAULT_SETTINGS.warden).toEqual({
       enabled: false,
+      showInMenu: true,
       autoCapture: false,
       syncPasses: true,
       syncStats: true,
@@ -22,6 +29,7 @@ describe('Warden: скрытая активация через пробный п
     });
     expect(normalizeState({}).settings.warden).toEqual({
       enabled: false,
+      showInMenu: true,
       autoCapture: false,
       syncPasses: true,
       syncStats: true,
@@ -30,6 +38,7 @@ describe('Warden: скрытая активация через пробный п
     });
     expect(normalizeState({ settings: { warden: { enabled: true } } }).settings.warden).toEqual({
       enabled: true,
+      showInMenu: true,
       autoCapture: false,
       syncPasses: true,
       syncStats: true,
@@ -37,9 +46,11 @@ describe('Warden: скрытая активация через пробный п
       syncNick: false
     });
     expect(
-      normalizeState({ settings: { warden: { enabled: true, autoCapture: true, syncNick: true } } }).settings.warden
+      normalizeState({ settings: { warden: { enabled: true, showInMenu: false, autoCapture: true, syncNick: true } } })
+        .settings.warden
     ).toEqual({
       enabled: true,
+      showInMenu: false,
       autoCapture: true,
       syncPasses: true,
       syncStats: true,
@@ -52,6 +63,7 @@ describe('Warden: скрытая активация через пробный п
       }).settings.warden
     ).toEqual({
       enabled: false,
+      showInMenu: true,
       autoCapture: false,
       syncPasses: false,
       syncStats: false,
@@ -72,14 +84,56 @@ describe('Warden: скрытая активация через пробный п
     expect(tools).toMatch(/wardenEnabled\(\)[\s\S]{0,400}open-warden/);
   });
 
-  it('Warden — раздел левого меню сразу под «Инструментами», скрытый до активации', () => {
+  it('Warden — раздел левого меню сразу под «Инструментами», скрытый до включения', () => {
     const ids = SECTIONS.map(s => s.id);
     expect(ids.indexOf('warden')).toBe(ids.indexOf('tools') + 1);
     expect(visibleSections(DEFAULT_SETTINGS).map(s => s.id)).not.toContain('warden');
     expect(visibleSections({ warden: { enabled: true } }).map(s => s.id)).toContain('warden');
+    expect(visibleSections({ warden: { enabled: true, showInMenu: false } }).map(s => s.id)).not.toContain('warden');
     expect(html).toMatch(/class="tab"[^>]*data-tab="warden"[^>]*hidden/);
     expect(html).toMatch(/<section class="page" data-section="warden">[\s\S]{0,120}id="warden-root"/);
     expect(page).toMatch(/export function renderWardenPage/);
+  });
+
+  it('в «Данные и безопасность» есть блок Warden с включением, меню и настройками', () => {
+    expect(settingsHtml).toMatch(/id="settings-warden"/);
+    expect(settingsHtml).toMatch(/data-setting="warden\.enabled"/);
+    expect(settingsHtml).toMatch(/data-setting="warden\.showInMenu"/);
+    expect(settingsHtml).toMatch(/data-setting="warden\.autoCapture"/);
+    expect(settingsHtml).toMatch(/data-setting="warden\.syncPasses"/);
+    expect(settingsHtml).toMatch(/data-setting="warden\.syncStats"/);
+    expect(settingsHtml).toMatch(/data-setting="warden\.syncSky"/);
+    expect(settingsHtml).toMatch(/data-setting="warden\.syncNick"/);
+    expect(settingsPanel).toMatch(/refreshWardenSettingsPanel/);
+    expect(settingsPanel).toMatch(/wardenOpenRecordings/);
+    expect(settingsPanel).toMatch(/openWardenPage/);
+  });
+
+  it('на странице Warden есть мини-гид, FAQ и кнопка папки записей', () => {
+    expect(page).toMatch(/Мини-гид/);
+    expect(page).toMatch(/Вопросы и ответы/);
+    expect(page).toMatch(/data-w-open-folder/);
+    expect(page).toMatch(/wardenOpenRecordings/);
+    expect(client).toMatch(/warden_open_recordings/);
+    expect(warden).toMatch(/pub async fn warden_open_recordings/);
+  });
+
+  it('Warden не режет разбор Ареной и не показывает IP-адреса', () => {
+    expect(page).not.toMatch(/arenaHtml|Боёв Арены/);
+    expect(page).not.toMatch(/data-w-device|wardenCaptureDevices/);
+    expect(client).not.toMatch(/warden_capture_devices/);
+    expect(warden).not.toMatch(/arena::scan_dirs/);
+    expect(wardenPrivate).toMatch(/local_ipv4s\(\)/);
+    expect(warden).not.toMatch(/pub async fn warden_capture_devices/);
+  });
+
+  it('после остановки запись пакуется в ZIP с pcap, ключами и сводкой', () => {
+    expect(wardenPrivate).toMatch(/archive_recording/);
+    expect(wardenPrivate).toMatch(/write_zip/);
+    expect(wardenPrivate).toMatch(/сводка|ARCHIVE_SUMMARY_FILE/);
+    expect(archive).toMatch(/pub\(crate\) fn write_zip/);
+    expect(archive).toMatch(/pub\(crate\) fn read_entry/);
+    expect(warden).toMatch(/ARCHIVE_SUMMARY_FILE/);
   });
 
   it('при ошибке захвата показывает причину и предлагает перезапуск от администратора', () => {

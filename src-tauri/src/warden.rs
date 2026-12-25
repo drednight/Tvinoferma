@@ -1,7 +1,7 @@
 //! Встроенный Warden Твинофермы (только нужный минимум):
-//! - захват игрового трафика и расшифровка потоков;
-//! - разбор ников/проходок (самоцветов грёз) и боёв Арены;
-//! - отправка записей на сервер приёма.
+//! - захват игрового трафика со всех локальных интерфейсов и расшифровка потоков;
+//! - разбор ников/проходок (самоцветов грёз), характеристик и неба;
+//! - упаковка записи в ZIP-архив и отправка на сервер приёма.
 //!
 //! Owner-ключ, экспорт, список записей и скрытое шифрование входящих убраны.
 //! В обычной сборке (`warden-private` выключен) команды отвечают `warden_disabled`.
@@ -14,6 +14,8 @@ use tauri::{AppHandle, Manager};
 pub(crate) const PCAP_FILE: &str = "запись.pcap";
 pub(crate) const KEYS_FILE: &str = "ключи.txt";
 pub(crate) const DECODED_DIR: &str = "расшифровка";
+#[cfg_attr(not(feature = "warden-private"), allow(dead_code))]
+pub(crate) const ARCHIVE_SUMMARY_FILE: &str = "сводка.json";
 const SUMMARY_RESET_FILE: &str = "_summary_reset";
 const ROOT_ENV: &str = "TVINOFERMA_WARDEN_DIR";
 const MAX_NAME_LEN: usize = 255;
@@ -144,12 +146,14 @@ fn recording_location_at(
         .unwrap_or_else(|| default_recording_name(epoch));
     validate_recording_name(&base)?;
     let day_dir = root.join(&day);
-    if !day_dir.join(&base).exists() {
+    let taken =
+        |name: &str| day_dir.join(name).exists() || day_dir.join(format!("{name}.zip")).exists();
+    if !taken(&base) {
         return Ok((format!("{day}/{base}"), day_dir.join(base)));
     }
     for n in 2..1000 {
         let candidate = format!("{base}-{n}");
-        if validate_recording_name(&candidate).is_ok() && !day_dir.join(&candidate).exists() {
+        if validate_recording_name(&candidate).is_ok() && !taken(&candidate) {
             return Ok((format!("{day}/{candidate}"), day_dir.join(candidate)));
         }
     }
@@ -160,13 +164,9 @@ fn recording_location(root: &Path, requested: Option<String>) -> Result<(String,
     recording_location_at(root, requested, epoch_secs(SystemTime::now()))
 }
 
-/// Папка последней записи (свежей по времени изменения) в корне.
-fn latest_recording_dir(root: &Path) -> Option<(String, PathBuf)> {
-    // После «Сбросить сводку» старые записи не показываются, пока не начнётся
-    // новая запись (при её старте маркер удаляется).
-    if root.join(SUMMARY_RESET_FILE).is_file() {
-        return None;
-    }
+/// Последняя запись (свежая по времени изменения) в корне: папка активной/старой
+/// записи или готовый ZIP-архив.
+pub(crate) fn latest_recording_path(root: &Path) -> Option<(String, PathBuf)> {
     let mut best: Option<(SystemTime, String, PathBuf)> = None;
     let Ok(days) = std::fs::read_dir(root) else {
         return None;
@@ -185,10 +185,17 @@ fn latest_recording_dir(root: &Path) -> Option<(String, PathBuf)> {
         };
         for rec in recs.flatten() {
             let path = rec.path();
-            if !path.is_dir() || !path.join(DECODED_DIR).is_dir() {
+            let name = if path.is_dir() {
+                if !path.join(DECODED_DIR).is_dir() {
+                    continue;
+                }
+                rec.file_name().to_string_lossy().into_owned()
+            } else if path.extension().and_then(|s| s.to_str()) == Some("zip") {
+                path.file_stem()
+                    .map(|value| value.to_string_lossy().into_owned())?
+            } else {
                 continue;
-            }
-            let name = rec.file_name().to_string_lossy().into_owned();
+            };
             let modified = std::fs::metadata(&path)
                 .and_then(|m| m.modified())
                 .unwrap_or(UNIX_EPOCH);
@@ -201,34 +208,48 @@ fn latest_recording_dir(root: &Path) -> Option<(String, PathBuf)> {
     best.map(|(_, name, path)| (name, path))
 }
 
-fn resolve_recording_dir(root: &Path, name: &str) -> Result<PathBuf, String> {
+/// Последняя запись для показа в сводке: после «Сбросить сводку» старые записи
+/// скрыты, пока не начнётся новая (при её старте маркер удаляется).
+pub(crate) fn latest_visible_recording_path(root: &Path) -> Option<(String, PathBuf)> {
+    if root.join(SUMMARY_RESET_FILE).is_file() {
+        return None;
+    }
+    latest_recording_path(root)
+}
+
+/// Путь записи по имени из сводки/настроек: папка (активная или старая) либо ZIP.
+pub(crate) fn resolve_recording_path(root: &Path, name: &str) -> Result<PathBuf, String> {
     let trimmed = name.trim().trim_matches(['/', '\\']);
     if trimmed.is_empty() || trimmed.contains("..") {
         return Err("warden_invalid_recording_name".to_string());
     }
-    let dir = root.join(trimmed);
-    if dir.is_dir() {
-        Ok(dir)
-    } else {
-        Err("warden_recording_missing".to_string())
+    let direct = root.join(trimmed);
+    if direct.is_dir() {
+        return Ok(direct);
     }
+    if direct.is_file() && direct.extension().and_then(|s| s.to_str()) == Some("zip") {
+        return Ok(direct);
+    }
+    let archive = root.join(format!("{trimmed}.zip"));
+    if archive.is_file() {
+        return Ok(archive);
+    }
+    Err("warden_recording_missing".to_string())
 }
 
 async fn start_capture_inner(
     app: &AppHandle,
-    ips: Option<Vec<String>>,
     name: Option<String>,
 ) -> Result<WardenCaptureStatus, String> {
     ensure_enabled()?;
     let root = root_dir(app).ok_or_else(|| "warden_root_missing".to_string())?;
     let (recording, recording_dir) = recording_location(&root, name)?;
-    let ips = ips.unwrap_or_default();
     #[cfg(feature = "warden-private")]
     {
         crate::warden_private::remember_app(app.clone());
         let root_for_marker = root.clone();
         let status = tauri::async_runtime::spawn_blocking(move || {
-            crate::warden_private::start_capture(&recording_dir, &recording, &ips)
+            crate::warden_private::start_capture(&recording_dir, &recording)
         })
         .await
         .map_err(|_| "warden_capture_failed".to_string())??;
@@ -237,7 +258,7 @@ async fn start_capture_inner(
     }
     #[cfg(not(feature = "warden-private"))]
     {
-        let _ = (recording, recording_dir, ips);
+        let _ = (recording, recording_dir);
         Err("warden_disabled".to_string())
     }
 }
@@ -265,10 +286,9 @@ pub async fn warden_status(app: AppHandle) -> Result<WardenStatus, String> {
 #[tauri::command]
 pub async fn warden_capture_start(
     app: AppHandle,
-    ips: Option<Vec<String>>,
     name: Option<String>,
 ) -> Result<WardenCaptureStatus, String> {
-    start_capture_inner(&app, ips, name).await
+    start_capture_inner(&app, name).await
 }
 
 /// Начало запуска персонажа/пати при включённой автозаписи Warden.
@@ -286,7 +306,7 @@ pub async fn warden_auto_capture_begin(app: AppHandle) -> Result<WardenCaptureSt
         let root_for_marker = root.clone();
         let (recording, recording_dir) = recording_location(&root, None)?;
         let started = tauri::async_runtime::spawn_blocking(move || {
-            crate::warden_private::start_capture(&recording_dir, &recording, &[])
+            crate::warden_private::start_capture(&recording_dir, &recording)
         })
         .await
         .map_err(|_| "warden_capture_failed".to_string())?;
@@ -359,16 +379,23 @@ pub async fn warden_capture_status() -> Result<WardenCaptureStatus, String> {
     }
 }
 
+/// Открыть папку записей Warden в проводнике. Работает и при выключенном Warden.
 #[tauri::command]
-pub async fn warden_capture_devices() -> Result<Vec<String>, String> {
-    ensure_enabled()?;
-    #[cfg(feature = "warden-private")]
+pub async fn warden_open_recordings(app: AppHandle) -> Result<String, String> {
+    let root = root_dir(&app).ok_or_else(|| "warden_root_missing".to_string())?;
+    std::fs::create_dir_all(&root).map_err(|_| "warden_root_write_failed".to_string())?;
+    #[cfg(windows)]
     {
-        return Ok(crate::warden_private::devices());
+        std::process::Command::new("explorer.exe")
+            .arg(&root)
+            .spawn()
+            .map_err(|_| "warden_open_folder_failed".to_string())?;
+        return Ok(root.display().to_string());
     }
-    #[cfg(not(feature = "warden-private"))]
+    #[cfg(not(windows))]
     {
-        Ok(Vec::new())
+        let _ = root;
+        Err("warden_open_folder_failed".to_string())
     }
 }
 
@@ -386,7 +413,8 @@ pub async fn warden_summary_reset(app: AppHandle) -> Result<serde_json::Value, S
     Ok(serde_json::json!({ "ok": true }))
 }
 
-/// Сводка по записи: ники/проходки и бои Арены. Без имени — текущая или последняя.
+/// Сводка по записи: ники/проходки, характеристики и небо. Без имени — текущая
+/// или последняя. Для остановленной записи читается сохранённая в ZIP сводка.
 #[tauri::command]
 pub async fn warden_summary(
     app: AppHandle,
@@ -396,47 +424,60 @@ pub async fn warden_summary(
     let root = root_dir(&app).ok_or_else(|| "warden_root_missing".to_string())?;
     let requested = name.unwrap_or_default();
     let target = if !requested.trim().is_empty() {
-        Some((requested.clone(), resolve_recording_dir(&root, &requested)?))
+        Some((
+            requested.clone(),
+            resolve_recording_path(&root, &requested)?,
+        ))
     } else {
         #[cfg(feature = "warden-private")]
         {
-            crate::warden_private::active_recording().or_else(|| latest_recording_dir(&root))
+            crate::warden_private::active_recording()
+                .or_else(|| latest_visible_recording_path(&root))
         }
         #[cfg(not(feature = "warden-private"))]
         {
-            latest_recording_dir(&root)
+            latest_visible_recording_path(&root)
         }
     };
-    let Some((recording, dir)) = target else {
+    let Some((recording, path)) = target else {
         return Ok(serde_json::json!({
             "ok": true,
             "recording": null,
             "characters": [],
-            "arena": { "matches": [], "sessions": 0, "note": "Записей ещё нет." },
         }));
     };
     #[cfg(feature = "warden-private")]
     {
-        let dir_for_parse = dir.clone();
-        let parsed = tauri::async_runtime::spawn_blocking(move || {
-            let characters = crate::warden_parse::gems::scan_dir(&dir_for_parse);
-            let arena =
-                crate::warden_parse::arena::scan_dirs(std::slice::from_ref(&dir_for_parse), "");
-            (characters, arena)
+        if path.is_file() {
+            let bytes = crate::warden_archive::read_entry(&path, ARCHIVE_SUMMARY_FILE)?
+                .ok_or_else(|| "warden_summary_failed".to_string())?;
+            let mut summary: serde_json::Value =
+                serde_json::from_slice(&bytes).map_err(|_| "warden_summary_failed".to_string())?;
+            let Some(obj) = summary.as_object_mut() else {
+                return Err("warden_summary_failed".to_string());
+            };
+            obj.insert("ok".to_string(), serde_json::json!(true));
+            obj.insert("recording".to_string(), serde_json::json!(recording));
+            obj.insert("archive".to_string(), serde_json::json!(true));
+            obj.remove("arena");
+            return Ok(summary);
+        }
+        let dir_for_parse = path.clone();
+        let characters = tauri::async_runtime::spawn_blocking(move || {
+            crate::warden_parse::gems::scan_dir(&dir_for_parse)
         })
         .await
         .map_err(|_| "warden_summary_failed".to_string())?;
         return Ok(serde_json::json!({
             "ok": true,
             "recording": recording,
-            "dir": dir.display().to_string(),
-            "characters": parsed.0,
-            "arena": parsed.1,
+            "archive": false,
+            "characters": characters,
         }));
     }
     #[cfg(not(feature = "warden-private"))]
     {
-        let _ = (recording, dir);
+        let _ = (recording, path);
         Err("warden_disabled".to_string())
     }
 }
@@ -462,24 +503,36 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let rec = root.join("01-01-2026").join("запись 03-00");
         std::fs::create_dir_all(rec.join(DECODED_DIR)).unwrap();
-        let found = latest_recording_dir(&root).expect("запись не найдена");
+        let found = latest_visible_recording_path(&root).expect("запись не найдена");
         assert_eq!(found.0, "01-01-2026/запись 03-00");
         std::fs::write(root.join(SUMMARY_RESET_FILE), "0").unwrap();
-        assert!(latest_recording_dir(&root).is_none());
+        assert!(latest_visible_recording_path(&root).is_none());
+        assert!(latest_recording_path(&root).is_some());
         std::fs::remove_file(root.join(SUMMARY_RESET_FILE)).unwrap();
-        assert!(latest_recording_dir(&root).is_some());
+        assert!(latest_visible_recording_path(&root).is_some());
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
-    fn recording_name_busy_gets_suffix() {
+    fn recording_name_busy_gets_suffix_and_zip_archive_is_found() {
         let root = std::env::temp_dir().join(format!("tf-warden-busy-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
+        let day = root.join("01-01-1970");
+        std::fs::create_dir_all(&day).unwrap();
         let (first, dir) = recording_location_at(&root, Some("тест".into()), 0).unwrap();
-        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(day.join("тест.zip"), b"zip").unwrap();
         let (second, _) = recording_location_at(&root, Some("тест".into()), 0).unwrap();
         assert_eq!(first, "01-01-1970/тест");
         assert_eq!(second, "01-01-1970/тест-2");
+        assert_eq!(
+            resolve_recording_path(&root, "01-01-1970/тест").unwrap(),
+            day.join("тест.zip")
+        );
+        assert_eq!(
+            latest_recording_path(&root).expect("архив не найден").1,
+            day.join("тест.zip")
+        );
+        assert!(dir.starts_with(&day));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

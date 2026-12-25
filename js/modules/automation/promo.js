@@ -41,7 +41,8 @@ const isSecretPhrase = value =>
       .trim()
       .toLowerCase()
   );
-// Warden открывается только через «Пробный запуск» промокода.
+// Warden открывается только через «Пробный запуск» промокода (быстрый вход;
+// основной способ — «Настройки → Данные и безопасность → Warden»).
 const WARDEN_PHRASES = new Set(['pw-warden']);
 const isWardenPhrase = value =>
   WARDEN_PHRASES.has(

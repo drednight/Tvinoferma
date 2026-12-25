@@ -1,6 +1,5 @@
 // js/modules/warden/client.js
-// Клиент встроенного Warden Твинофермы: захват, сводка ников/проходок/Арены
-// и отправка записи на сервер приёма. Owner-экспорт и список записей убраны.
+// Клиент встроенного Warden Твинофермы: захват, сводка и отправка записи на сервер.
 
 import { WARDEN_ENABLED } from './features.js';
 
@@ -11,8 +10,8 @@ async function call(command, args = {}) {
 }
 
 export const wardenStatus = () => call('warden_status');
-export const wardenCaptureDevices = () => call('warden_capture_devices');
-export const wardenCaptureStart = ({ ips = [], name = null } = {}) => call('warden_capture_start', { ips, name });
+export const wardenCaptureStart = ({ name = null } = {}) => call('warden_capture_start', { name });
+export const wardenOpenRecordings = () => call('warden_open_recordings');
 export const wardenAutoCaptureBegin = () => call('warden_auto_capture_begin');
 export const wardenAutoCaptureEnd = () => call('warden_auto_capture_end');
 export const wardenCaptureStatus = () => call('warden_capture_status');

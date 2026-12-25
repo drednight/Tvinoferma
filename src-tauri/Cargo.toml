@@ -53,6 +53,8 @@ pwkeys = { path = "vendor/pwkeys", optional = true }
 age = { version = "0.13", default-features = false, features = ["legacy"] }
 # Сжатие записей Warden после остановки (.gz) и чтение сжатых расшифровок.
 flate2 = "1"
+# Единый ZIP-архив записи Warden после остановки (pcap + ключи + сводка).
+zip = { version = "2.6.1", default-features = false, features = ["flate2", "deflate-flate2"] }
 
 # Разбор скриншота с характеристиками персонажа: встроенный в Windows распознаватель текста.
 # Windows.Media.Ocr знает русский язык, доустанавливать ничего не нужно; на других системах

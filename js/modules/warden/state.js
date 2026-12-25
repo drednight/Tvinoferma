@@ -1,6 +1,6 @@
 // js/modules/warden/state.js
-// Флаг скрытой страницы Warden. По умолчанию выключен; включается только
-// служебной фразой «pw-warden» через «Пробный запуск» промокода.
+// Флаг страницы Warden. Включается в «Настройки → Данные и безопасность → Warden»
+// (или служебной фразой «pw-warden» в «Пробном запуске» промокода).
 
 import { state } from '../../core/state.js';
 import { persist } from '../../core/storage.js';
@@ -14,8 +14,19 @@ export function wardenEnabled() {
   return wardenSettings().enabled === true;
 }
 
+export function wardenShowInMenu() {
+  return wardenEnabled() && wardenSettings().showInMenu !== false;
+}
+
 export function wardenAutoCapture() {
   return wardenEnabled() && wardenSettings().autoCapture === true;
+}
+
+export async function setWardenShowInMenu(enabled) {
+  const next = enabled === true;
+  state.settings.warden = { ...wardenSettings(), showInMenu: next };
+  await persist();
+  return next;
 }
 
 export async function setWardenEnabled(enabled) {

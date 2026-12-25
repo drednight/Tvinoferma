@@ -37,6 +37,7 @@ import { balanceSettingsColumns } from './columns.js';
 import { bindGuides } from './guides.js';
 import { bindFeedback } from './feedback.js';
 import { bindExternalApiPanel } from './externalApiPanel.js';
+import { bindWardenSettingsPanel, refreshWardenSettingsPanel } from '../modules/warden/settingsPanel.js';
 import { openExportDialog } from '../data/export.js';
 import { openImportDialog } from '../data/import.js';
 import '../core/taskLog.js'; // подключает вид логов «Скрипты» к единому модулю логов
@@ -307,6 +308,7 @@ export async function renderSettings() {
   updateHoursHints();
   renderEventNotifications();
   renderNotifyKinds();
+  void refreshWardenSettingsPanel();
 
   const hk = document.getElementById('hotkeys-list');
   if (hk && !hk.childElementCount) {
@@ -619,6 +621,11 @@ function bindSettingInputs() {
       setSetting(path, value);
       if (path === 'browser.linkOpenMode') updateBrowserLinkModeInputs();
       if (path === 'updates.mode') setSetting('updates.checkOnStartup', true); // совместимость со старыми версиями
+      if (path === 'warden.enabled' && !value) {
+        setSetting('warden.autoCapture', false);
+        const auto = document.querySelector('[data-setting="warden.autoCapture"]');
+        if (auto) auto.checked = false;
+      }
       await persist();
       if (path === 'updates.mode') {
         refreshUpdateSchedule();
@@ -647,6 +654,23 @@ function bindSettingInputs() {
             : 'Контакты будут храниться в state.json.',
           'info'
         );
+      }
+      if (path.startsWith('warden.')) {
+        if (path === 'warden.enabled' && !value && isTauri()) {
+          try {
+            const { wardenCaptureStatus, wardenCaptureStop } = await import('../modules/warden/client.js');
+            const status = await wardenCaptureStatus().catch(() => null);
+            if (status?.running) await wardenCaptureStop();
+          } catch {
+            /* приватный модуль может отсутствовать в сборке */
+          }
+        }
+        applySections(document, state.settings);
+        const active = document.querySelector('.page.active')?.dataset.section;
+        if (active === 'warden' && path === 'warden.enabled' && !value) {
+          document.querySelector('.tab[data-tab="settings"]')?.click();
+        }
+        void refreshWardenSettingsPanel();
       }
     });
   });
@@ -694,6 +718,7 @@ export function bindSettings() {
   }
   bindGuides();
   bindExternalApiPanel();
+  bindWardenSettingsPanel();
   document.getElementById('marathon-site-html')?.addEventListener('change', async event => {
     const input = event.target;
     const file = input.files?.[0];

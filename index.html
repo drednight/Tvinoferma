@@ -1015,6 +1015,29 @@
         </details>
             </div>
             <div class="settings-col">
+<details class="panel fold" id="settings-warden" open>
+          <summary>
+            <h3>🛡 Warden</h3>
+            <p class="muted">Запись игрового трафика, обновление карточек и архив записей.</p>
+          </summary>
+          <div class="settings-checks">
+            <label><input type="checkbox" data-setting="warden.enabled" /> Включить Warden</label>
+            <label><input type="checkbox" data-setting="warden.showInMenu" data-warden-option /> Добавить Warden на основную панель меню</label>
+          </div>
+          <p class="muted" id="warden-settings-status">Состояние Warden проверяется…</p>
+          <div class="settings-checks warden-settings-options" data-warden-options>
+            <label><input type="checkbox" data-setting="warden.autoCapture" data-warden-option /> Автоматически записывать при запуске персонажа или пати</label>
+            <label><input type="checkbox" data-setting="warden.syncPasses" data-warden-option /> Обновлять проходки персонажам по записи</label>
+            <label><input type="checkbox" data-setting="warden.syncStats" data-warden-option /> Обновлять характеристики персонажам по записи</label>
+            <label><input type="checkbox" data-setting="warden.syncSky" data-warden-option /> Обновлять небо и уровень неба по записи</label>
+            <label><input type="checkbox" data-setting="warden.syncNick" data-warden-option /> Менять ник на точный ник из игры</label>
+          </div>
+          <p class="muted">Warden записывает игровой трафик со всех локальных интерфейсов автоматически. После остановки запись пакуется в ZIP-архив с pcap, ключами и краткой сводкой. Для захвата нужны права администратора.</p>
+          <div class="row gap" style="flex-wrap: wrap;">
+            <button type="button" class="btn secondary" id="warden-open-page">Открыть Warden</button>
+            <button type="button" class="btn ghost" id="warden-open-folder">📂 Открыть папку записей</button>
+          </div>
+        </details>
 <details class="panel fold" id="settings-security">
           <summary>
             <h3>🔒 Безопасность</h3>

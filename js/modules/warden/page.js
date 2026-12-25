@@ -1,13 +1,13 @@
 // js/modules/warden/page.js
-// Скрытый раздел Warden в левом меню (под «Инструментами»): запись трафика,
-// разбор ников/проходок (самоцветов грёз) и Арены, отправка записи на сервер.
-// Появляется после фразы «pw-warden» в «Пробном запуске» промокода.
+// Раздел Warden: запись трафика со всех локальных интерфейсов, разбор ников,
+// проходок, характеристик и неба, архив записей и отправка на сервер приёма.
 
 import { escapeHtml } from '../../core/utils.js';
 import { toast } from '../../core/ui.js';
 import { state } from '../../core/state.js';
 import { applySections } from '../../core/sections.js';
 import {
+  wardenEnabled,
   setWardenEnabled,
   wardenAutoCapture,
   setWardenAutoCapture,
@@ -46,7 +46,9 @@ const ERROR_TEXT = {
   warden_upload_busy: 'Отправка уже идёт.',
   warden_capture_failed: 'Не удалось выполнить операцию захвата.',
   warden_summary_failed: 'Не удалось разобрать запись.',
-  warden_upload_config_write_failed: 'Не удалось сохранить настройки отправки.'
+  warden_upload_config_write_failed: 'Не удалось сохранить настройки отправки.',
+  warden_archive_failed: 'Не удалось упаковать запись в архив.',
+  warden_open_folder_failed: 'Не удалось открыть папку записей.'
 };
 
 const errorText = error => {
@@ -148,48 +150,42 @@ function charactersHtml(summary) {
   </table></div>`;
 }
 
-function arenaHtml(summary) {
-  const matches = Array.isArray(summary?.arena?.matches) ? summary.arena.matches : [];
-  if (!matches.length) return '<p class="muted">Боёв Арены в записи не найдено.</p>';
-  return matches
-    .map(m => {
-      const teams = Array.isArray(m.teams) ? m.teams : [];
-      const score = Array.isArray(m.score) ? m.score : [];
-      const winner = m.status === 'finished' && m.winner ? `победила команда ${m.winner}` : 'бой не завершён';
-      const parts = Array.isArray(m.participants) ? m.participants : [];
-      return `<div style="margin-bottom:10px">
-        <div><b>${escapeHtml(teams[0] || 'Команда 1')}</b> ${score[0] ?? 0} : ${score[1] ?? 0} <b>${escapeHtml(teams[1] || 'Команда 2')}</b> <span class="muted">· ${escapeHtml(winner)}</span></div>
-        ${
-          parts.length
-            ? `<table style="width:100%;border-collapse:collapse;font-size:12px;margin-top:4px">
-          <thead><tr><th style="text-align:left">Команда</th><th style="text-align:left">Ник</th><th style="text-align:left">Класс</th><th style="text-align:left">Гильдия</th><th>У/С</th><th>Рейтинг</th></tr></thead>
-          <tbody>${parts
-            .map(
-              p => `<tr>
-              <td style="text-align:center">${escapeHtml(String(p.side ?? ''))}</td>
-              <td><b>${escapeHtml(p.name || '')}</b></td>
-              <td class="muted">${escapeHtml(p.class || '')}</td>
-              <td class="muted">${escapeHtml(p.clan || '')}</td>
-              <td style="text-align:center">${Number(p.kills ?? 0)} / ${Number(p.deaths ?? 0)}</td>
-              <td style="text-align:center">${Number(p.rating ?? 0)}</td>
-            </tr>`
-            )
-            .join('')}</tbody>
-        </table>`
-            : '<p class="muted">Состав боя не разобран.</p>'
-        }
-      </div>`;
-    })
-    .join('');
-}
-
-/** Перейти в раздел Warden (после активации фразой «pw-warden» или из «Инструментов»). */
+/** Перейти в раздел Warden из настроек/инструментов, даже если он не добавлен в меню. */
 export function openWardenPage() {
+  if (!wardenEnabled()) return false;
   applySections(document, state.settings);
   const tab = document.querySelector('.tab[data-tab="warden"]');
-  if (!tab || tab.hidden) return false;
+  if (!tab) return false;
+  const hiddenBySetting = tab.hidden;
+  if (hiddenBySetting) tab.hidden = false;
   tab.click();
+  if (hiddenBySetting) tab.hidden = true;
   return true;
+}
+
+function guideHtml() {
+  return `
+    <section class="warden-card warden-guide">
+      <h4>Мини-гид</h4>
+      <ol class="warden-guide-list">
+        <li>Включите Warden в <b>«Настройки → Данные и безопасность → 🛡 Warden»</b>. Там же можно добавить его на основную панель меню или открыть из «Инструментов».</li>
+        <li>Запустите игру и нажмите <b>«Начать запись»</b> либо включите автозапись при запуске персонажа или пати. Для захвата нужны права администратора.</li>
+        <li>Во время записи Warden расшифровывает игровой трафик на лету и обновляет у сопоставленных персонажей проходки, характеристики, небо и (по желанию) ник.</li>
+        <li>Остановите запись. Она автоматически упакуется в один <code>.zip</code> с pcap, ключами и краткой сводкой; дублирующие расшифрованные потоки не хранятся, чтобы экономить место.</li>
+        <li>Кнопка <b>«Открыть папку записей»</b> показывает архивы в проводнике. Для отправки на сервер приёма укажите его адрес ниже — файлы шифруются публичным ключом сервера.</li>
+      </ol>
+    </section>
+    <section class="warden-card warden-faq">
+      <h4>Вопросы и ответы</h4>
+      <details><summary>Почему нужны права администратора?</summary><p>Захват сетевых пакетов на порту 29000 требует повышенных прав. Без них кнопка записи недоступна; страница предложит перезапустить приложение от администратора.</p></details>
+      <details><summary>Откуда записывается трафик и видно ли IP?</summary><p>Warden автоматически слушает все локальные IPv4-интерфейсы. Выбор и показ IP-адресов в интерфейсе не нужны: запись идёт со всех доступных адресов, а в окне остаются только имя записи и её статистика.</p></details>
+      <details><summary>Где хранятся записи?</summary><p>В папке <code>Документы\\Твиноферма</code> по датам. Кнопка «Открыть папку записей» открывает её в проводнике. Остановленная запись лежит одним ZIP-архивом; внутри — pcap, ключи, метаданные и краткая сводка.</p></details>
+      <details><summary>Что попадает в архив и почему он меньше?</summary><p>В архив входят только файлы, нужные для хранения и повторной расшифровки: <code>запись.pcap</code>, <code>ключи.txt</code>, метаданные и <code>сводка.json</code>. Расшифрованные потоки после остановки не дублируются: основная информация уже получена во время живой расшифровки.</p></details>
+      <details><summary>Что-то отправляется в интернет?</summary><p>Нет, пока не указан сервер приёма и не включена отправка. При отправке архивные файлы шифруются публичным ключом сервера (age X25519); без настроенного адреса Warden работает только локально.</p></details>
+      <details><summary>Почему карточка персонажа не обновилась?</summary><p>Проверьте, что включены нужные галочки обновления, персонаж сопоставлен по PID запущенного клиента или точному нику, а в игре открывались инвентарь, окно характеристик или неба. Закрытые окна и несопоставленные персонажи не меняются.</p></details>
+      <details><summary>Почему запись остановилась сама?</summary><p>Автоматическая запись останавливается через 30 секунд после закрытия всех клиентов игры, если новых запусков не было. Ручная запись сама не останавливается; её можно остановить кнопкой.</p></details>
+      <details><summary>Можно ли пользоваться Warden без меню?</summary><p>Да. Включите Warden в настройках и при желании выключите «Добавить Warden на основную панель меню». Страница остаётся доступной из блока настроек и из раздела «Инструменты».</p></details>
+    </section>`;
 }
 
 export function renderWardenPage(root = document.getElementById('warden-root')) {
@@ -199,7 +195,6 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
   let closed = false;
   let busy = false;
   let status = null;
-  let devices = [];
   let capture = null;
   let summary = null;
   let uploadConfig = { url: '', autoSend: true };
@@ -247,7 +242,7 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
     return `
       <section class="warden-card">
         <h4>Запись трафика</h4>
-        <p class="muted">Порт 29000 Perfect World. Нужны права администратора${admin ? '' : ' (сейчас прав нет)'}; в запись попадает только игровой трафик.</p>
+        <p class="muted">Порт 29000 Perfect World. Нужны права администратора${admin ? '' : ' (сейчас прав нет)'}; запись идёт со всех локальных интерфейсов, в запись попадает только игровой трафик.</p>
         ${
           !admin
             ? `<div class="warden-admin">
@@ -261,13 +256,12 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
             <input type="checkbox" role="switch" data-w-auto-capture ${auto ? 'checked' : ''}/>
             <span>Автоматически записывать при запуске персонажа или пати</span>
           </label>
-          <p class="muted">Запись стартует при нажатии «Запустить» и остановится через 30 секунд после закрытия всех клиентов игры, если новых запусков не было. После остановки запись сжимается в <code>.gz</code> для экономии места и уходит на сервер приёма, если он настроен. Ручная запись этим тумблером не останавливается.</p>
+          <p class="muted">Запись стартует при нажатии «Запустить» и остановится через 30 секунд после закрытия всех клиентов игры, если новых запусков не было. После остановки запись автоматически пакуется в один <code>.zip</code> (pcap, ключи и краткая сводка) для экономии места и уходит на сервер приёма, если он настроен. Ручная запись этим тумблером не останавливается.</p>
         </div>
         <div class="warden-cap-status" data-w-cap-status>${captureText(capture)}</div>
-        <div class="warden-devices">${devices.length ? devices.map(ip => `<label class="warden-check"><input type="checkbox" data-w-device value="${escapeHtml(ip)}" checked/> ${escapeHtml(ip)}</label>`).join('') : '<span class="muted">IPv4-адреса не найдены.</span>'}</div>
         <div class="row gap warden-row">
           <input class="input warden-grow" data-w-cap-name placeholder="Имя записи (необязательно)" value="${escapeHtml(captureName)}"/>
-          <button type="button" class="btn primary" data-w-capture-start ${running || !devices.length || !admin ? 'disabled' : ''}>▶ Начать запись</button>
+          <button type="button" class="btn primary" data-w-capture-start ${running || !admin ? 'disabled' : ''}>▶ Начать запись</button>
           <button type="button" class="btn danger" data-w-capture-stop ${running ? '' : 'disabled'}>⏹ Остановить</button>
         </div>
       </section>`;
@@ -306,11 +300,6 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
         </section>`);
       body.push(`
         <section class="warden-card">
-          <h4>Арена</h4>
-          ${arenaHtml(summary)}
-        </section>`);
-      body.push(`
-        <section class="warden-card">
           <h4>Сервер приёма</h4>
           <p class="muted">Запись шифруется публичным ключом сервера и отправляется туда; в PW Warden её можно забрать и добавить в базу.</p>
           <div class="row gap warden-row">
@@ -324,11 +313,13 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
           </div>
         </section>`);
     }
+    body.push(guideHtml());
     bodyEl.innerHTML = body.join('');
     footEl.innerHTML = `
       <button type="button" class="btn ghost" data-w-refresh>↻ Обновить</button>
+      <button type="button" class="btn ghost" data-w-open-folder>📂 Открыть папку записей</button>
       <span class="sd-foot-spacer"></span>
-      <button type="button" class="btn ghost" data-w-hide title="Скрыть раздел Warden до следующей активации фразой">Скрыть Warden</button>`;
+      <button type="button" class="btn ghost" data-w-hide title="Выключить Warden и скрыть его из меню">Выключить Warden</button>`;
     if (status?.enabled) ensurePoll();
   }
 
@@ -372,15 +363,13 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
         render();
         return;
       }
-      const [devs, cap, upCfg, upStatus, sum] = await Promise.all([
-        warden.wardenCaptureDevices().catch(() => []),
+      const [cap, upCfg, upStatus, sum] = await Promise.all([
         warden.wardenCaptureStatus().catch(() => null),
         warden.wardenUploadConfigGet().catch(() => uploadConfig),
         warden.wardenUploadStatus().catch(() => null),
         warden.wardenSummary().catch(() => summary)
       ]);
       if (!alive() || mine !== seq) return;
-      devices = Array.isArray(devs) ? devs : [];
       capture = cap;
       if (upCfg && typeof upCfg === 'object') uploadConfig = upCfg;
       uploadStatus = upStatus;
@@ -467,15 +456,25 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
 
   wrapper.addEventListener('click', event => {
     const target = event.target.closest?.(
-      '[data-w-relaunch-admin],[data-w-capture-start],[data-w-capture-stop],[data-w-summary-reset],[data-w-upload-save],[data-w-upload-send],[data-w-refresh],[data-w-hide]'
+      '[data-w-relaunch-admin],[data-w-capture-start],[data-w-capture-stop],[data-w-summary-reset],[data-w-upload-save],[data-w-upload-send],[data-w-refresh],[data-w-open-folder],[data-w-hide]'
     );
     if (!target) return;
     event.preventDefault();
+    if (target.dataset.wOpenFolder !== undefined) {
+      void act(event, async () => {
+        const root = await warden.wardenOpenRecordings();
+        setNote(root ? `Папка записей открыта: ${root}` : 'Папка записей открыта.', 'ok');
+        render();
+      });
+      return;
+    }
     if (target.dataset.wHide !== undefined) {
       void act(event, async () => {
+        const wasRunning = !!capture?.running;
+        if (wasRunning) await warden.wardenCaptureStop().catch(() => null);
         await setWardenEnabled(false);
         setNote(null);
-        toast('Раздел Warden скрыт', 'info');
+        toast('Warden выключен', 'info');
         cleanup();
         applySections(document, state.settings);
         const tools = document.querySelector('.tab[data-tab="tools"]:not([hidden])');
@@ -506,10 +505,8 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
     }
     if (target.dataset.wCaptureStart !== undefined) {
       void act(event, async () => {
-        const ips = [...bodyEl.querySelectorAll('[data-w-device]:checked')].map(el => el.value);
-        if (!ips.length) throw new Error('Выберите хотя бы один сетевой адрес');
-        capture = await warden.wardenCaptureStart({ ips, name: captureName.trim() || null });
-        setNote('Запись запущена.', 'ok');
+        capture = await warden.wardenCaptureStart({ name: captureName.trim() || null });
+        setNote('Запись запущена. Захват идёт со всех локальных интерфейсов.', 'ok');
         ensureWardenLiveSync();
         await refresh();
       });

@@ -48,7 +48,8 @@ export const SECTIONS = [
   { id: 'runes', title: 'Руны', paletteIcon: '🔮' },
   { id: 'finance', title: 'Банк', paletteIcon: '₽' },
   { id: 'tools', title: 'Инструменты', paletteIcon: '⚡' },
-  // Скрытый раздел: виден только после активации Warden фразой «pw-warden».
+  // Warden включается в «Настройки → Данные и безопасность»; в меню он попадает,
+  // когда включены и сам Warden, и переключатель «Добавить на основную панель».
   { id: 'warden', title: 'Warden', paletteIcon: '🛡' },
   { id: 'game-macros', title: 'Команды', paletteIcon: '🎮' },
   {
@@ -117,14 +118,14 @@ export function normalizeSectionsSettings(input = {}) {
   return { hidden, order };
 }
 
-/** Доступен ли раздел в текущем состоянии приложения (Warden скрыт до активации). */
-function sectionAvailable(section, settings) {
-  return section.id !== 'warden' || settings?.warden?.enabled === true;
+/** Доступен ли раздел в текущем состоянии приложения (Warden зависит от настроек). */
+export function sectionAvailable(section, settings) {
+  return section.id !== 'warden' || (settings?.warden?.enabled === true && settings?.warden?.showInMenu !== false);
 }
 
 /**
  * Разделы в порядке, заданном пользователем (включая выключенные — они нужны панели настроек).
- * Warden не показывается, пока не активирован фразой «pw-warden».
+ * Warden не показывается, пока не включён и не добавлен в меню.
  * @param {any} [settings]
  * @returns {Section[]}
  */
@@ -187,7 +188,8 @@ export function applySections(doc = document, settings) {
   for (const id of order) {
     const tab = doc.querySelector(`.tab[data-tab="${id}"]`);
     if (!tab) continue;
-    const available = id !== 'warden' || settings?.warden?.enabled === true;
+    const section = sectionById(id);
+    const available = section ? sectionAvailable(section, settings) : true;
     tab.hidden = hidden.includes(id) || !available;
   }
   // Порядок задаём только внутри основного списка: «Настройки» лежат в отдельном блоке

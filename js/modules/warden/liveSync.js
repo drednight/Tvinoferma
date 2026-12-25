@@ -309,8 +309,7 @@ export function clearWardenSummary() {
   const empty = {
     ok: true,
     recording: null,
-    characters: [],
-    arena: { matches: [], sessions: 0, note: 'Записей ещё нет.' }
+    characters: []
   };
   lastRecordingName = null;
   publishSummary(empty);

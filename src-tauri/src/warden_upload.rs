@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::AppHandle;
 
-use crate::warden::{ensure_enabled, root_dir, KEYS_FILE, PCAP_FILE};
+use crate::warden::{ensure_enabled, resolve_recording_path, root_dir, KEYS_FILE, PCAP_FILE};
 use sha2::{Digest, Sha256};
 
 const GAME_VERSION: &str = "1.7.6";
@@ -156,36 +156,64 @@ struct PreparedFile {
     sha256: String,
 }
 
-fn prepare_files(dir: &std::path::Path, public_key: &str) -> Result<Vec<PreparedFile>, String> {
-    let pcap_plain = dir.join(PCAP_FILE);
-    let pcap_gz = dir.join(format!("{PCAP_FILE}.gz"));
-    let pcap = if pcap_plain.is_file() {
-        pcap_plain
-    } else if pcap_gz.is_file() {
-        pcap_gz
-    } else {
-        return Err("warden_pcap_missing".to_string());
-    };
-    let keys = dir.join(KEYS_FILE);
-    if !keys.is_file() {
-        return Err("warden_keys_missing".to_string());
+fn read_plain_entry(source: &std::path::Path, name: &str) -> Result<Option<Vec<u8>>, String> {
+    let path = source.join(name);
+    if !path.is_file() {
+        return Ok(None);
     }
+    let file = std::fs::File::open(&path)
+        .map_err(|e| format!("не удалось прочитать {}: {e}", path.display()))?;
+    let mut bytes = Vec::new();
+    if path.extension().and_then(|s| s.to_str()) == Some("gz") {
+        flate2::read::GzDecoder::new(std::io::BufReader::new(file))
+            .read_to_end(&mut bytes)
+            .map_err(|e| format!("не удалось распаковать {}: {e}", path.display()))?;
+    } else {
+        std::io::Read::read_to_end(&mut std::io::BufReader::new(file), &mut bytes)
+            .map_err(|e| format!("не удалось прочитать {}: {e}", path.display()))?;
+    }
+    Ok(Some(bytes))
+}
+
+/// Прочитать файл записи из папки или ZIP-архива. Возвращает распакованные
+/// байты; отсутствие файла — `Ok(None)`.
+fn read_source_entry(source: &std::path::Path, names: &[&str]) -> Result<Option<Vec<u8>>, String> {
+    if source.is_dir() {
+        for name in names {
+            let plain = source.join(name);
+            if plain.is_file() {
+                return read_plain_entry(source, name);
+            }
+            let gz = format!("{name}.gz");
+            if source.join(&gz).is_file() {
+                return read_plain_entry(source, &gz);
+            }
+        }
+        return Ok(None);
+    }
+    for name in names {
+        if let Some(bytes) = crate::warden_archive::read_entry(source, name)? {
+            if name.ends_with(".gz") {
+                let mut plain = Vec::new();
+                flate2::read::GzDecoder::new(std::io::Cursor::new(bytes))
+                    .read_to_end(&mut plain)
+                    .map_err(|e| format!("не удалось распаковать {name}: {e}"))?;
+                return Ok(Some(plain));
+            }
+            return Ok(Some(bytes));
+        }
+    }
+    Ok(None)
+}
+
+fn prepare_files(source: &std::path::Path, public_key: &str) -> Result<Vec<PreparedFile>, String> {
+    let pcap = read_source_entry(source, &[PCAP_FILE, "запись.pcap.gz"])?
+        .ok_or_else(|| "warden_pcap_missing".to_string())?;
+    let keys = read_source_entry(source, &[KEYS_FILE])?
+        .ok_or_else(|| "warden_keys_missing".to_string())?;
     let mut out = Vec::new();
     {
-        let plain = if pcap.extension().and_then(|s| s.to_str()) == Some("gz") {
-            let file = std::fs::File::open(&pcap)
-                .map_err(|e| format!("не удалось прочитать {}: {e}", pcap.display()))?;
-            let mut decoder = flate2::read::GzDecoder::new(std::io::BufReader::new(file));
-            let mut bytes = Vec::new();
-            decoder
-                .read_to_end(&mut bytes)
-                .map_err(|e| format!("не удалось распаковать {}: {e}", pcap.display()))?;
-            bytes
-        } else {
-            std::fs::read(&pcap)
-                .map_err(|e| format!("не удалось прочитать {}: {e}", pcap.display()))?
-        };
-        let encrypted = encrypt_for_public_key(public_key, &plain)?;
+        let encrypted = encrypt_for_public_key(public_key, &pcap)?;
         let sha256 = sha256_hex(&encrypted);
         let size = encrypted.len() as u64;
         out.push(PreparedFile {
@@ -196,19 +224,14 @@ fn prepare_files(dir: &std::path::Path, public_key: &str) -> Result<Vec<Prepared
             sha256,
         });
     }
-    let mut sources: Vec<(&str, &'static str, std::path::PathBuf)> =
-        vec![("keys.txt.age", "keys", keys)];
-    let description = dir.join("описание.txt");
-    if description.is_file() {
+    let mut sources: Vec<(&str, &'static str, Vec<u8>)> = vec![("keys.txt.age", "keys", keys)];
+    if let Some(description) = read_source_entry(source, &["описание.txt"])? {
         sources.push(("description.txt.age", "description", description));
     }
-    let session_start = dir.join("session_start.txt");
-    if session_start.is_file() {
+    if let Some(session_start) = read_source_entry(source, &["session_start.txt"])? {
         sources.push(("session_start.txt.age", "session_start", session_start));
     }
-    for (archive_name, kind, path) in sources {
-        let plain = std::fs::read(&path)
-            .map_err(|e| format!("не удалось прочитать {}: {e}", path.display()))?;
+    for (archive_name, kind, plain) in sources {
         let encrypted = encrypt_for_public_key(public_key, &plain)?;
         let sha256 = sha256_hex(&encrypted);
         let size = encrypted.len() as u64;
@@ -226,8 +249,8 @@ fn prepare_files(dir: &std::path::Path, public_key: &str) -> Result<Vec<Prepared
 async fn upload_recording_inner(app: AppHandle, recording: String) -> Result<Value, String> {
     ensure_enabled()?;
     let root = root_dir(&app).ok_or_else(|| "warden_root_missing".to_string())?;
-    let dir = root.join(recording.trim().trim_matches(['/', '\\']));
-    if !dir.is_dir() {
+    let dir = resolve_recording_path(&root, &recording)?;
+    if !dir.is_dir() && !dir.is_file() {
         return Err("warden_recording_missing".to_string());
     }
     let config = load_config(&app);
@@ -467,41 +490,52 @@ pub async fn warden_upload_send(app: AppHandle, name: Option<String>) -> Result<
 }
 
 fn latest_recording_name(root: &std::path::Path) -> Option<String> {
-    let mut best: Option<(SystemTime, String)> = None;
-    let days = std::fs::read_dir(root).ok()?;
-    for day in days.flatten() {
-        let day_path = day.path();
-        if !day_path.is_dir() {
-            continue;
-        }
-        let day_name = day.file_name().to_string_lossy().into_owned();
-        if day_name.starts_with('_') {
-            continue;
-        }
-        let Ok(recs) = std::fs::read_dir(&day_path) else {
-            continue;
-        };
-        for rec in recs.flatten() {
-            let path = rec.path();
-            if !path.is_dir()
-                || !(path.join(PCAP_FILE).is_file()
-                    || path.join(format!("{PCAP_FILE}.gz")).is_file())
-            {
-                continue;
-            }
-            let name = rec.file_name().to_string_lossy().into_owned();
-            let modified = std::fs::metadata(&path)
-                .and_then(|m| m.modified())
-                .unwrap_or(UNIX_EPOCH);
-            if best.as_ref().map(|(t, _)| modified > *t).unwrap_or(true) {
-                best = Some((modified, format!("{day_name}/{name}")));
-            }
-        }
-    }
-    best.map(|(_, name)| name)
+    crate::warden::latest_recording_path(root).map(|(name, _)| name)
 }
 
 #[tauri::command]
 pub fn warden_upload_status() -> Value {
     current_status()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_recording_files_from_zip_and_legacy_folder() {
+        let root = std::env::temp_dir().join(format!("tf-warden-upload-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let pcap_path = root.join("pcap.bin");
+        let keys_path = root.join("keys.txt");
+        std::fs::write(&pcap_path, b"pcap-data").unwrap();
+        std::fs::write(&keys_path, b"conn=1\n").unwrap();
+        let archive = root.join("rec.zip");
+        crate::warden_archive::write_zip(
+            &archive,
+            &[
+                ("запись.pcap", pcap_path.clone()),
+                ("ключи.txt", keys_path.clone()),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            read_source_entry(&archive, &["запись.pcap"]).unwrap(),
+            Some(b"pcap-data".to_vec())
+        );
+        assert_eq!(
+            read_source_entry(&archive, &["ключи.txt"]).unwrap(),
+            Some(b"conn=1\n".to_vec())
+        );
+
+        let legacy = root.join("legacy");
+        std::fs::create_dir_all(&legacy).unwrap();
+        std::fs::write(legacy.join("ключи.txt"), b"conn=2\n").unwrap();
+        assert_eq!(
+            read_source_entry(&legacy, &["ключи.txt"]).unwrap(),
+            Some(b"conn=2\n".to_vec())
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

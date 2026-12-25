@@ -1,9 +1,10 @@
 //! Приватная реализация Warden: живой захват порта 29000, вывод ключей,
 //! расшифровка записанного pcap. Компилируется только с `warden-private`.
 
-use crate::warden::{WardenCaptureStatus, WardenDecodeResult, DECODED_DIR, KEYS_FILE, PCAP_FILE};
-use flate2::write::GzEncoder;
-use flate2::Compression;
+use crate::warden::{
+    WardenCaptureStatus, WardenDecodeResult, ARCHIVE_SUMMARY_FILE, DECODED_DIR, KEYS_FILE,
+    PCAP_FILE,
+};
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufReader, Read, Write};
@@ -411,23 +412,8 @@ fn live_decoder_loop(
     engine.close();
 }
 
-fn parse_ipv4(value: &str) -> Option<[u8; 4]> {
-    value
-        .trim()
-        .parse::<std::net::Ipv4Addr>()
-        .ok()
-        .map(|ip| ip.octets())
-}
-
 pub fn is_admin() -> bool {
     pwcap::capture::is_admin()
-}
-
-pub fn devices() -> Vec<String> {
-    pwcap::capture::local_ipv4s()
-        .iter()
-        .map(|ip| pwcap::net::ip_str(*ip))
-        .collect()
 }
 
 fn ensure_auto_watcher() {
@@ -561,7 +547,6 @@ pub fn capture_status() -> Result<WardenCaptureStatus, String> {
 pub fn start_capture(
     recording_dir: &Path,
     recording_name: &str,
-    ips: &[String],
 ) -> Result<WardenCaptureStatus, String> {
     let mut guard = CAPTURE.lock().map_err(|_| "warden_state_unavailable")?;
     if guard.is_some() {
@@ -570,11 +555,8 @@ pub fn start_capture(
     if !pwcap::capture::is_admin() {
         return Err("warden_admin_required".to_string());
     }
-    let targets: Vec<[u8; 4]> = if ips.is_empty() {
-        pwcap::capture::local_ipv4s()
-    } else {
-        ips.iter().filter_map(|s| parse_ipv4(s)).collect()
-    };
+    // Захватываем со всех локальных IPv4-интерфейсов: выбор IP пользователю не показывается.
+    let targets: Vec<[u8; 4]> = pwcap::capture::local_ipv4s();
     if targets.is_empty() {
         return Err("warden_no_ipv4".to_string());
     }
@@ -696,45 +678,47 @@ pub fn start_capture(
     Ok(status)
 }
 
-fn gzip_and_remove(path: &Path) -> Result<u64, String> {
-    if !path.is_file() {
-        return Ok(0);
-    }
-    let name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .ok_or_else(|| "warden_archive_failed".to_string())?;
-    let gz_path = path.with_file_name(format!("{name}.gz"));
-    let original_len = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-    let src = File::open(path).map_err(|_| "warden_archive_failed".to_string())?;
-    let dst = File::create(&gz_path).map_err(|_| "warden_archive_failed".to_string())?;
-    let mut enc = GzEncoder::new(std::io::BufWriter::new(dst), Compression::new(6));
-    std::io::copy(&mut BufReader::new(src), &mut enc)
-        .map_err(|_| "warden_archive_failed".to_string())?;
-    let mut out = enc
-        .finish()
-        .map_err(|_| "warden_archive_failed".to_string())?;
-    out.flush()
-        .map_err(|_| "warden_archive_failed".to_string())?;
-    let gz_len = fs::metadata(&gz_path).map(|m| m.len()).unwrap_or(0);
-    fs::remove_file(path).map_err(|_| "warden_archive_failed".to_string())?;
-    Ok(original_len.saturating_sub(gz_len))
+/// Краткая сводка по расшифрованным потокам сохраняется в архив: после
+/// остановки дублирующие потоки не хранятся отдельно.
+fn write_stop_summary(dir: &Path, recording_name: &str) -> Result<(), String> {
+    let characters = crate::warden_parse::gems::scan_dir(dir);
+    let value = serde_json::json!({
+        "ok": true,
+        "recording": recording_name,
+        "characters": characters,
+    });
+    let bytes = serde_json::to_vec(&value).map_err(|_| "warden_summary_failed".to_string())?;
+    fs::write(dir.join(ARCHIVE_SUMMARY_FILE), bytes)
+        .map_err(|_| "warden_archive_failed".to_string())
 }
 
-/// Сжать pcap и расшифрованные потоки после остановки записи. Сжатые файлы
-/// (`*.gz`) читаются разбором и отправкой так же, как исходные.
-fn archive_recording(dir: &Path) -> Result<u64, String> {
-    let mut saved = gzip_and_remove(&dir.join(PCAP_FILE))?;
-    let decoded = dir.join(DECODED_DIR);
-    if let Ok(rd) = fs::read_dir(&decoded) {
-        for entry in rd.flatten() {
-            let path = entry.path();
-            if path.is_file() && path.extension().and_then(|s| s.to_str()) == Some("bin") {
-                saved += gzip_and_remove(&path).unwrap_or(0);
-            }
-        }
-    }
-    Ok(saved)
+/// Упаковать запись в один ZIP: pcap, ключи, метаданные и краткая сводка.
+/// Расшифрованные потоки не дублируются — при необходимости pcap можно
+/// расшифровать заново по ключам. После успешной упаковки папка удаляется.
+fn archive_recording(dir: &Path, recording_name: &str) -> Result<PathBuf, String> {
+    write_stop_summary(dir, recording_name)?;
+    let parent = dir
+        .parent()
+        .ok_or_else(|| "warden_archive_failed".to_string())?;
+    let name = dir
+        .file_name()
+        .and_then(|value| value.to_str())
+        .ok_or_else(|| "warden_archive_failed".to_string())?;
+    let archive = parent.join(format!("{name}.zip"));
+    let files: Vec<(&str, PathBuf)> = vec![
+        (PCAP_FILE, dir.join(PCAP_FILE)),
+        (KEYS_FILE, dir.join(KEYS_FILE)),
+        ("session_start.txt", dir.join("session_start.txt")),
+        ("описание.txt", dir.join("описание.txt")),
+        (ARCHIVE_SUMMARY_FILE, dir.join(ARCHIVE_SUMMARY_FILE)),
+        (
+            "расшифровка/stream_pids.txt",
+            dir.join(DECODED_DIR).join("stream_pids.txt"),
+        ),
+    ];
+    crate::warden_archive::write_zip(&archive, &files)?;
+    fs::remove_dir_all(dir).map_err(|_| "warden_archive_failed".to_string())?;
+    Ok(archive)
 }
 
 fn finish_stop_capture(h: CaptureHandle) -> Result<WardenCaptureStatus, String> {
@@ -768,7 +752,7 @@ fn finish_stop_capture(h: CaptureHandle) -> Result<WardenCaptureStatus, String> 
             derived.iter().map(key_line),
         );
     }
-    let _ = archive_recording(&h.recording_dir);
+    let _ = archive_recording(&h.recording_dir, &h.recording_name);
     Ok(status)
 }
 
@@ -900,23 +884,44 @@ mod tests {
 
     #[cfg(feature = "warden-private")]
     #[test]
-    fn archive_recording_gzips_pcap_and_streams() {
-        let dir = std::env::temp_dir().join(format!("tf-warden-arch-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+    fn archive_recording_packs_pcap_keys_and_summary_into_zip() {
+        let root = std::env::temp_dir().join(format!("tf-warden-arch-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let dir = root.join("01-01-2026").join("запись");
         let streams = dir.join(DECODED_DIR);
         fs::create_dir_all(&streams).unwrap();
         fs::write(dir.join(PCAP_FILE), vec![7u8; 1024]).unwrap();
+        fs::write(dir.join(KEYS_FILE), "conn=test\n").unwrap();
+        fs::write(dir.join("session_start.txt"), "1").unwrap();
         fs::write(streams.join("s2c_1.bin"), vec![5u8; 2048]).unwrap();
-        let saved = archive_recording(&dir).unwrap();
-        assert!(saved > 0);
-        assert!(!dir.join(PCAP_FILE).exists());
-        assert!(dir.join(format!("{PCAP_FILE}.gz")).is_file());
-        assert!(!streams.join("s2c_1.bin").exists());
-        let gz = streams.join("s2c_1.bin.gz");
-        assert!(gz.is_file());
-        let restored = crate::warden_parse::read_stream(&gz).unwrap();
-        assert_eq!(restored, vec![5u8; 2048]);
-        let _ = fs::remove_dir_all(&dir);
+        let archive = archive_recording(&dir, "01-01-2026/запись").unwrap();
+        assert!(!dir.exists());
+        assert_eq!(archive, root.join("01-01-2026").join("запись.zip"));
+        assert!(archive.is_file());
+        assert_eq!(
+            crate::warden_archive::read_entry(&archive, PCAP_FILE)
+                .unwrap()
+                .unwrap(),
+            vec![7u8; 1024]
+        );
+        assert_eq!(
+            crate::warden_archive::read_entry(&archive, KEYS_FILE)
+                .unwrap()
+                .unwrap(),
+            b"conn=test\n".to_vec()
+        );
+        let summary = crate::warden_archive::read_entry(&archive, ARCHIVE_SUMMARY_FILE)
+            .unwrap()
+            .unwrap();
+        let parsed: serde_json::Value = serde_json::from_slice(&summary).unwrap();
+        assert_eq!(parsed["recording"], "01-01-2026/запись");
+        assert!(parsed["characters"].is_array());
+        assert!(
+            crate::warden_archive::read_entry(&archive, "расшифровка/s2c_1.bin")
+                .unwrap()
+                .is_none()
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

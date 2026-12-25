@@ -169,6 +169,7 @@ export function mergeSettings(input = {}) {
     guild: normalizeGuildSettings(input.guild),
     warden: {
       enabled: input.warden?.enabled === true,
+      showInMenu: input.warden?.showInMenu !== false,
       autoCapture: input.warden?.enabled === true && input.warden?.autoCapture === true,
       syncPasses: input.warden?.syncPasses !== false,
       syncStats: input.warden?.syncStats !== false,

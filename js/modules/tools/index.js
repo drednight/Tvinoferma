@@ -140,7 +140,7 @@ export function renderTools() {
         ? `<section class="tools-block" aria-labelledby="tools-warden-title">
       <header class="tools-block-head">
         <h3 id="tools-warden-title">Warden</h3>
-        <p class="muted">Скрытый раздел записей трафика, ключей и расшифровки.</p>
+        <p class="muted">Запись игрового трафика, обновление карточек и архив записей.</p>
       </header>
       <div class="tools-actions">
         <button type="button" class="btn secondary" data-tools-act="open-warden">Открыть Warden</button>

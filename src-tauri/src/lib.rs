@@ -73,6 +73,7 @@ mod stats_ocr;
 mod tray;
 mod vault;
 mod warden;
+mod warden_archive;
 #[cfg(feature = "warden-private")]
 mod warden_parse;
 #[cfg(feature = "warden-private")]
@@ -405,7 +406,7 @@ pub fn run() {
             warden::warden_auto_capture_end,
             warden::warden_capture_stop,
             warden::warden_capture_status,
-            warden::warden_capture_devices,
+            warden::warden_open_recordings,
             warden::warden_summary,
             warden::warden_summary_reset,
             warden_upload::warden_upload_config_get,
