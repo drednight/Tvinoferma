@@ -51,6 +51,98 @@ describe('Warden закрыт до включения пользователем
     expect(root.querySelector('[data-w-capture-start]')).toBeNull();
   });
 
+  it('после включения страница показывает запись, кнопки остановки и обновлённую сводку', async () => {
+    state.settings.warden.enabled = true;
+    mocks.invoke.mockImplementation(async command => {
+      if (command === 'warden_status') {
+        return {
+          enabled: true,
+          root: 'C:\\Users\\Test\\Documents\\Твиноферма',
+          rootExists: true,
+          admin: true
+        };
+      }
+      if (command === 'warden_capture_status') {
+        return {
+          running: true,
+          admin: true,
+          recording: '25-12-2026/запись 14-00',
+          pcap: 'запись.pcap',
+          keys: 'ключи.txt',
+          packets: 10,
+          bytes: 2048,
+          skipped: 0,
+          seconds: 5,
+          keysCount: 1,
+          decodedPackets: 3
+        };
+      }
+      if (command === 'warden_summary') {
+        return {
+          recording: '25-12-2026/запись 14-00',
+          characters: [
+            {
+              character_id: 1,
+              character: 'Тестовый',
+              pid: null,
+              has_inventory: true,
+              weapon: 1,
+              relic: 2,
+              armor: 3,
+              realm: { level: 15, exp: 100 },
+              stats: {
+                level: 100,
+                hp: 99126,
+                stats_sets: {
+                  pa: { pa: 700, hp: 99126 },
+                  pz: { pz: 650, hp: 99126 }
+                }
+              }
+            }
+          ]
+        };
+      }
+      return null;
+    });
+    const root = document.body.appendChild(document.createElement('div'));
+    renderWardenPage(root);
+    await vi.waitFor(() => expect(root.querySelector('[data-w-capture-stop]')).not.toBeNull());
+    expect(root.textContent).toContain('Запись трафика');
+    expect(root.textContent).toContain('Остановить');
+    expect(root.textContent).toContain('Новый сегмент');
+    expect(root.textContent).toContain('Тестовый');
+  });
+
+  it('кнопки записи видны сразу, даже если сводка ещё читается', async () => {
+    state.settings.warden.enabled = true;
+    mocks.invoke.mockImplementation(command => {
+      if (command === 'warden_status')
+        return Promise.resolve({ enabled: true, root: null, rootExists: false, admin: true });
+      if (command === 'warden_capture_status') {
+        return Promise.resolve({
+          running: true,
+          admin: true,
+          recording: '25-12-2026/запись 14-00',
+          pcap: 'запись.pcap',
+          keys: 'ключи.txt',
+          packets: 10,
+          bytes: 2048,
+          skipped: 0,
+          seconds: 5,
+          keysCount: 1,
+          decodedPackets: 3
+        });
+      }
+      if (command === 'warden_summary') return new Promise(() => {});
+      return Promise.resolve(null);
+    });
+    const root = document.body.appendChild(document.createElement('div'));
+    renderWardenPage(root);
+    await vi.waitFor(() => expect(root.querySelector('[data-w-capture-stop]')?.disabled).toBe(false));
+    expect(root.textContent).toContain('Остановить');
+    expect(root.textContent).toContain('Новый сегмент');
+  });
+
   it('в настройках при выключенном Warden скрыты опции и кнопки открытия страницы/папки', async () => {
     await refreshWardenSettingsPanel();
     expect(document.querySelector('[data-warden-options]').hidden).toBe(true);

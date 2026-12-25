@@ -265,6 +265,16 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
       </section>`;
   }
 
+  function summaryRowsHtml() {
+    try {
+      return charactersHtml(summary);
+    } catch (error) {
+      // Ошибка в одной строке сводки не должна скрывать управление записью.
+      console.error('[WARDEN] Ошибка отрисовки сводки:', error);
+      return `<p class="tf-warn">Не удалось показать сводку: ${escapeHtml(errorText(error))}</p>`;
+    }
+  }
+
   function render() {
     if (!alive()) return;
     const body = [];
@@ -294,7 +304,7 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
             <label class="warden-check"><input type="checkbox" data-w-sync-nick ${sync.syncNick ? 'checked' : ''}/> Менять ник на точный ник из игры</label>
             <p class="muted">Обновляются только персонажи, которых удалось сопоставить: по PID запущенного клиента, иначе по точному нику. Проходки и характеристики сохраняются по мере поступления пакетов и перед остановкой записи.</p>
           </div>
-          ${charactersHtml(summary)}
+          ${summaryRowsHtml()}
         </section>`);
     }
     body.push(guideHtml());
@@ -337,18 +347,18 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
       const st = await warden.wardenStatus();
       if (!alive() || mine !== seq) return;
       status = st;
-      if (!st.enabled) {
-        render();
-        return;
-      }
-      const [cap, sum] = await Promise.all([
-        warden.wardenCaptureStatus().catch(() => null),
-        warden.wardenSummary().catch(() => summary)
-      ]);
+      // Кнопки записи нужны сразу после ответа о состоянии, не дожидаясь
+      // разбора большой сводки или старого архива.
+      render();
+      if (!st.enabled) return;
+      const cap = await warden.wardenCaptureStatus().catch(() => null);
       if (!alive() || mine !== seq) return;
       capture = cap;
-      summary = sum;
       if (cap?.running) ensureWardenLiveSync();
+      render();
+      const sum = await warden.wardenSummary().catch(() => summary);
+      if (!alive() || mine !== seq) return;
+      summary = sum;
       void applyWardenSummary(sum).catch(() => {});
     } catch (error) {
       if (!alive()) return;
