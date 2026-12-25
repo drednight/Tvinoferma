@@ -47,7 +47,7 @@ pub async fn fetch_and_parse_balance_v4(
     task.finish(Some(&char_id), close_after.unwrap_or(true), error.is_none())
         .await;
 
-    println!("[BALANCE] {} -> {:?} ({:?})", char_id, balance, error);
+    debug_println!("[BALANCE] {} -> {:?} ({:?})", char_id, balance, error);
     let payload = serde_json::json!({ "charId": char_id, "balance": balance, "error": error });
     let _ = app.emit("pw-balance-result-global", payload.clone());
     Ok(payload)

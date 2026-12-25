@@ -480,9 +480,12 @@ pub async fn bank_verify(app: AppHandle, char_id: String) -> Result<serde_json::
         ("offline", "online") => "ОК: сессия из банка работает",
         (_, _) => "НЕ СРАБОТАЛО: после записи кук из банка вход не появился. Возможно, для входа нужны куки других доменов (см. BANK_DOMAINS)",
     };
-    println!(
+    debug_println!(
         "[BANK] verify {}: before={} after={} -> {}",
-        char_id, before, after, verdict
+        char_id,
+        before,
+        after,
+        verdict
     );
 
     Ok(serde_json::json!({

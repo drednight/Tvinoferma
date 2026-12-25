@@ -38,7 +38,7 @@ pub const APP_NAME: &str = "Твиноферма — тестовая сборк
 pub fn register_at_startup() {
     #[cfg(windows)]
     if let Err(e) = registered() {
-        println!("[NOTIFY] не удалось зарегистрировать приложение в Windows: {e}");
+        debug_println!("[NOTIFY] не удалось зарегистрировать приложение в Windows: {e}");
     }
 }
 

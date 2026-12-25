@@ -22,6 +22,23 @@
 //!
 //! Скрипты, которые внедряются в страницы сайта, лежат в `src/scripts/*.js`.
 
+/// Диагностика в консоль только для отладочных сборок. В релизе не выводим
+/// идентификаторы персонажей, балансы, ники, пути и подробности хранилища.
+macro_rules! debug_println {
+    ($($arg:tt)*) => {{
+        #[cfg(debug_assertions)]
+        println!($($arg)*);
+    }};
+}
+
+/// То же для потока ошибок: подробности остаются только в отладочной сборке.
+macro_rules! debug_eprintln {
+    ($($arg:tt)*) => {{
+        #[cfg(debug_assertions)]
+        eprintln!($($arg)*);
+    }};
+}
+
 mod auth;
 mod automation;
 mod autostart;
@@ -213,7 +230,7 @@ pub fn run() {
                 WindowEvent::CloseRequested { .. }
                     if label.starts_with("sync-win-") || label.starts_with("popup-sync-win-") =>
                 {
-                    println!("[RUST EVENT] Browser window closed: {}", label);
+                    debug_println!("[RUST EVENT] Browser window closed: {}", label);
                     let _ = window.app_handle().emit_to(
                         "main",
                         "browser-window-closed",

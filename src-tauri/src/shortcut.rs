@@ -90,17 +90,19 @@ pub fn ensure_russian_shortcut() {
                 ShortcutAction::Rename => {
                     let target = path.with_file_name(RUSSIAN_NAME);
                     match std::fs::rename(path, &target) {
-                        Ok(()) => println!("[SHORTCUT] ярлык переименован: {}", target.display()),
+                        Ok(()) => {
+                            debug_println!("[SHORTCUT] ярлык переименован: {}", target.display())
+                        }
                         // Прав на общую папку может не быть — это не ошибка приложения
-                        Err(e) => println!("[SHORTCUT] не удалось переименовать ярлык: {e}"),
+                        Err(e) => debug_println!("[SHORTCUT] не удалось переименовать ярлык: {e}"),
                     }
                 }
                 ShortcutAction::RemoveLatin => match std::fs::remove_file(path) {
-                    Ok(()) => println!(
+                    Ok(()) => debug_println!(
                         "[SHORTCUT] лишний латинский ярлык удалён: {}",
                         path.display()
                     ),
-                    Err(e) => println!("[SHORTCUT] не удалось удалить лишний ярлык: {e}"),
+                    Err(e) => debug_println!("[SHORTCUT] не удалось удалить лишний ярлык: {e}"),
                 },
                 ShortcutAction::Nothing => {}
             }

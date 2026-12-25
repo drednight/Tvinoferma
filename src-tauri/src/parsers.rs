@@ -275,7 +275,7 @@ pub fn load_selectors_override(app: &AppHandle) {
         return;
     };
     if validate_selectors(&json).is_err() {
-        println!("[PARSERS] parser-selectors.json проигнорирован: неверный формат");
+        debug_println!("[PARSERS] parser-selectors.json проигнорирован: неверный формат");
         return;
     }
     if let Ok(mut value) = selectors_override().lock() {
@@ -395,7 +395,7 @@ pub fn tf_log(app: &AppHandle, scope: &str, level: &str, message: impl Into<Stri
         return;
     }
     let message: String = message.into();
-    println!("[{}] {}: {}", scope, level, message);
+    debug_println!("[{}] {}: {}", scope, level, message);
     let _ = app.emit(
         "tf-task-log",
         serde_json::json!({ "scope": scope, "level": level, "message": message }),

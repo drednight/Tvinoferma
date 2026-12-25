@@ -49,9 +49,10 @@ pub async fn fetch_marathon_progress_v1(
             serde_json::json!({ "charId": char_id, "quests": [], "error": "timeout_parsing_marathon" })
         }
     };
-    println!(
+    debug_println!(
         "[MARATHON-PARSER] {} -> error: {:?}",
-        char_id, payload["error"]
+        char_id,
+        payload["error"]
     );
     let _ = app.emit("marathon-progress-result-global", payload);
     Ok(())

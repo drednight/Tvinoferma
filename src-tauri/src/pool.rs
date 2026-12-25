@@ -196,7 +196,7 @@ impl TaskWin {
                         if let Err(e) =
                             cookie_bank::save_from_window(&self.app, id, &self.window).await
                         {
-                            println!("[POOL] не удалось обновить банк для {}: {}", id, e);
+                            debug_println!("[POOL] не удалось обновить банк для {}: {}", id, e);
                         }
                     }
                 }
@@ -257,17 +257,19 @@ pub async fn acquire(app: &AppHandle, char_id: &str, url: &str) -> Result<TaskWi
                     })
                 }
                 Err(e) => {
-                    println!(
+                    debug_println!(
                         "[POOL] {}: сессия из банка не подставилась ({}), использую профиль",
-                        char_id, e
+                        char_id,
+                        e
                     );
                     free_slot(app, slot);
                 }
             },
             Err(e) if e == "cancelled" => return Err(e),
-            Err(e) => println!(
+            Err(e) => debug_println!(
                 "[POOL] {}: воркер недоступен ({}), использую профиль",
-                char_id, e
+                char_id,
+                e
             ),
         }
     }

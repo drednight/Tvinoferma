@@ -155,7 +155,7 @@ fn guard_popups<'a, M: Manager<tauri::Wry>>(
     }
     builder.on_new_window(move |url, features| {
         // В лог попадает только адрес без параметров: в них бывают коды входа
-        println!(
+        debug_println!(
             "[WINDOW] {}: запрос нового окна -> {}{}",
             label,
             url.host_str().unwrap_or("?"),
@@ -170,9 +170,10 @@ fn guard_popups<'a, M: Manager<tauri::Wry>>(
             let data_dir = match profile_dir(&app, &profile_key) {
                 Ok(dir) => dir,
                 Err(error) => {
-                    eprintln!(
+                    debug_eprintln!(
                         "[WINDOW] {}: не удалось подготовить OAuth-профиль: {}",
-                        label, error
+                        label,
+                        error
                     );
                     return NewWindowResponse::Deny;
                 }
@@ -231,16 +232,17 @@ fn guard_popups<'a, M: Manager<tauri::Wry>>(
             // пришлось бы собирать окно заново. owner_raw возвращает builder как есть.
             match app.get_webview_window(&label).map(|p| p.hwnd()).transpose() {
                 Ok(Some(owner)) => popup_builder = popup_builder.owner_raw(owner),
-                Ok(None) => eprintln!(
+                Ok(None) => debug_eprintln!(
                     "[WINDOW] {}: у окна нет HWND, попап создан без владельца",
                     label
                 ),
                 Err(error) => {
                     // Окно-владелец недоступно — создаём обычное окно, подъём останется на
                     // raise_above_parent. Лучше окно ненадолго снизу, чем никакого.
-                    eprintln!(
+                    debug_eprintln!(
                         "[WINDOW] {}: не удалось сделать попап принадлежащим родителю: {}",
-                        label, error
+                        label,
+                        error
                     );
                 }
             }
@@ -254,9 +256,10 @@ fn guard_popups<'a, M: Manager<tauri::Wry>>(
                     NewWindowResponse::Create { window }
                 }
                 Err(error) => {
-                    eprintln!(
+                    debug_eprintln!(
                         "[WINDOW] {}: не удалось открыть OAuth-окно: {}",
-                        label, error
+                        label,
+                        error
                     );
                     NewWindowResponse::Deny
                 }

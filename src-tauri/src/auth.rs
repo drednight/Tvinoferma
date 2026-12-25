@@ -86,7 +86,7 @@ pub async fn check_login_status_http(
             ),
         );
     }
-    println!(
+    debug_println!(
         "[AUTH] {} -> {} ({:?}) {} мс [окно {} / переход {} / разбор {} / куки {}]",
         char_id,
         status,
