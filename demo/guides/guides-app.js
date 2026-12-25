@@ -238,7 +238,7 @@ function renderFilters() {
     'Дух Крови': 'dk.webp',
     Жнец: 'kosa.webp',
     Призрак: 'gost.webp',
-    Гвардеец: 'canglong.webp'
+    Гвардеец: 'guardian.webp'
   };
 
   els.filterClass.innerHTML = `
@@ -470,7 +470,7 @@ function classIconFile(className) {
     'Дух Крови': 'dk.webp',
     Жнец: 'kosa.webp',
     Призрак: 'gost.webp',
-    Гвардеец: 'canglong.webp'
+    Гвардеец: 'guardian.webp'
   };
   return map[className] || 'var.webp';
 }

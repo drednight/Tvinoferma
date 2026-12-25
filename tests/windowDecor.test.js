@@ -26,7 +26,7 @@ describe('название и значок окна клиента', () => {
 
   it('старое название класса «Канглонг» превращается в «Гвардеец» при загрузке', () => {
     expect(CLASSES).toContain('Гвардеец');
-    expect(CLASS_ICON_MAP['Гвардеец']).toBe('canglong.webp');
+    expect(CLASS_ICON_MAP['Гвардеец']).toBe('guardian.webp');
     const st = normalizeState({
       characters: [
         { id: 'a', nick: 'Старый', class: 'Канглонг' },

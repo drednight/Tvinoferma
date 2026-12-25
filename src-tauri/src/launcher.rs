@@ -3322,7 +3322,7 @@ fn class_icon_bytes(class: &str) -> Option<Vec<u8>> {
         ("Дух Крови", "dk.webp"),
         ("Жнец", "kosa.webp"),
         ("Призрак", "gost.webp"),
-        ("Гвардеец", "canglong.webp"),
+        ("Гвардеец", "guardian.webp"),
     ];
     // Старое название класса из прежних карточек и открытых окон.
     let mut class = class.trim();

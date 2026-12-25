@@ -57,7 +57,7 @@ export const CLASS_ICON_MAP = {
   'Дух Крови': 'dk.webp',
   Жнец: 'kosa.webp',
   Призрак: 'gost.webp',
-  Гвардеец: 'canglong.webp'
+  Гвардеец: 'guardian.webp'
 };
 
 // Функция-помощник для получения URL иконки или fallback-буквы
