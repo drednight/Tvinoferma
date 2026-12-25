@@ -201,7 +201,7 @@ describe('updater: проверка и установка', () => {
     expect(relaunchMock).toHaveBeenCalledTimes(1);
   });
 
-  it.each(['acceptance', 'acceptance-shared', 'unknown', null])(
+  it.each(['dev', 'acceptance', 'acceptance-shared', 'unknown', null])(
     'не проверяет и не устанавливает обновления для профиля %s',
     async profile => {
       vi.useFakeTimers();
@@ -314,6 +314,15 @@ describe('updateUi: кнопка в шапке и окно', () => {
     ui.initUpdateUi();
     expect(document.getElementById('check-updates-btn').disabled).toBe(true);
     expect(document.getElementById('update-status').textContent).toContain('Обновления отключены');
+  });
+
+  it('в режиме разработки сообщает, что обновления отключены, и не проверяет GitHub', async () => {
+    mod.setUpdateBuildProfile('dev');
+    ui.initUpdateUi();
+    expect(document.getElementById('check-updates-btn').disabled).toBe(true);
+    expect(document.getElementById('update-status').textContent).toContain('в режиме разработки');
+    await mod.checkForUpdates();
+    expect(checkMock).not.toHaveBeenCalled();
   });
 
   it('кнопка скрыта, пока обновления нет', () => {

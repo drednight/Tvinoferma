@@ -173,8 +173,12 @@ export async function boot() {
       } catch {
         // Missing or malformed profile must not enable the updater.
       }
+      // В режиме разработки (npm run tauri dev) не проверяем обновления на GitHub
+      // при каждой перезагрузке окна. В тестах Vite MODE=test, профиль остаётся как есть.
+      const devRuntime = import.meta.env?.DEV === true && import.meta.env?.MODE !== 'test';
+      if (devRuntime && profile === 'stable') profile = 'dev';
       setUpdateBuildProfile(profile);
-      if (profile !== 'stable') {
+      if (profile !== 'stable' && profile !== 'dev') {
         const banner = document.getElementById('build-profile-banner');
         if (banner) {
           banner.hidden = false;
@@ -552,10 +556,6 @@ export async function boot() {
     renderActiveTab('today');
 
     console.log('[BOOT] Application ready.');
-    if (isTauri() && !startupReadOnly)
-      void import('./modules/automation/promoDiscovery.js')
-        .then(m => m.promoDiscovery().check({ force: true }))
-        .catch(() => {});
 
     // Только ранее закреплённые облачные наборы: отсутствие привязки не создаёт новый.
     if (isTauri() && !startupReadOnly) window.dispatchEvent(new CustomEvent('tf-cloud-startup-check'));

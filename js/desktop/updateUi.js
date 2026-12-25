@@ -6,7 +6,7 @@ import { escapeHtml } from '../core/utils.js';
 import { openOverlay } from '../modules/marathons/overlay.js';
 import { parseChangelog, renderHistoryHtml } from './changelog.js';
 import { state as appState } from '../core/state.js';
-import { installUpdate, checkForUpdates, updatesDisabledForBuild } from './updater.js';
+import { installUpdate, checkForUpdates, updatesDisabledForBuild, isDevelopmentBuild } from './updater.js';
 import { resolveUpdateMode, nextCheckText } from './updateSchedule.js';
 import {
   subscribeUpdate,
@@ -87,9 +87,11 @@ function renderUpdateHistory() {
 export function refreshUpdateSchedule() {
   const el = document.getElementById('update-next-check');
   if (el)
-    el.textContent = updatesDisabledForBuild()
-      ? 'Проверка обновлений отключена для этой сборки'
-      : nextCheckText(resolveUpdateMode(appState.settings));
+    el.textContent = isDevelopmentBuild()
+      ? 'Проверка обновлений отключена в режиме разработки'
+      : updatesDisabledForBuild()
+        ? 'Проверка обновлений отключена для этой сборки'
+        : nextCheckText(resolveUpdateMode(appState.settings));
 }
 
 /** Подключает кнопку в шапке и блок в настройках. Вызывать один раз при старте. */
@@ -123,7 +125,11 @@ export function initUpdateUi() {
     }
     refreshUpdateSchedule();
     if (status)
-      status.textContent = disabledForBuild ? 'Обновления отключены для этого профиля' : statusText(s, { supported });
+      status.textContent = isDevelopmentBuild()
+        ? 'Обновления отключены в режиме разработки'
+        : disabledForBuild
+          ? 'Обновления отключены для этого профиля'
+          : statusText(s, { supported });
     if (checkedAt) checkedAt.textContent = checkedAtText(s);
     if (installBtn) {
       installBtn.hidden = !show;

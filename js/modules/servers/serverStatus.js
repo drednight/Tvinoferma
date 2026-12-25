@@ -101,6 +101,8 @@ export function setServerStatus(data) {
   return current;
 }
 
+const SITE_FEED_MAX_AGE_MS = 10 * 60 * 1000;
+
 async function backgroundPromos(getSettings) {
   if (!window.__TAURI_INTERNALS__) return;
   const promoMinutes = Number(getSettings()?.freshness?.promoMinutes ?? 60);
@@ -109,13 +111,19 @@ async function backgroundPromos(getSettings) {
     await promoDiscovery().check({ maxAgeMs: Math.max(10, promoMinutes) * 60000 });
   }
 }
-async function backgroundRead(getSettings) {
+async function backgroundPublic(getSettings) {
   if (!window.__TAURI_INTERNALS__) return null;
   const { invoke } = await import('@tauri-apps/api/core');
-  const s = getSettings()?.scripts || {};
-  // Independent reads start together; failed news never blocks server/auth startup.
-  void refreshSiteFeed({ invokeFn: invoke });
+  // Independent reads start together; cached news/promos are not refetched on every reload.
+  void refreshSiteFeed({ invokeFn: invoke, maxAgeMs: SITE_FEED_MAX_AGE_MS });
   void backgroundPromos(getSettings).catch(() => {});
+  return invoke;
+}
+
+async function backgroundRead(getSettings) {
+  const invoke = await backgroundPublic(getSettings);
+  if (!invoke) return null;
+  const s = getSettings()?.scripts || {};
   return refreshServerStatus({
     invokeFn: invoke,
     retries: Math.min(2, Math.max(0, Number(s.retries) || 0)),
@@ -126,8 +134,18 @@ async function backgroundRead(getSettings) {
 /**
  * При запуске: читает список серверов и ждёт не дольше `maxWaitMs`, чтобы дальше (проверка входа персонажей)
  * не зависеть от сайта. Чтение при этом не прерывается.
+ * Свежие сохранённые данные серверов не перечитываются при каждом открытии/перезагрузке окна;
+ * список промокодов и новости обновляются по своим срокам (своя частота из настроек).
  */
 export async function loadServerStatusOnStartup(getSettings, maxWaitMs = 25000) {
+  if (!window.__TAURI_INTERNALS__) return;
+  const settings = getSettings?.();
+  const minutes = serverStatusMinutes(settings);
+  const due = minutes === 0 || isStatusDue(current, minutes, Date.now(), lastAttemptAt);
+  if (!due) {
+    await backgroundPublic(getSettings).catch(e => console.warn('[SERVERS] startup', e));
+    return;
+  }
   let timer;
   const limit = new Promise(resolve => {
     timer = setTimeout(resolve, maxWaitMs);
@@ -139,8 +157,13 @@ export async function loadServerStatusOnStartup(getSettings, maxWaitMs = 25000) 
   }
 }
 
+let schedulerId = null;
+
 /** Фоновое расписание: каждые полминуты проверяет, не пора ли перечитать (интервал берётся из настроек «на лету»). */
 export function startServerStatusScheduler(getSettings, tickMs = 30000) {
+  // Повторный запуск (например, после перезагрузки интерфейса) не должен оставлять
+  // второй таймер, который дёргал бы проверки вдвое чаще.
+  if (schedulerId) clearInterval(schedulerId);
   const tick = () => {
     void backgroundPromos(getSettings).catch(() => {});
     if (inflight) return;
@@ -149,5 +172,9 @@ export function startServerStatusScheduler(getSettings, tickMs = 30000) {
     }
   };
   const id = setInterval(tick, tickMs);
-  return () => clearInterval(id);
+  schedulerId = id;
+  return () => {
+    clearInterval(id);
+    if (schedulerId === id) schedulerId = null;
+  };
 }

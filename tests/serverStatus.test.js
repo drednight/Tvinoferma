@@ -229,6 +229,13 @@ describe('запуск приложения', () => {
     expect(status).toBeGreaterThan(0);
     expect(status).toBeLessThan(auth);
   });
+
+  it('main.js не запускает принудительный поиск промокодов и новостей при каждом старте/перезагрузке', () => {
+    const src = readFileSync('js/main.js', 'utf8');
+    expect(src).not.toContain('promoDiscovery().check({ force: true })');
+    expect(src).not.toMatch(/promoDiscovery\(\)\.check\(/);
+    expect(src).not.toMatch(/refreshSiteFeed\(/);
+  });
 });
 
 describe('фоновый журнал без уведомлений', () => {
@@ -283,5 +290,26 @@ it('promo schedule is independent of server refresh disabling, uses the current 
 });
 it('startup starts the shared news reader alongside server refresh', async () => {
   await ss.loadServerStatusOnStartup(() => ({}));
-  expect(mocks.news).toHaveBeenCalledWith({ invokeFn: mocks.invoke });
+  expect(mocks.news).toHaveBeenCalledWith({ invokeFn: mocks.invoke, maxAgeMs: 600000 });
+  expect(mocks.invoke).toHaveBeenCalledWith('read_server_status', expect.any(Object));
+});
+it('startup reuses fresh saved server status instead of pinging the site on every launch', async () => {
+  ss.setServerStatus({ ...SERVERS, at: new Date().toISOString() });
+  mocks.invoke.mockClear();
+  await ss.loadServerStatusOnStartup(() => ({ freshness: { serverStatusMinutes: 10 } }));
+  expect(mocks.invoke).not.toHaveBeenCalled();
+  expect(mocks.news).toHaveBeenCalledWith({ invokeFn: mocks.invoke, maxAgeMs: 600000 });
+  // 0 — только при запуске: даже свежие данные перечитываются
+  await ss.loadServerStatusOnStartup(() => ({ freshness: { serverStatusMinutes: 0 } }));
+  expect(mocks.invoke).toHaveBeenCalledWith('read_server_status', expect.any(Object));
+});
+it('repeated scheduler start keeps a single timer and does not multiply background checks', async () => {
+  vi.useFakeTimers();
+  const settings = { freshness: { serverStatusMinutes: 0, promoMinutes: 60 } };
+  const stopFirst = ss.startServerStatusScheduler(() => settings);
+  const stopSecond = ss.startServerStatusScheduler(() => settings);
+  await vi.advanceTimersByTimeAsync(30000);
+  expect(mocks.promo).toHaveBeenCalledTimes(1);
+  stopFirst();
+  stopSecond();
 });

@@ -19,13 +19,21 @@ let timers = [];
 // keeps the UI and scheduler quiet and fails closed if profile detection fails.
 let buildProfile = 'stable';
 export function setUpdateBuildProfile(profile) {
-  buildProfile = profile === 'stable' ? 'stable' : profile === 'acceptance' ? 'acceptance' : 'unknown';
+  buildProfile =
+    profile === 'stable'
+      ? 'stable'
+      : profile === 'dev'
+        ? 'dev'
+        : profile === 'acceptance' || profile === 'acceptance-shared'
+          ? 'acceptance'
+          : 'unknown';
   if (buildProfile !== 'stable') {
     pending = null;
     stopUpdateScheduler();
   }
 }
 export const updatesDisabledForBuild = () => buildProfile !== 'stable';
+export const isDevelopmentBuild = () => buildProfile === 'dev';
 const isSupported = () => !!window.__TAURI_INTERNALS__ && !updatesDisabledForBuild();
 
 /**

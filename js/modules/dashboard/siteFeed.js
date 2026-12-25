@@ -47,8 +47,11 @@ export const siteFeedSnapshot = () => structuredClone(current);
 function notify() {
   globalThis.window?.dispatchEvent(new Event('tf-site-feed-changed'));
 }
-export function refreshSiteFeed({ invokeFn, now = () => new Date() } = {}) {
+export function refreshSiteFeed({ invokeFn, now = () => new Date(), maxAgeMs = 0 } = {}) {
   if (flight) return flight;
+  const cachedAt = current.updatedAt ? Date.parse(current.updatedAt) : NaN;
+  if (maxAgeMs > 0 && Number.isFinite(cachedAt) && now().getTime() - cachedAt < maxAgeMs)
+    return Promise.resolve(siteFeedSnapshot());
   const journal = backgroundTask('Проверка новостей');
   current = { ...current, status: 'checking' };
   notify();
