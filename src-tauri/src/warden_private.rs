@@ -1078,7 +1078,10 @@ fn archive_recording(dir: &Path, recording_name: &str) -> Result<PathBuf, String
     let mut files: Vec<(String, PathBuf)> = vec![
         (PCAP_FILE.to_string(), dir.join(PCAP_FILE)),
         (KEYS_FILE.to_string(), dir.join(KEYS_FILE)),
-        ("session_start.txt".to_string(), dir.join("session_start.txt")),
+        (
+            "session_start.txt".to_string(),
+            dir.join("session_start.txt"),
+        ),
         ("описание.txt".to_string(), dir.join("описание.txt")),
         (
             ARCHIVE_SUMMARY_FILE.to_string(),

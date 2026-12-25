@@ -160,7 +160,10 @@ fn recording_location_at(
     Err("warden_recording_name_busy".to_string())
 }
 
-pub(crate) fn recording_location(root: &Path, requested: Option<String>) -> Result<(String, PathBuf), String> {
+pub(crate) fn recording_location(
+    root: &Path,
+    requested: Option<String>,
+) -> Result<(String, PathBuf), String> {
     recording_location_at(root, requested, epoch_secs(SystemTime::now()))
 }
 
