@@ -10,13 +10,13 @@ describe('разбор CHANGELOG.md', () => {
   it('настоящий файл: выпуски сверху вниз, версии и даты на месте', () => {
     const releases = parseChangelog(real);
     expect(releases.length).toBeGreaterThanOrEqual(15);
-    expect(releases[0].version).toBe('Unreleased');
-    expect(releases[0].date).toBe('');
-    expect(releases[0].lead).toContain('Изменения после стабильного выпуска 3.0.0');
-    // «В разработке» всегда сверху; первый пронумерованный выпуск — последний стабильный.
-    const latest = releases.find(r => r.version === '3.0.0');
-    expect(latest?.date).toBe('2026-11-16');
-    expect(latest?.lead).toContain('Изменения после стабильного выпуска 2.3.0');
+    // После выпуска 4.0.0 «В разработке» пустым не показывается: свежий выпуск сверху.
+    expect(releases[0].version).toBe('4.0.0');
+    expect(releases[0].date).toBe('2026-12-25');
+    expect(releases[0].lead).toContain('Крупное обновление после 3.0.0');
+    const v300 = releases.find(r => r.version === '3.0.0');
+    expect(v300?.date).toBe('2026-11-16');
+    expect(v300?.lead).toContain('Изменения после стабильного выпуска 2.3.0');
 
     const v220 = releases.find(r => r.version === '2.2.0');
     expect(v220?.date).toBe('2026-10-20');
@@ -68,7 +68,7 @@ describe('HTML истории', () => {
     // Все выпуски свёрнуты: в списке видно последние пять, более старые — за прокруткой
     expect(items[0].hasAttribute('open')).toBe(false);
     expect(items[1].hasAttribute('open')).toBe(false);
-    expect(items[0].querySelector('.uh-ver').textContent).toBe('🚧 В разработке');
+    expect(items[0].querySelector('.uh-ver').textContent).toBe('Версия 4.0.0');
     const v230 = items.find(d => d.querySelector('.uh-ver').textContent.includes('2.3.0'));
     expect(v230?.querySelector('.uh-date').textContent).toBe('2026-11-04');
 
