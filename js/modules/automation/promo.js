@@ -54,8 +54,9 @@ const cellHtml = row => {
   if (row?.planned) return '<span class="promo-muted">· в плане</span>';
   if (!row) return '<span class="promo-muted">⏳ в очереди</span>';
   const info = statusInfo(row.status);
-  const tip = [rowLabel(row), rowDetail(row)].filter(Boolean).join(' — ');
-  return `<span title="${escapeHtml(tip)}">${info.icon} ${escapeHtml(row.skipped && isOk(row.status) ? 'ранее' : rowLabel(row))}</span>`;
+  const label = rowLabel(row);
+  const tip = [label, rowDetail(row)].filter(Boolean).join(' — ');
+  return `<span title="${escapeHtml(tip)}">${info.icon} ${escapeHtml(label)}</span>`;
 };
 
 const rewardsHtml = rewards =>

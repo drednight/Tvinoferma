@@ -187,6 +187,7 @@ describe('запуск', () => {
     );
     await run('AAAA1111', ['a', 'b']);
     expect(mocks.invoke).toHaveBeenCalledTimes(2);
+    expect($('[data-cell="a|aaaa1111"]').textContent).toContain('Введён');
     mocks.invoke.mockClear();
     mocks.invoke.mockImplementation(async (_, a) => ({ charId: a.charId, status: 'success', clicked: true }));
     $('[data-act="retry"]').click();
@@ -195,6 +196,8 @@ describe('запуск', () => {
     expect(mocks.invoke.mock.calls[0][1].charId).toBe('b');
     expect($('.tf-dialog-sub').textContent).toContain('Введено: 2 из 2');
     expect($('.tf-dialog-sub').textContent).toContain('уже были введены раньше: 1');
+    expect($('[data-cell="a|aaaa1111"]').textContent).toContain('Уже введён ранее');
+    expect($('[data-cell="b|aaaa1111"]').textContent).toContain('Введён');
   });
 
   it('неясный результат остаётся заблокированным после нескольких повторов, а таблица показывает обе попытки', async () => {
