@@ -733,6 +733,7 @@
       'class',
       'level',
       'favorite',
+      'gameCharacterId',
       'sky',
       'sky.name',
       'sky.level',
