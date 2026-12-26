@@ -16,7 +16,14 @@ const storage = () => {
 };
 describe('official public news extraction', () => {
   it('resolves absolute, root relative and ./pin links, and folds duplicate codes', () => {
-    for (const url of ['https://pwonline.ru/pin/PWMIZAR2026HB', '/pin/PWMIZAR2026HB', './pin/PWMIZAR2026HB'])
+    for (const url of [
+      'https://pwonline.ru/pin/PWMIZAR2026HB',
+      'https://www.pwonline.ru/pin/PWMIZAR2026HB',
+      'https://pw.mail.ru/pin/PWMIZAR2026HB',
+      'https://www.pw.mail.ru/pin/PWMIZAR2026HB',
+      '/pin/PWMIZAR2026HB',
+      './pin/PWMIZAR2026HB'
+    ])
       expect(pinCode(url, 'https://pwonline.ru/news.php?article=1')).toBe('PWMIZAR2026HB');
     expect(articleCodes(article(), '123')).toEqual([
       expect.objectContaining({
@@ -30,12 +37,26 @@ describe('official public news extraction', () => {
   it.each([
     'https://evil.test/pin/ABCD1234',
     'https://pwonline.ru.evil.test/pin/ABCD1234',
+    'https://pw.mail.ru.evil.test/pin/ABCD1234',
+    'https://evil.pw.mail.ru/pin/ABCD1234',
     'javascript:alert(1)',
     'https://a@pwonline.ru/pin/ABCD1234',
+    'https://a@pw.mail.ru/pin/ABCD1234',
     '/pin/../admin',
     '/pin/ABC',
     '/pin/ABC%2FDEF'
   ])('rejects activation link %s', value => expect(pinCode(value)).toBeNull());
+  it('extracts every promo code from a news article whose links use pw.mail.ru', () => {
+    const html =
+      '<h1>Открыт новый сервер «Нереида»!</h1><div class="js-mediator-article">' +
+      '<p>Стартовые бонусы: <a href="https://pw.mail.ru/pin/NEREIDSTAR">NEREIDSTAR</a></p>' +
+      '<p>Подарки для всех игроков: <a href="https://pw.mail.ru/pin/PWNEREID">PWNEREID</a></p></div>';
+    expect(articleCodes(html, '9176').map(row => row.code)).toEqual(['NEREIDSTAR', 'PWNEREID']);
+    expect(articleCodes(html, '9176')[0]).toMatchObject({
+      sourceUrl: 'https://pwonline.ru/news.php?article=9176',
+      pinUrl: 'https://pwonline.ru/pin/NEREIDSTAR'
+    });
+  });
   it('does not discover codes in prose/scripts/nav or execute HTML', () => {
     const html =
       '<h1>Новость</h1><article><p>NOTACODE1234</p><script>window.HACKED=true</script><img src=x onerror="window.HACKED=true"></article><nav><a href="/pin/NAVCODE">x</a></nav>';
@@ -283,7 +304,7 @@ it('auto-hides expired codes immediately, preserves manual hiding, and restores 
   ];
   disk.setItem(
     'tf_promo_discovery_v1',
-    JSON.stringify({ version: 1, metadataVersion: 3, articles: {}, codes: rows, hiddenCodes: ['MANUAL26'] })
+    JSON.stringify({ version: 1, metadataVersion: 4, articles: {}, codes: rows, hiddenCodes: ['MANUAL26'] })
   );
   const first = createPromoDiscovery({ storage: disk, now });
   expect(first.snapshot().hiddenCodes).toEqual(['MANUAL26', 'EXPIRED26', 'YEARLESS26']);
@@ -314,7 +335,7 @@ it('an already open service hides a newly expired code on its deadline tick with
     'tf_promo_discovery_v1',
     JSON.stringify({
       version: 1,
-      metadataVersion: 3,
+      metadataVersion: 4,
       articles: {},
       codes: [{ code: 'EXPIREST26', expiresOn: '2026-11-02' }]
     })
@@ -343,7 +364,7 @@ it('retains restoration from the previous yearless label format', () => {
     'tf_promo_discovery_v1',
     JSON.stringify({
       version: 1,
-      metadataVersion: 3,
+      metadataVersion: 4,
       articles: {},
       codes: [{ code: 'RESTORED26', expiresText: 'до 04.10' }],
       restoredExpired: ['RESTORED26|04.10']

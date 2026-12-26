@@ -1,15 +1,12 @@
 // Read-only extraction. HTML is parsed in an inert document, never inserted into the application.
 const SITE = 'https://pwonline.ru';
-export function officialUrl(value, base = SITE + '/news.php') {
+const SITE_HOSTS = ['pwonline.ru', 'www.pwonline.ru'];
+// News pages keep promo links on both the main site and the legacy pw.mail.ru host.
+const PIN_HOSTS = [...SITE_HOSTS, 'pw.mail.ru', 'www.pw.mail.ru'];
+export function officialUrl(value, base = SITE + '/news.php', hosts = SITE_HOSTS) {
   try {
     const u = new URL(value, base);
-    if (
-      !['http:', 'https:'].includes(u.protocol) ||
-      !['pwonline.ru', 'www.pwonline.ru'].includes(u.hostname) ||
-      u.username ||
-      u.password ||
-      u.port
-    )
+    if (!['http:', 'https:'].includes(u.protocol) || !hosts.includes(u.hostname) || u.username || u.password || u.port)
       return null;
     return u;
   } catch {
@@ -22,7 +19,7 @@ export function articleId(value) {
   return u?.pathname === '/news.php' && /^\d{1,12}$/.test(id || '') ? id : null;
 }
 export function pinCode(value, base) {
-  const u = officialUrl(value, base);
+  const u = officialUrl(value, base, PIN_HOSTS);
   if (!u) return null;
   try {
     const m = /^\/pin\/([A-Za-z0-9_-]{4,40})\/?$/.exec(decodeURIComponent(u.pathname));
