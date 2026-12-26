@@ -9,13 +9,14 @@
 use crate::parsers::{
     eval_scoped, is_scope_cancelled, navigate_scoped, register_scope_window, tf_log,
 };
-use crate::windows::{dispose, get_or_create_hidden_window, window_is_open};
+use crate::windows::{dispose, get_or_create_hidden_window_with_script, window_is_open};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, WebviewWindow};
 
 const SITE_HOME: &str = "https://pwonline.ru/";
 const LOGIN_URL: &str = "https://account.vkplay.ru/oauth2/?client_id=pw.mail.ru&response_type=code&signup_method=email%2Cphone&signup_social=mailru%2Cvk%2Cg%2Cok%2Ctwitch%2Ctw&show_auth_btn=mailru&lang=ru_RU&gc_id=0.61&redirect_uri=https%3A%2F%2Fpwonline.ru%2Foauth2.php%3Fcontinue%3D%2F";
+const FRAME_ASSIST: &str = include_str!("scripts/mail_password_frame_assist.js");
 const AUTH_FLOW_TIMEOUT: Duration = Duration::from_secs(60);
 const PAGE_CHANGED_TIMEOUT: Duration = Duration::from_secs(15);
 const STEP_INTERVAL: Duration = Duration::from_millis(250);
@@ -166,7 +167,7 @@ const textOf = el => String((el && (el.innerText || el.value)) || '').replace(/\
 const buttons = () => [...document.querySelectorAll('button, input[type="submit"], [role="button"]')].filter(visible);
 const hasButton = re => buttons().some(el => re.test(textOf(el)));
 const hasPassword = [...document.querySelectorAll('input[type="password"]')].some(visible);
-const errorRe = /такими данными не существует|неверн[а-яё]*\s+(?:парол|логин|почт)|неправильн[а-яё]*\s+(?:парол|логин|почт)|не удалось войти|аккаунт[а-яё]*\s+не\s+(?:существует|найден)/i;
+const errorRe = /такими данными не существует|такой аккаунт не зарегистрирован|неверн[а-яё]*\s+(?:парол|логин|почт)|неправильн[а-яё]*\s+(?:парол|логин|почт)|не удалось войти|аккаунт[а-яё]*\s+не\s+(?:существует|найден|зарегистрирован)/i;
 const captchaRe = /Подтвердите,\s*что\s*вы\s*не\s*робот|Введите код с картинки|Проверка безопасности/i;
 const manualRe = /Введите код из|код из SMS|код из письма|Двухфактор|двухэтапн/i;
 const captchaEl = [...document.querySelectorAll('iframe[src*="captcha" i], .smart-captcha, [class*="Captcha"]')].some(el => {
@@ -193,6 +194,13 @@ if (host === 'id.vk.ru' || host === 'id.vk.com') {
   if (errorRe.test(body)) { report('bad_credentials'); return; }
   if (hasPassword) { report('password'); return; }
   if (document.querySelector('input#email')) { report('mail_email'); return; }
+  const mailPasswordFrame = [...document.querySelectorAll('iframe')].some(frame => {
+    try {
+      const u = new URL(frame.src || '', location.href);
+      return u.origin === 'https://account.mail.ru' && u.pathname.startsWith('/login');
+    } catch (_) { return false; }
+  });
+  if (mailPasswordFrame) { report('mail_password_iframe'); return; }
   if (manualRe.test(body)) { report('manual'); return; }
   report('other'); return;
 }
@@ -336,6 +344,34 @@ report('submitted');
     )
 }
 
+fn mail_password_iframe_body(password: &str) -> String {
+    format!(
+        r#"
+const value = {};
+const mailFrame = [...document.querySelectorAll('iframe')].find(frame => {{
+  try {{
+    const u = new URL(frame.src || '', location.href);
+    return u.origin === 'https://account.mail.ru' && u.pathname.startsWith('/login');
+  }} catch (_) {{ return false; }}
+}});
+if (!mailFrame || !mailFrame.contentWindow) {{ report('wait'); return; }}
+if (window.__tfAutoAction === 'mail_iframe_submit') {{ report('skip'); return; }}
+if (!window.__tfMailPasswordFilled) {{
+  mailFrame.contentWindow.postMessage({{ tfAutoLogin: 'mail_password', password: value }}, 'https://account.mail.ru');
+  report('sent');
+  return;
+}}
+const submit = document.querySelector('button[type="submit"]') ||
+  [...document.querySelectorAll('button')].find(b => /^(?:Войти|Продолжить|Sign in|Log in)$/i.test(String(b.innerText || '').trim()));
+if (!submit || submit.disabled) {{ report('wait'); return; }}
+window.__tfAutoAction = 'mail_iframe_submit';
+submit.click();
+report('submitted');
+"#,
+        js_string(password)
+    )
+}
+
 const CONFIRM_BODY: &str = r#"
 const visible = el => !!(el && !el.disabled && el.getAttribute('aria-disabled') !== 'true');
 const textOf = el => String((el && (el.innerText || el.value)) || '').replace(/\s+/g, ' ').trim();
@@ -424,9 +460,22 @@ async fn drive_auto_login(
                     Ok(code) if code == "login" => {
                         // Идём сразу на форму входа в том же скрытом окне: без OAuth-попапа
                         // и без показа окон пользователю.
-                        navigate_scoped(main, LOGIN_URL, scope).await?;
-                        form_opened = true;
-                        tf_log(app, scope, "info", "Открываю форму входа VK Play / Astrum…");
+                        match navigate_scoped(main, LOGIN_URL, scope).await {
+                            Ok(_) => {
+                                form_opened = true;
+                                tf_log(
+                                    app,
+                                    scope,
+                                    "info",
+                                    "Открываю форму входа VK Play / Astrum…",
+                                );
+                            }
+                            Err(error) if error == "cancelled" => return Err(error),
+                            Err(_) => {
+                                tokio::time::sleep(STEP_INTERVAL).await;
+                                continue;
+                            }
+                        }
                     }
                     Ok(code) if code == "other" => {
                         let since = *home_unknown_since.get_or_insert_with(Instant::now);
@@ -437,7 +486,14 @@ async fn drive_auto_login(
                     _ => home_unknown_since = None,
                 }
             } else {
-                navigate_scoped(main, SITE_HOME, scope).await?;
+                match navigate_scoped(main, SITE_HOME, scope).await {
+                    Ok(_) => {}
+                    Err(error) if error == "cancelled" => return Err(error),
+                    Err(_) => {
+                        tokio::time::sleep(STEP_INTERVAL).await;
+                        continue;
+                    }
+                }
             }
             tokio::time::sleep(STEP_INTERVAL).await;
             continue;
@@ -463,7 +519,22 @@ async fn drive_auto_login(
         saw_auth_page = true;
         portal_seen_at = None;
         let page_key = format!("{host}|{path}");
-        let probe = evaluate(main, PAGE_PROBE_BODY, scope).await?;
+        let probe = match evaluate(main, PAGE_PROBE_BODY, scope).await {
+            Ok(code) => code,
+            Err(error) if error == "cancelled" => return Err(error),
+            Err(_) => {
+                // Навигация могла сменить документ посреди чтения — это не ошибка входа.
+                tokio::time::sleep(STEP_INTERVAL).await;
+                continue;
+            }
+        };
+        let action_script = match probe.as_str() {
+            "login_email" => Some(Sensitive(login_email_body(&email.0))),
+            "password" => Some(Sensitive(password_body(&password.0))),
+            "mail_email" => Some(Sensitive(mail_login_body(&email.0))),
+            "mail_password_iframe" => Some(Sensitive(mail_password_iframe_body(&password.0))),
+            _ => None,
+        };
         let action_result = match probe.as_str() {
             "bad_credentials" => {
                 return Ok(("offline".into(), Some("bad_credentials".into())));
@@ -472,32 +543,50 @@ async fn drive_auto_login(
             "manual" => {
                 return Ok(("offline".into(), Some("login_manual_required".into())));
             }
-            "login_email" => {
+            "login_email" | "password" | "mail_email" | "mail_password_iframe" => {
                 page_unknown = None;
-                let script = Sensitive(login_email_body(&email.0));
-                evaluate(main, &script.0, scope).await?
-            }
-            "password" => {
-                page_unknown = None;
-                let script = Sensitive(password_body(&password.0));
-                evaluate(main, &script.0, scope).await?
-            }
-            "mail_email" => {
-                page_unknown = None;
-                let script = Sensitive(mail_login_body(&email.0));
-                evaluate(main, &script.0, scope).await?
+                let script = action_script.as_ref().expect("action script");
+                match evaluate(main, &script.0, scope).await {
+                    Ok(code) => code,
+                    Err(error) if error == "cancelled" => return Err(error),
+                    Err(_) => {
+                        tokio::time::sleep(STEP_INTERVAL).await;
+                        continue;
+                    }
+                }
             }
             "confirm" => {
                 page_unknown = None;
-                evaluate(main, CONFIRM_BODY, scope).await?
+                match evaluate(main, CONFIRM_BODY, scope).await {
+                    Ok(code) => code,
+                    Err(error) if error == "cancelled" => return Err(error),
+                    Err(_) => {
+                        tokio::time::sleep(STEP_INTERVAL).await;
+                        continue;
+                    }
+                }
             }
             "skip_setup" => {
                 page_unknown = None;
-                evaluate(main, SKIP_SETUP_BODY, scope).await?
+                match evaluate(main, SKIP_SETUP_BODY, scope).await {
+                    Ok(code) => code,
+                    Err(error) if error == "cancelled" => return Err(error),
+                    Err(_) => {
+                        tokio::time::sleep(STEP_INTERVAL).await;
+                        continue;
+                    }
+                }
             }
             "accept_terms" => {
                 page_unknown = None;
-                evaluate(main, ACCEPT_TERMS_BODY, scope).await?
+                match evaluate(main, ACCEPT_TERMS_BODY, scope).await {
+                    Ok(code) => code,
+                    Err(error) if error == "cancelled" => return Err(error),
+                    Err(_) => {
+                        tokio::time::sleep(STEP_INTERVAL).await;
+                        continue;
+                    }
+                }
             }
             _ => {
                 let since = match &page_unknown {
@@ -600,7 +689,13 @@ pub async fn site_auto_login(
         return Ok(payload(&char_id, "skipped", Some("window_open"), true));
     }
 
-    let (window, created_here) = match get_or_create_hidden_window(&app, &char_id, SITE_HOME).await
+    let (window, created_here) = match get_or_create_hidden_window_with_script(
+        &app,
+        &char_id,
+        SITE_HOME,
+        FRAME_ASSIST,
+    )
+    .await
     {
         Ok(value) => value,
         Err(error) if error == crate::windows::ERR_WINDOW_OPEN => {
@@ -696,6 +791,17 @@ mod tests {
         let password = "quote\" and \\ slash";
         let script = password_body(password);
         assert!(script.contains(&js_string(password)));
+        let script = mail_password_iframe_body(password);
+        assert!(script.contains(&js_string(password)));
+        assert!(script.contains("account.mail.ru"));
         assert!(!script.contains("location.hash = '#TF_AL_'"));
+    }
+
+    #[test]
+    fn mail_frame_assist_is_limited_to_exact_hosts_and_parents() {
+        assert!(FRAME_ASSIST.contains("account.mail.ru"));
+        assert!(FRAME_ASSIST.contains("https://id.vk.ru"));
+        assert!(FRAME_ASSIST.contains("tfAutoLogin"));
+        assert!(!FRAME_ASSIST.contains("console."));
     }
 }

@@ -780,6 +780,42 @@ pub async fn get_or_create_hidden_window(
     Ok((w, true))
 }
 
+/// То же для автовхода: скрытое окно со скриптом, который работает и внутри iframe
+/// (пароль Mail.ru вводится в отдельном sandboxed-iframe на странице VK ID).
+/// Старое скрытое окно того же профиля закрывается, чтобы скрипт применился с самого начала.
+pub(crate) async fn get_or_create_hidden_window_with_script(
+    app: &AppHandle,
+    key: &str,
+    url: &str,
+    script: &str,
+) -> Result<(WebviewWindow, bool), String> {
+    let label = window_label(key);
+    if let Some(w) = app.get_webview_window(&label) {
+        if w.is_visible().unwrap_or(false) {
+            return Err(ERR_WINDOW_OPEN.to_string());
+        }
+        let _ = w.destroy();
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+    let parsed_url = Url::parse(url).map_err(|e| format!("Invalid URL: {}", e))?;
+    let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(parsed_url))
+        .title(format!("Hidden Sync: {}", key))
+        .inner_size(1000.0, 700.0)
+        .resizable(false)
+        .visible(false)
+        .data_directory(profile_dir(app, key)?)
+        .initialization_script(script);
+    guard_popups(builder, app, &label, key)
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let w = app
+        .get_webview_window(&label)
+        .ok_or("Window creation failed")?;
+    Ok((w, true))
+}
+
 /// Окно для сканирования марафонов: профиль указанного (авторизованного) персонажа,
 /// иначе скрытое окно любого персонажа, иначе отдельный профиль сканера (без входа).
 /// Видимые окна не берём — см. [`get_or_create_hidden_window`].

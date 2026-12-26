@@ -13,8 +13,11 @@ const keysOf = c => sections.flatMap(s => Object.keys(c[s]).map(k => `${s}:${k}`
 // gc_site_login_assist.js — тоже не парсер: это короткий помощник подтверждения входа
 // на страницах VK Play/Astrum, он внедряется без common.js и работает только с точными
 // хостами/путями, поэтому его селекторы не относятся к селекторам парсеров сайта.
+// mail_password_frame_assist.js — такой же помощник автовхода для iframe Mail.ru.
 const parserScripts = readdirSync(SCRIPTS).filter(
-  f => f.endsWith('.js') && !['common.js', 'popup_patch.js', 'guild.js', 'gc_site_login_assist.js'].includes(f)
+  f =>
+    f.endsWith('.js') &&
+    !['common.js', 'popup_patch.js', 'guild.js', 'gc_site_login_assist.js', 'mail_password_frame_assist.js'].includes(f)
 );
 
 describe('selectors.json: структура', () => {
