@@ -152,7 +152,9 @@ describe('содержимое раздела', () => {
     );
     expect(hints.transfer).toBe('Передать все предметы с сайта');
     expect(hints['check-auth']).toContain('вход');
-    expect(hints['auto-login']).toContain('почта');
+    expect(hints['auto-login']).toContain('почте');
+    expect(hints['auto-login']).toContain('GameCenter');
+    expect(hints['auto-login']).toContain('много времени');
     expect(hints.caravan).toContain('сундук');
   });
 
