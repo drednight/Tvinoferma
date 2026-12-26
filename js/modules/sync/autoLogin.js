@@ -10,7 +10,7 @@ import { state } from '../../core/state.js';
 import { persist } from '../../core/storage.js';
 import { toast } from '../../core/ui.js';
 import { startTask, errorText, taskSignal } from '../../core/taskLog.js';
-import { runQueue, browserSlots } from './queue.js';
+import { runQueue, createLimiter } from './queue.js';
 import { setAuthChecking } from './authStatus.js';
 import { applyLoginResult, rerenderLists, scriptSettings } from './syncManager.js';
 
@@ -99,10 +99,12 @@ export async function runAutoLogin(chars = state.characters) {
   task.onStop?.(() => targets.forEach(c => cancelledScopes.add(c.id)));
   task.watch(...targets.map(c => `char:${c.id}`));
   await task.ready?.();
-  task.setStep(`${targets.length} без входа, по ${browserSlots.max} одновременно`);
+  task.setStep(`${targets.length} без входа, входим по одному`);
   targets.forEach(c => setAuthChecking(c.id, true));
   rerenderLists();
 
+  // Вход идёт по одному: меньше нагрузки на WebView и не мешает ручному окну.
+  const limiter = createLimiter(1);
   const results = await runQueue(
     targets,
     async (char, attempt) => {
@@ -125,6 +127,7 @@ export async function runAutoLogin(chars = state.characters) {
       }
     },
     {
+      limiter,
       retries: 0,
       retryDelayMs: 0,
       signal,

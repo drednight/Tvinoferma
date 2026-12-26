@@ -1,21 +1,18 @@
 //! Автоматический вход на сайт по сохранённым почте и паролю персонажа.
 //!
-//! Команда открывает скрытое окно профиля персонажа, нажимает «Войти» на pwonline.ru,
-//! заполняет форму входа VK Play / VK ID / Mail и проходит подтверждение Astrum Play,
-//! не создавая пароль и не меняя сохранённые контакты. Почта и пароль остаются только
-//! в памяти Rust и в переданном странице скрипте; в журналы, ошибки и результаты IPC
-//! они не попадают.
+//! Команда открывает скрытое окно профиля персонажа, открывает форму входа VK Play
+//! напрямую (без OAuth-попапа), заполняет почту и пароль и проходит подтверждение
+//! Astrum Play, не создавая пароль и не меняя сохранённые контакты. Почта и пароль
+//! остаются только в памяти Rust и в переданном странице скрипте; в журналы, ошибки
+//! и результаты IPC они не попадают.
 
 use crate::parsers::{
     eval_scoped, is_scope_cancelled, navigate_scoped, register_scope_window, tf_log,
 };
-use crate::windows::{
-    close_popups_of, dispose, get_or_create_hidden_window, window_is_open, window_label,
-};
-use std::collections::HashSet;
+use crate::windows::{dispose, get_or_create_hidden_window, window_is_open};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Manager, WebviewWindow};
+use tauri::{AppHandle, WebviewWindow};
 
 const SITE_HOME: &str = "https://pwonline.ru/";
 const LOGIN_URL: &str = "https://account.vkplay.ru/oauth2/?client_id=pw.mail.ru&response_type=code&signup_method=email%2Cphone&signup_social=mailru%2Cvk%2Cg%2Cok%2Ctwitch%2Ctw&show_auth_btn=mailru&lang=ru_RU&gc_id=0.61&redirect_uri=https%3A%2F%2Fpwonline.ru%2Foauth2.php%3Fcontinue%3D%2F";
@@ -150,15 +147,6 @@ if (document.querySelector('.info__forumname') && /Добро пожаловат
 if (document.querySelector('.js-login, .login-button')) { report('login'); return; }
 if (document.readyState === 'complete' && body.trim().length > 20) { report('other'); return; }
 report('loading');
-"#;
-
-const HOME_CLICK_BODY: &str = r#"
-if (window.__tfAutoAction === 'home_login') { report('skip'); return; }
-const el = document.querySelector('.js-login, .login-button');
-if (!el) { report('missing'); return; }
-window.__tfAutoAction = 'home_login';
-el.click();
-report('clicked');
 "#;
 
 const PAGE_PROBE_BODY: &str = r#"
@@ -400,7 +388,6 @@ report('clicked');
 async fn drive_auto_login(
     app: &AppHandle,
     main: &WebviewWindow,
-    char_id: &str,
     email: &Sensitive,
     password: &Sensitive,
     scope: &str,
@@ -408,20 +395,13 @@ async fn drive_auto_login(
     navigate_scoped(main, SITE_HOME, scope).await?;
     tf_log(app, scope, "info", "Открываю страницу входа на сайт…");
 
-    let base_label = window_label(char_id);
-    let popup_prefix = format!("popup-{base_label}-");
     let started = Instant::now();
     let deadline = started + AUTH_FLOW_TIMEOUT;
-    let mut clicked_login = false;
-    let mut clicked_at: Option<Instant> = None;
-    let mut fallback_started = false;
+    let mut form_opened = false;
     let mut saw_auth_page = false;
-    let mut settled_at: Option<Instant> = None;
     let mut home_unknown_since: Option<Instant> = None;
     let mut page_unknown: Option<(String, Instant)> = None;
-    let mut seen_popups: HashSet<String> = HashSet::new();
-    let mut popup_guards = Vec::new();
-    // _popup_guards keeps scope windows alive until cleanup.
+    let mut portal_seen_at: Option<Instant> = None;
 
     loop {
         if is_scope_cancelled(scope) {
@@ -430,36 +410,23 @@ async fn drive_auto_login(
         if Instant::now() >= deadline {
             return Ok(("offline".into(), Some("login_timeout".into())));
         }
+        let Some((host, path, _has_code)) = host_and_path(main) else {
+            tokio::time::sleep(STEP_INTERVAL).await;
+            continue;
+        };
 
-        let popups: Vec<WebviewWindow> = app
-            .webview_windows()
-            .into_iter()
-            .filter(|(label, _)| label.starts_with(&popup_prefix))
-            .map(|(_, window)| window)
-            .collect();
-        for popup in &popups {
-            let label = popup.label().to_string();
-            if seen_popups.insert(label) {
-                popup_guards.push(register_scope_window(popup, scope));
-            }
-        }
-
-        if !clicked_login {
-            let Some((host, path, _)) = host_and_path(main) else {
-                tokio::time::sleep(STEP_INTERVAL).await;
-                continue;
-            };
+        if !form_opened {
             if is_pwonline_host(&host) && (path.is_empty() || path == "/" || path == "/index.php") {
                 match evaluate(main, HOME_PROBE_BODY, scope).await {
                     Ok(code) if code == "online" => {
                         return Ok(("verify".into(), None));
                     }
                     Ok(code) if code == "login" => {
-                        if evaluate(main, HOME_CLICK_BODY, scope).await? == "clicked" {
-                            clicked_login = true;
-                            clicked_at = Some(Instant::now());
-                            tf_log(app, scope, "info", "Открываю окно входа VK Play / Astrum…");
-                        }
+                        // Идём сразу на форму входа в том же скрытом окне: без OAuth-попапа
+                        // и без показа окон пользователю.
+                        navigate_scoped(main, LOGIN_URL, scope).await?;
+                        form_opened = true;
+                        tf_log(app, scope, "info", "Открываю форму входа VK Play / Astrum…");
                     }
                     Ok(code) if code == "other" => {
                         let since = *home_unknown_since.get_or_insert_with(Instant::now);
@@ -476,134 +443,87 @@ async fn drive_auto_login(
             continue;
         }
 
-        if !fallback_started && popups.is_empty() {
-            if saw_auth_page && clicked_at.is_some_and(|at| at.elapsed() > Duration::from_secs(1)) {
-                break;
-            }
-            if clicked_at.is_some_and(|at| at.elapsed() > Duration::from_secs(5)) {
-                fallback_started = true;
-                navigate_scoped(main, LOGIN_URL, scope).await?;
-                tf_log(
-                    app,
-                    scope,
-                    "info",
-                    "Окно входа не открылось, открываю форму напрямую…",
-                );
-                continue;
+        if is_pwonline_host(&host) {
+            if saw_auth_page {
+                // Сайт уже вернул сессию: code в oauth2.php мог сразу обменяться на cookies
+                // без перехода. Даём странице завершить обмен и проверяем usercp.php.
+                let since = *portal_seen_at.get_or_insert_with(Instant::now);
+                if since.elapsed() >= Duration::from_millis(2200) {
+                    break;
+                }
             }
             tokio::time::sleep(STEP_INTERVAL).await;
             continue;
         }
-
-        let mut windows_to_drive = popups.clone();
-        if fallback_started {
-            windows_to_drive.push(main.clone());
-        } else if let Some((host, _, _)) = host_and_path(main) {
-            if is_auth_host(&host) {
-                windows_to_drive.push(main.clone());
-            }
+        if !is_auth_host(&host) {
+            tokio::time::sleep(STEP_INTERVAL).await;
+            continue;
         }
 
-        let mut portal_present = false;
-        let mut portal_has_code = false;
-        for window in &windows_to_drive {
-            let Some((host, path, has_code)) = host_and_path(window) else {
-                continue;
-            };
-            if is_pwonline_host(&host) {
-                if path == "/oauth2.php" || path == "/" || path.is_empty() || path.starts_with('/')
-                {
-                    portal_present = true;
-                    if has_code {
-                        portal_has_code = true;
-                    }
-                }
-                continue;
-            }
-            if !is_auth_host(&host) {
-                continue;
-            }
-            saw_auth_page = true;
-            settled_at = None;
-            let label = window.label().to_string();
-            let page_key = format!("{label}|{host}|{path}");
-            let probe = evaluate(window, PAGE_PROBE_BODY, scope).await?;
-            let action_result = match probe.as_str() {
-                "bad_credentials" => {
-                    return Ok(("offline".into(), Some("bad_credentials".into())));
-                }
-                "captcha" => return Ok(("offline".into(), Some("login_captcha".into()))),
-                "manual" => {
-                    return Ok(("offline".into(), Some("login_manual_required".into())));
-                }
-                "login_email" => {
-                    page_unknown = None;
-                    let script = Sensitive(login_email_body(&email.0));
-                    evaluate(window, &script.0, scope).await?
-                }
-                "password" => {
-                    page_unknown = None;
-                    let script = Sensitive(password_body(&password.0));
-                    evaluate(window, &script.0, scope).await?
-                }
-                "mail_email" => {
-                    page_unknown = None;
-                    let script = Sensitive(mail_login_body(&email.0));
-                    evaluate(window, &script.0, scope).await?
-                }
-                "confirm" => {
-                    page_unknown = None;
-                    evaluate(window, CONFIRM_BODY, scope).await?
-                }
-                "skip_setup" => {
-                    page_unknown = None;
-                    evaluate(window, SKIP_SETUP_BODY, scope).await?
-                }
-                "accept_terms" => {
-                    page_unknown = None;
-                    evaluate(window, ACCEPT_TERMS_BODY, scope).await?
-                }
-                "portal" => continue,
-                _ => {
-                    let since = match &page_unknown {
-                        Some((key, since)) if *key == page_key => *since,
-                        _ => {
-                            let since = Instant::now();
-                            page_unknown = Some((page_key.clone(), since));
-                            since
-                        }
-                    };
-                    if since.elapsed() >= PAGE_CHANGED_TIMEOUT {
-                        return Ok(("offline".into(), Some("login_page_changed".into())));
-                    }
-                    tokio::time::sleep(STEP_INTERVAL).await;
-                    continue;
-                }
-            };
-            if action_result == "bad_credentials" {
+        saw_auth_page = true;
+        portal_seen_at = None;
+        let page_key = format!("{host}|{path}");
+        let probe = evaluate(main, PAGE_PROBE_BODY, scope).await?;
+        let action_result = match probe.as_str() {
+            "bad_credentials" => {
                 return Ok(("offline".into(), Some("bad_credentials".into())));
             }
-            if action_result == "captcha" {
-                return Ok(("offline".into(), Some("login_captcha".into())));
+            "captcha" => return Ok(("offline".into(), Some("login_captcha".into()))),
+            "manual" => {
+                return Ok(("offline".into(), Some("login_manual_required".into())));
             }
-            if action_result == "error" {
-                // Страница могла не успеть дорисоваться; повтор на следующем проходе.
+            "login_email" => {
+                page_unknown = None;
+                let script = Sensitive(login_email_body(&email.0));
+                evaluate(main, &script.0, scope).await?
+            }
+            "password" => {
+                page_unknown = None;
+                let script = Sensitive(password_body(&password.0));
+                evaluate(main, &script.0, scope).await?
+            }
+            "mail_email" => {
+                page_unknown = None;
+                let script = Sensitive(mail_login_body(&email.0));
+                evaluate(main, &script.0, scope).await?
+            }
+            "confirm" => {
+                page_unknown = None;
+                evaluate(main, CONFIRM_BODY, scope).await?
+            }
+            "skip_setup" => {
+                page_unknown = None;
+                evaluate(main, SKIP_SETUP_BODY, scope).await?
+            }
+            "accept_terms" => {
+                page_unknown = None;
+                evaluate(main, ACCEPT_TERMS_BODY, scope).await?
+            }
+            _ => {
+                let since = match &page_unknown {
+                    Some((key, since)) if *key == page_key => *since,
+                    _ => {
+                        let since = Instant::now();
+                        page_unknown = Some((page_key.clone(), since));
+                        since
+                    }
+                };
+                if since.elapsed() >= PAGE_CHANGED_TIMEOUT {
+                    return Ok(("offline".into(), Some("login_page_changed".into())));
+                }
                 tokio::time::sleep(STEP_INTERVAL).await;
+                continue;
             }
+        };
+        if action_result == "bad_credentials" {
+            return Ok(("offline".into(), Some("bad_credentials".into())));
         }
-
-        if portal_present && !portal_has_code {
-            let since = *settled_at.get_or_insert_with(Instant::now);
-            if since.elapsed() >= Duration::from_millis(1500) {
-                break;
-            }
-        } else if portal_present {
-            settled_at = None;
-        } else if popups.is_empty()
-            && saw_auth_page
-            && clicked_at.is_some_and(|at| at.elapsed() > Duration::from_secs(1))
-        {
-            break;
+        if action_result == "captcha" {
+            return Ok(("offline".into(), Some("login_captcha".into())));
+        }
+        if action_result == "error" {
+            // Страница могла не успеть дорисоваться; повтор на следующем проходе.
+            tokio::time::sleep(STEP_INTERVAL).await;
         }
         tokio::time::sleep(STEP_INTERVAL).await;
     }
@@ -697,7 +617,7 @@ pub async fn site_auto_login(
     };
     let _scope_guard = register_scope_window(&window, &scope);
 
-    let result = match drive_auto_login(&app, &window, &char_id, &email, &password, &scope).await {
+    let result = match drive_auto_login(&app, &window, &email, &password, &scope).await {
         Ok((status, _)) if status == "verify" => {
             verify_auto_login(&app, &window, &char_id, &scope).await
         }
@@ -706,7 +626,6 @@ pub async fn site_auto_login(
         Err(_) => ("offline".into(), Some("login_page_failed".into())),
     };
 
-    close_popups_of(&app, &window_label(&char_id));
     dispose(&window, created_here, true);
     let (status, reason) = result;
     Ok(payload(&char_id, &status, reason.as_deref(), false))
