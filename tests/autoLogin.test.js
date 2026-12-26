@@ -364,34 +364,6 @@ describe('runAutoLogin: массовый автоматический вход',
     expect(mocks.invoke.mock.calls.some(([command]) => command === 'gc_site_login_open')).toBe(false);
   });
 
-  it('режим «только GameCenter» не вводит пароль и пропускает без сохранённого входа', async () => {
-    const withGc = mk('with-gc', false);
-    withGc.launch = { gcIds: ['gc-1'], gcAccounts: { 'gc-1': { nick: 'Hero' } } };
-    const withoutGc = mk('without-gc', false);
-    state.settings.launcher = {
-      gameCenters: [{ id: 'gc-1', name: 'Основной', path: 'C:\\GameCenter\\GameCenter.exe' }],
-      preferredGcId: 'gc-1'
-    };
-    state.characters = [withGc, withoutGc];
-    mocks.invoke.mockImplementation(async (command, args) => {
-      if (command === 'gc_site_login_open') {
-        mocks.listener?.({ payload: args.requestId });
-        return 'opened';
-      }
-      if (command === 'check_login_status_http') {
-        return { charId: args.charId, status: 'online', reason: null, accountMatch: 'match' };
-      }
-      throw new Error(`unexpected ${command}`);
-    });
-
-    const res = await autoLogin.runAutoLogin(undefined, { mode: 'gamecenter_only' });
-
-    expect(res.online).toBe(1);
-    expect(res.skipped).toBe(1);
-    expect(withoutGc.lastLoginReason).toBe('no_gamecenter_login');
-    expect(mocks.invoke.mock.calls.some(([command]) => command === 'site_auto_login')).toBe(false);
-  });
-
   it('пишет в журнал подробные этапы входа через GameCenter и прогресс', async () => {
     const char = mk('hero', false);
     char.launch = { gcIds: ['gc-1'], gcAccounts: { 'gc-1': { nick: 'Hero' } } };

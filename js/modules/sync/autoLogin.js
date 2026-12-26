@@ -343,18 +343,15 @@ export function autoLoginSummaryRows(targets = [], resultById = new Map()) {
  * каждого персонажа без авторизации, при неудаче пробует GameCenter и подтверждает
  * итоговую сессию на сайте.
  * @param {any[]} [chars]
- * @param {{ mode?: 'auto' | 'gamecenter_only' }} [options]
  */
-export async function runAutoLogin(chars = state.characters, options = {}) {
-  const mode = options?.mode === 'gamecenter_only' ? 'gamecenter_only' : 'auto';
+export async function runAutoLogin(chars = state.characters) {
   const settings = autoLoginSettings();
-  const actionName = mode === 'gamecenter_only' ? 'Вход через GameCenter' : 'Автовход';
   const targets = autoLoginCandidates(chars);
   if (!targets.length) {
     toast('Все персонажи уже авторизованы на сайте.', 'info');
     return { online: 0, failed: 0, skipped: 0, results: [], cancelled: false };
   }
-  const task = startTask(mode === 'gamecenter_only' ? '🎮 Вход через GameCenter' : '🤖 Автовход на сайт', {
+  const task = startTask('🤖 Автовход на сайт', {
     total: targets.length,
     cancelable: targets.length > 1
   });
@@ -392,29 +389,27 @@ export async function runAutoLogin(chars = state.characters, options = {}) {
       processedAny = true;
       task.setStep(`${index}/${targets.length}: ${char.nick} — начинаю вход`);
 
-      let result = null;
-      if (mode !== 'gamecenter_only') {
-        const credentials = loginCredentials(char);
-        if ('reason' in credentials) {
-          result = { charId: char.id, status: 'skipped', reason: credentials.reason, skipped: true };
-        } else {
-          for (let attempt = 0; ; attempt++) {
-            result = await loginViaPassword(char, credentials, settings, task, scope);
-            if (result?.status === 'online' || signal.cancelled || result?.reason === 'cancelled') break;
-            if (result?.reason === 'window_open') break;
-            if (attempt < settings.retries && isTransientLoginCode(result?.reason)) {
-              const wait = settings.retryDelayMs * (attempt + 1);
-              task.log(
-                `${char.nick}: временная ошибка входа (${errorText(result.reason)}) — повтор ${attempt + 1}/${settings.retries}${wait ? ` через ${formatEta(Math.ceil(wait / 1000))}` : ''}…`,
-                'info',
-                scope
-              );
-              if (!(await pauseWithSignal(wait, signal))) break;
-              if (signal.cancelled) break;
-              continue;
-            }
-            break;
+      let result;
+      const credentials = loginCredentials(char);
+      if ('reason' in credentials) {
+        result = { charId: char.id, status: 'skipped', reason: credentials.reason, skipped: true };
+      } else {
+        for (let attempt = 0; ; attempt++) {
+          result = await loginViaPassword(char, credentials, settings, task, scope);
+          if (result?.status === 'online' || signal.cancelled || result?.reason === 'cancelled') break;
+          if (result?.reason === 'window_open') break;
+          if (attempt < settings.retries && isTransientLoginCode(result?.reason)) {
+            const wait = settings.retryDelayMs * (attempt + 1);
+            task.log(
+              `${char.nick}: временная ошибка входа (${errorText(result.reason)}) — повтор ${attempt + 1}/${settings.retries}${wait ? ` через ${formatEta(Math.ceil(wait / 1000))}` : ''}…`,
+              'info',
+              scope
+            );
+            if (!(await pauseWithSignal(wait, signal))) break;
+            if (signal.cancelled) break;
+            continue;
           }
+          break;
         }
       }
       if (result?.status === 'online') return result;
@@ -423,32 +418,23 @@ export async function runAutoLogin(chars = state.characters, options = {}) {
       }
       if (result?.reason === 'window_open') return result;
 
-      const canUseGameCenter = mode === 'gamecenter_only' || settings.tryGameCenter;
+      const canUseGameCenter = settings.tryGameCenter;
       const gcTargets = canUseGameCenter ? savedGameCenterTargets(char) : [];
-      if (!gcTargets.length) {
-        if (mode === 'gamecenter_only') {
-          return { charId: char.id, status: 'skipped', reason: 'no_gamecenter_login', skipped: true };
-        }
-        return result;
-      }
+      if (!gcTargets.length) return result;
 
-      if (mode === 'gamecenter_only') {
-        task.log(`${char.nick}: вхожу через сохранённый вход GameCenter…`, 'info', scope);
+      const reason = result?.reason || 'login_failed';
+      if (result?.status === 'skipped') {
+        task.log(
+          `${char.nick}: сохранённые контакты не подошли (${errorText(reason)}) — пробую вход через GameCenter…`,
+          'info',
+          scope
+        );
       } else {
-        const reason = result?.reason || 'login_failed';
-        if (result?.status === 'skipped') {
-          task.log(
-            `${char.nick}: сохранённые контакты не подошли (${errorText(reason)}) — пробую вход через GameCenter…`,
-            'info',
-            scope
-          );
-        } else {
-          task.log(
-            `${char.nick}: по паролю не удалось (${errorText(reason)}) — пробую вход через GameCenter…`,
-            'info',
-            scope
-          );
-        }
+        task.log(
+          `${char.nick}: по паролю не удалось (${errorText(reason)}) — пробую вход через GameCenter…`,
+          'info',
+          scope
+        );
       }
 
       let lastGcFailure = null;
@@ -500,13 +486,6 @@ export async function runAutoLogin(chars = state.characters, options = {}) {
         const astrumManual =
           lastGcTarget?.kind === 'astrum' &&
           (lastGcFailure.reason === 'portal_failed' || lastGcFailure.reason === 'invalid_response');
-        if (mode === 'gamecenter_only') {
-          return {
-            ...lastGcFailure,
-            charId: char.id,
-            ...(astrumManual ? { reason: 'astrum_manual_required' } : {})
-          };
-        }
         if (result?.status === 'skipped') {
           return {
             ...lastGcFailure,
@@ -595,9 +574,9 @@ export async function runAutoLogin(chars = state.characters, options = {}) {
   ).length;
   const rows = autoLoginSummaryRows(targets, resultById);
   const elapsed = Math.round((Date.now() - startedAt) / 1000);
-  task.log(`${actionName} занял ${formatEta(elapsed)}`, 'info');
+  task.log(`Автовход занял ${formatEta(elapsed)}`, 'info');
   task.summaryTable(rows, {
-    title: mode === 'gamecenter_only' ? 'Итоги входа через GameCenter' : 'Итоги автовхода',
+    title: 'Итоги автовхода',
     totals: [
       { label: 'вошли', value: online, tone: 'ok' },
       { label: 'не удалось', value: failed, tone: 'warn' },
@@ -607,12 +586,12 @@ export async function runAutoLogin(chars = state.characters, options = {}) {
   const note = [skipped ? `пропущено ${skipped}` : '', failed ? `не удалось ${failed}` : ''].filter(Boolean).join(', ');
   if (signal.cancelled) {
     task.finish(`Отменено: вошли ${online} из ${targets.length}${note ? `, ${note}` : ''}`, 'warn');
-    toast(`${actionName} отменён: вошли ${online} из ${targets.length}.`, 'info');
+    toast(`Автовход отменён: вошли ${online} из ${targets.length}.`, 'info');
     return { online, failed, skipped, results, cancelled: true };
   }
   task.finish(`Вошли ${online} из ${targets.length}${note ? `, ${note}` : ''}`, failed || skipped ? 'warn' : 'done');
   toast(
-    `${actionName}: вошли ${online} из ${targets.length}${note ? `, ${note}` : ''}.`,
+    `Автовход: вошли ${online} из ${targets.length}${note ? `, ${note}` : ''}.`,
     failed ? 'warning' : skipped ? 'info' : 'success'
   );
   return { online, failed, skipped, results, cancelled: false };

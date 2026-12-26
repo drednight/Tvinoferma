@@ -72,7 +72,6 @@ export const ERROR_TEXT = {
   login_window_failed: 'не удалось открыть скрытое окно браузера персонажа',
   login_not_confirmed: 'после входа сессия на сайте не подтвердилась',
   login_failed: 'не удалось выполнить автоматический вход',
-  no_gamecenter_login: 'у персонажа нет запомненного входа GameCenter',
   password_and_gamecenter_failed: 'не удалось войти ни по паролю, ни через GameCenter',
   astrum_manual_required: 'AstrumPlay не выдал автоматическую ссылку входа — используйте ручной вход через GameCenter',
   gamecenter_failed: 'не удалось войти через GameCenter',
