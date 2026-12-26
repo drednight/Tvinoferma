@@ -7,15 +7,34 @@ use std::sync::{
 };
 use std::time::Duration;
 
-const TOKEN_URL: &str = "https://o2-ac.vkplay.ru/token";
-const PORTAL_URL: &str = "https://authdl.vkplay.ru/gem.php?hint=Portal";
-const PORTAL_PROJECT_ID: &str = "61";
-const PORTAL_TYPE_ID: &str = "0";
-const PORTAL_TARGET_URL: &str = "https://pw.vkplay.ru/bill.php?_1lp=0&_1ld=2046937_0";
 const TOKEN_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/109.0.5414.120 Downloader/19310 MyComGameCenter/1931 Safari/537.36";
 const PORTAL_USER_AGENT: &str = "Downloader/19310";
-const REFRESH_TOKEN_LEN: usize = 48;
-const MAGIC2_PAYLOAD_HEX_LEN: usize = REFRESH_TOKEN_LEN * 2;
+const PORTAL_PROJECT_ID: &str = "61";
+const PORTAL_TYPE_ID: &str = "0";
+const PORTAL_VK_URL: &str = "https://authdl.vkplay.ru/gem.php?hint=Portal";
+const PORTAL_ASTRUM_URL: &str = "https://authdl.astrum-play.ru/gem.php?hint=Portal";
+const PORTAL_VK_TARGETS: [&str; 3] = [
+    "https://pw.vkplay.ru/bill.php?_1lp=0&_1ld=2046937_0",
+    "https://pw.vkplay.ru/bill.php",
+    "https://vkplay.ru/",
+];
+const PORTAL_ASTRUM_TARGETS: [&str; 3] = [
+    "https://pwonline.ru/bill.php?_1lp=0&_1ld=2046937_0",
+    "https://pwonline.ru/",
+    "https://pw.astrum-play.ru/bill.php",
+];
+const MIN_TOKEN_LEN: usize = 16;
+const MAX_TOKEN_LEN: usize = 256;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TokenService {
+    VkPlay,
+    AstrumPlay,
+}
+struct AccessToken {
+    token: Sensitive,
+    service: TokenService,
+}
 
 struct Attempt {
     id: String,
@@ -97,7 +116,14 @@ fn exchange_uid(value: &str) -> Option<String> {
     let url = tauri::Url::parse(value).ok()?;
     let host_ok = matches!(
         url.host_str(),
-        Some("auth-ac.vkplay.ru" | "auth.vkplay.ru" | "auth-ac.vk.ru" | "auth.vk.ru")
+        Some(
+            "auth-ac.vkplay.ru"
+                | "auth.vkplay.ru"
+                | "auth-ac.vk.ru"
+                | "auth.vk.ru"
+                | "auth-ac.astrum-play.ru"
+                | "auth.astrum-play.ru"
+        )
     );
     if url.scheme() != "https"
         || !host_ok
@@ -223,7 +249,12 @@ fn magic_prefix(token: &[u8]) -> String {
     prefix
 }
 fn decode_magic2(value: &str, key: &[u8; 8]) -> Result<Sensitive, String> {
-    if value.len() != 8 + 1 + MAGIC2_PAYLOAD_HEX_LEN {
+    let bytes = value.as_bytes();
+    if bytes.len() < 8 + 1 + MIN_TOKEN_LEN * 2
+        || bytes.len() > 8 + 1 + MAX_TOKEN_LEN * 2
+        || bytes.get(8) != Some(&b'G')
+        || !(bytes.len() - 9).is_multiple_of(2)
+    {
         return Err("invalid_magic".into());
     }
     let Some(prefix) = value.get(..8) else {
@@ -232,13 +263,13 @@ fn decode_magic2(value: &str, key: &[u8; 8]) -> Result<Sensitive, String> {
     let Some(payload) = value.get(9..) else {
         return Err("invalid_magic".into());
     };
-    if value.as_bytes().get(8) != Some(&b'G')
-        || !prefix.bytes().all(|byte| byte.is_ascii_hexdigit())
+    if !prefix.bytes().all(|byte| byte.is_ascii_hexdigit())
         || !payload.bytes().all(|byte| byte.is_ascii_hexdigit())
     {
         return Err("invalid_magic".into());
     }
-    let mut decoded = Vec::with_capacity(REFRESH_TOKEN_LEN);
+    let expected_len = payload.len() / 2;
+    let mut decoded = Vec::with_capacity(expected_len);
     for pair in payload.as_bytes().as_chunks::<2>().0 {
         let Some(high) = (pair[0] as char).to_digit(16) else {
             wipe_bytes(&mut decoded);
@@ -250,7 +281,7 @@ fn decode_magic2(value: &str, key: &[u8; 8]) -> Result<Sensitive, String> {
         };
         decoded.push(((high << 4) | low) as u8);
     }
-    if decoded.len() != REFRESH_TOKEN_LEN {
+    if decoded.len() != expected_len {
         wipe_bytes(&mut decoded);
         return Err("invalid_magic".into());
     }
@@ -270,6 +301,14 @@ fn decode_magic2(value: &str, key: &[u8; 8]) -> Result<Sensitive, String> {
             Err("invalid_magic".into())
         }
     }
+}
+fn decode_magic2_any(value: &str, keys: &[[u8; 8]]) -> Result<Sensitive, String> {
+    for key in keys {
+        if let Ok(token) = decode_magic2(value, key) {
+            return Ok(token);
+        }
+    }
+    Err("invalid_magic".into())
 }
 
 // Ключ XOR для `MyComUserMagic2` GameCenter собирает на этом ПК:
@@ -365,7 +404,7 @@ mod windows_key {
     fn hklm() -> Handle {
         0x8000_0002u32 as i32 as isize as *mut c_void
     }
-    fn machine_guid_raw() -> Result<[u8; 16], ()> {
+    fn machine_guid_raw(view_flag: u32) -> Result<[u8; 16], ()> {
         const KEY_READ: u32 = 0x20019;
         const REG_SZ: u32 = 1;
         const REG_EXPAND_SZ: u32 = 2;
@@ -377,7 +416,7 @@ mod windows_key {
                 hklm(),
                 sub_key.as_ptr(),
                 0,
-                KEY_READ,
+                KEY_READ | view_flag,
                 &mut key as *mut Handle,
             )
         };
@@ -478,14 +517,7 @@ mod windows_key {
         wipe_bytes(&mut buffer);
         Err(())
     }
-    fn system_volume_serial() -> Result<u32, ()> {
-        let drive = std::env::var("SystemDrive")
-            .ok()
-            .filter(|value| {
-                let bytes = value.as_bytes();
-                bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
-            })
-            .unwrap_or_else(|| "C:".to_string());
+    fn volume_serial_for(drive: &str) -> Result<u32, ()> {
         let root = format!("{}\\", drive.trim_end_matches('\\'));
         let root = wide(&root);
         let mut serial = 0u32;
@@ -507,11 +539,64 @@ mod windows_key {
             Ok(serial)
         }
     }
-    pub(super) fn machine_key() -> Result<[u8; 8], ()> {
-        let machine = machine_guid_raw()?;
+    fn valid_drive(value: &str) -> bool {
+        let bytes = value.as_bytes();
+        bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
+    }
+    pub(super) fn machine_keys() -> Result<Vec<[u8; 8]>, ()> {
+        let mut machine_variants = Vec::new();
+        for view in [0u32, 0x0200, 0x0100] {
+            if let Ok(guid) = machine_guid_raw(view) {
+                if !machine_variants.contains(&guid) {
+                    machine_variants.push(guid);
+                }
+            }
+        }
+        if machine_variants.is_empty() {
+            return Err(());
+        }
         let smbios = smbios_uuid_raw()?;
-        let volume = system_volume_serial()?;
-        Ok(derive_xor_key(&machine, &smbios, volume))
+        let mut smbios_variants = vec![smbios];
+        let mut reversed = smbios;
+        reversed.reverse();
+        if !smbios_variants.contains(&reversed) {
+            smbios_variants.push(reversed);
+        }
+        let system_drive = std::env::var("SystemDrive")
+            .ok()
+            .filter(|value| valid_drive(value))
+            .unwrap_or_else(|| "C:".to_string());
+        let mut drives = vec![system_drive];
+        if !drives.iter().any(|drive| drive.eq_ignore_ascii_case("C:")) {
+            drives.push("C:".to_string());
+        }
+        let mut volumes = Vec::new();
+        for drive in &drives {
+            if let Ok(serial) = volume_serial_for(drive) {
+                if !volumes.contains(&serial) {
+                    volumes.push(serial);
+                }
+            }
+        }
+        if volumes.is_empty() {
+            return Err(());
+        }
+        let mut keys: Vec<[u8; 8]> = Vec::new();
+        for machine in &machine_variants {
+            for smbios_variant in &smbios_variants {
+                for volume in &volumes {
+                    let key = derive_xor_key(machine, smbios_variant, *volume);
+                    if !keys.contains(&key) {
+                        keys.push(key);
+                    }
+                }
+            }
+        }
+        if keys.is_empty() {
+            Err(())
+        } else {
+            Ok(keys)
+        }
     }
 }
 
@@ -535,11 +620,17 @@ fn http_client() -> Result<reqwest::Client, String> {
 fn parse_token_response(bytes: &[u8], expected_uid: &str) -> Result<Sensitive, String> {
     let value: serde_json::Value =
         serde_json::from_slice(bytes).map_err(|_| "invalid_response".to_string())?;
+    if value.get("access_token").is_none()
+        && (value.get("error").is_some() || value.get("error_code").is_some())
+    {
+        return Err("login_expired".into());
+    }
     let token = value
         .get("access_token")
         .and_then(|item| item.as_str())
         .filter(|token| {
-            token.len() == REFRESH_TOKEN_LEN && token.bytes().all(|byte| byte.is_ascii_hexdigit())
+            (MIN_TOKEN_LEN..=MAX_TOKEN_LEN).contains(&token.len())
+                && token.bytes().all(|byte| byte.is_ascii_hexdigit())
         })
         .ok_or("invalid_response")?;
     let returned_uid = match value.get("user_id") {
@@ -686,92 +777,153 @@ fn portal_redirect_url(xml: &str) -> Option<String> {
 async fn fetch_access_token(
     refresh_token: &Sensitive,
     expected_uid: &str,
-) -> Result<Sensitive, String> {
+) -> Result<AccessToken, String> {
     let client = http_client()?;
-    let form = format!(
-        "client_id=gc.my.com&grant_type=refresh_token&refresh_token={}",
-        urlencoding::encode(&refresh_token.0)
-    );
-    let response = client
-        .post(TOKEN_URL)
-        .header(reqwest::header::ACCEPT, "*/*")
-        .header(reqwest::header::USER_AGENT, TOKEN_USER_AGENT)
-        .header("Sec-Downloader", "1931")
-        .header(
-            reqwest::header::CONTENT_TYPE,
-            "application/x-www-form-urlencoded",
-        )
-        .body(form)
-        .send()
-        .await
-        .map_err(|_| "network_unavailable".to_string())?;
-    let status = response.status();
-    if !status.is_success() {
-        return Err(if matches!(status.as_u16(), 400 | 401 | 403) {
-            "login_expired"
-        } else {
-            "token_failed"
+    let mut last_error = "token_failed".to_string();
+    for (service, url) in [
+        (TokenService::VkPlay, "https://o2-ac.vkplay.ru/token"),
+        (
+            TokenService::AstrumPlay,
+            "https://o2-ac.astrum-play.ru/token",
+        ),
+    ] {
+        let form = format!(
+            "client_id=gc.my.com&grant_type=refresh_token&refresh_token={}",
+            urlencoding::encode(&refresh_token.0)
+        );
+        let response = match client
+            .post(url)
+            .header(reqwest::header::ACCEPT, "*/*")
+            .header(reqwest::header::USER_AGENT, TOKEN_USER_AGENT)
+            .header("Sec-Downloader", "1931")
+            .header(
+                reqwest::header::CONTENT_TYPE,
+                "application/x-www-form-urlencoded",
+            )
+            .body(form)
+            .send()
+            .await
+        {
+            Ok(response) => response,
+            Err(_) => {
+                last_error = "network_unavailable".into();
+                continue;
+            }
+        };
+        let status = response.status();
+        if !status.is_success() {
+            last_error = if matches!(status.as_u16(), 400 | 401 | 403) {
+                "login_expired"
+            } else {
+                "token_failed"
+            }
+            .into();
+            continue;
         }
-        .into());
+        if response
+            .content_length()
+            .is_some_and(|length| length > 8192)
+        {
+            last_error = "invalid_response".into();
+            continue;
+        }
+        let bytes = match response.bytes().await {
+            Ok(bytes) => bytes,
+            Err(_) => {
+                last_error = "network_unavailable".into();
+                continue;
+            }
+        };
+        if bytes.len() > 8192 {
+            last_error = "invalid_response".into();
+            continue;
+        }
+        match parse_token_response(&bytes, expected_uid) {
+            Ok(token) => {
+                return Ok(AccessToken { token, service });
+            }
+            Err(code) if code == "wrong_account" => return Err(code),
+            Err(code) => last_error = code,
+        }
     }
-    if response
-        .content_length()
-        .is_some_and(|length| length > 8192)
-    {
-        return Err("invalid_response".into());
-    }
-    let bytes = response
-        .bytes()
-        .await
-        .map_err(|_| "network_unavailable".to_string())?;
-    if bytes.len() > 8192 {
-        return Err("invalid_response".into());
-    }
-    parse_token_response(&bytes, expected_uid)
+    Err(last_error)
 }
 async fn fetch_portal_redirect(
-    access_token: &Sensitive,
+    access: &AccessToken,
     expected_uid: &str,
 ) -> Result<Sensitive, String> {
     let client = http_client()?;
-    let body = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Portal SessionKey=\"{}\" TypeId=\"{}\" ProjectId=\"{}\" Confirm=\"1\" Url=\"{}\"/>",
-        access_token.0,
-        PORTAL_TYPE_ID,
-        PORTAL_PROJECT_ID,
-        xml_escape_attr(PORTAL_TARGET_URL)
-    );
-    let response = client
-        .post(PORTAL_URL)
-        .header(reqwest::header::ACCEPT, "*/*")
-        .header(reqwest::header::USER_AGENT, PORTAL_USER_AGENT)
-        .header(reqwest::header::CONTENT_TYPE, "text/xml")
-        .body(body)
-        .send()
-        .await
-        .map_err(|_| "network_unavailable".to_string())?;
-    if !response.status().is_success() {
-        return Err("portal_failed".into());
+    let (url, targets): (&str, &[&str]) = match access.service {
+        TokenService::VkPlay => (PORTAL_VK_URL, &PORTAL_VK_TARGETS),
+        TokenService::AstrumPlay => (PORTAL_ASTRUM_URL, &PORTAL_ASTRUM_TARGETS),
+    };
+    let mut last_error = "portal_failed".to_string();
+    for target in targets {
+        let body = format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Portal SessionKey=\"{}\" TypeId=\"{}\" ProjectId=\"{}\" Confirm=\"1\" Url=\"{}\"/>",
+            access.token.0,
+            PORTAL_TYPE_ID,
+            PORTAL_PROJECT_ID,
+            xml_escape_attr(target)
+        );
+        let response = match client
+            .post(url)
+            .header(reqwest::header::ACCEPT, "*/*")
+            .header(reqwest::header::USER_AGENT, PORTAL_USER_AGENT)
+            .header(reqwest::header::CONTENT_TYPE, "text/xml")
+            .body(body)
+            .send()
+            .await
+        {
+            Ok(response) => response,
+            Err(_) => {
+                last_error = "network_unavailable".into();
+                continue;
+            }
+        };
+        if !response.status().is_success() {
+            last_error = "portal_failed".into();
+            continue;
+        }
+        if response
+            .content_length()
+            .is_some_and(|length| length > 32768)
+        {
+            last_error = "invalid_response".into();
+            continue;
+        }
+        let bytes = match response.bytes().await {
+            Ok(bytes) => bytes,
+            Err(_) => {
+                last_error = "network_unavailable".into();
+                continue;
+            }
+        };
+        if bytes.len() > 32768 {
+            last_error = "invalid_response".into();
+            continue;
+        }
+        let xml = match std::str::from_utf8(&bytes) {
+            Ok(xml) => xml,
+            Err(_) => {
+                last_error = "invalid_response".into();
+                continue;
+            }
+        };
+        if xml.contains("<Error") {
+            last_error = "portal_failed".into();
+            continue;
+        }
+        let Some(redirect) = portal_redirect_url(xml) else {
+            last_error = "invalid_response".into();
+            continue;
+        };
+        if exchange_uid(&redirect).as_deref() != Some(expected_uid) {
+            return Err("wrong_account".into());
+        }
+        return Ok(Sensitive(redirect));
     }
-    if response
-        .content_length()
-        .is_some_and(|length| length > 32768)
-    {
-        return Err("invalid_response".into());
-    }
-    let bytes = response
-        .bytes()
-        .await
-        .map_err(|_| "network_unavailable".to_string())?;
-    if bytes.len() > 32768 {
-        return Err("invalid_response".into());
-    }
-    let xml = std::str::from_utf8(&bytes).map_err(|_| "invalid_response".to_string())?;
-    let redirect = portal_redirect_url(xml).ok_or("invalid_response")?;
-    if exchange_uid(&redirect).as_deref() != Some(expected_uid) {
-        return Err("wrong_account".into());
-    }
-    Ok(Sensitive(redirect))
+    Err(last_error)
 }
 
 #[tauri::command]
@@ -846,10 +998,9 @@ pub async fn gc_site_login_open(
                 );
                 let uid = stored_uid(&stored.0)?;
                 let magic = stored_value(&stored.0, "MyComUserMagic2", "missing_magic")?;
-                let key_bytes =
-                    windows_key::machine_key().map_err(|_| "machine_key_unavailable")?;
+                let keys = windows_key::machine_keys().map_err(|_| "machine_key_unavailable")?;
                 ensure_active(&control)?;
-                let refresh = decode_magic2(magic, &key_bytes)?;
+                let refresh = decode_magic2_any(magic, &keys)?;
                 ensure_active(&control)?;
                 Ok((uid, refresh))
             })
@@ -938,6 +1089,7 @@ mod tests {
         let decoded = decode_magic2(&encoded, &key).expect("synthetic magic");
         assert_eq!(decoded.0.as_bytes(), token);
         assert!(decode_magic2(&encoded, b"WRONGKEY").is_err());
+        assert!(decode_magic2_any(&encoded, &[*b"WRONGKEY", key]).is_ok());
         let mut damaged = encoded.clone();
         damaged.replace_range(9..11, "00");
         assert!(decode_magic2(&damaged, &key).is_err());
@@ -1009,6 +1161,15 @@ mod tests {
         );
         assert_eq!(
             parse_token_response(
+                br#"{"error":"token not found","error_code":6}"#,
+                "231446816"
+            )
+            .err()
+            .as_deref(),
+            Some("login_expired")
+        );
+        assert_eq!(
+            parse_token_response(
                 br#"{"access_token":"0123456789abcdef0123456789abcdef0123456789abcdef","user_id":"231446816"}"#,
                 "231446816"
             )
@@ -1027,6 +1188,10 @@ mod tests {
         );
         assert_eq!(
             exchange_uid(&good.replace("auth-ac.vkplay.ru", "auth.vkplay.ru")).as_deref(),
+            Some("123")
+        );
+        assert_eq!(
+            exchange_uid(&good.replace("auth-ac.vkplay.ru", "auth-ac.astrum-play.ru")).as_deref(),
             Some("123")
         );
         for invalid in [

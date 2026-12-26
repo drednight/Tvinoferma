@@ -6,23 +6,63 @@
   const host = location.hostname;
   const path = location.pathname;
   const textOf = el => String(el.innerText || el.value || '').replace(/\s+/g, ' ').trim();
-  const clickButton = pattern => {
-    const buttons = document.querySelectorAll('button, input[type="submit"], [role="button"]');
-    for (const el of buttons) {
-      if (el.disabled || el.getAttribute('aria-disabled') === 'true') continue;
-      if (!pattern.test(textOf(el))) continue;
-      el.click();
-      return true;
-    }
-    return false;
+  const enabled = el => el && !el.disabled && el.getAttribute('aria-disabled') !== 'true';
+  const buttons = () => [...document.querySelectorAll('button, input[type="submit"], [role="button"]')];
+  const click = el => {
+    if (!enabled(el)) return false;
+    el.click();
+    return true;
   };
+  const clickText = pattern => click(buttons().find(el => enabled(el) && pattern.test(textOf(el))));
   let clicked = false;
+
   if (host === 'account.vkplay.ru' && (path === '/oauth2/' || path === '/oauth2' || path.startsWith('/oauth2/confirm'))) {
-    clicked = clickButton(/^(?:Продолжить|Continue)$/i);
+    // Do not touch a real password/login form; only confirmation/permission pages.
+    if (!document.querySelector('input[type="password"]')) {
+      const form = path.startsWith('/oauth2/confirm')
+        ? [...document.querySelectorAll('form')].find(
+            candidate =>
+              candidate.querySelector('input[name="token"], input[name="user_id"]') &&
+              !/сменить|change/i.test(textOf(candidate))
+          )
+        : null;
+      const submit = form?.querySelector('button[type="submit"], input[type="submit"], button');
+      if (submit && enabled(submit)) {
+        submit.click();
+        clicked = true;
+      } else {
+        const chosen =
+          buttons().find(
+            el => enabled(el) && /^(?:Продолжить|Continue|Подтвердить|Confirm)$/i.test(textOf(el))
+          ) ||
+          buttons().find(
+            el =>
+              enabled(el) &&
+              !/(?:сменить|change|друг|another|выйти|logout|отмен|cancel|назад|back)/i.test(textOf(el))
+          );
+        clicked = click(chosen);
+      }
+    }
   } else if (host === 'account.astrum-play.ru' && path.startsWith('/app/auth_set_password')) {
-    clicked = clickButton(/^(?:Напомнить позже|Remind me later|Later)$/i);
+    // Skip the optional password creation step; the account keeps VK Play sign-in.
+    let chosen = buttons().find(
+      el =>
+        enabled(el) &&
+        /(?:Напомнить позже|Remind me later|Remind later|Later|Позже|Пропустить|Skip|Настроить позже)/i.test(
+          textOf(el)
+        )
+    );
+    if (!chosen) {
+      const withoutCode = buttons().filter(
+        el =>
+          enabled(el) &&
+          !/(?:получить код|get code|send code|отправить код|support|поддержк)/i.test(textOf(el))
+      );
+      chosen = withoutCode[withoutCode.length - 1];
+    }
+    clicked = click(chosen);
   } else if (host === 'account.astrum-play.ru' && path.startsWith('/signup_terms_accept')) {
-    clicked = clickButton(/^(?:Принять|Принимаю|Продолжить|Согласен|Accept|Continue)$/i);
+    clicked = clickText(/^(?:Принять|Принимаю|Согласен|Продолжить|Accept|Agree|Continue)$/i);
   }
   if (clicked) window.__tfGcSiteAssistDone = true;
 })();
