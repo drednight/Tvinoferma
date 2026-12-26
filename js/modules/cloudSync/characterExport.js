@@ -36,6 +36,7 @@ const LOCAL = [
   'isLoggedIn',
   'lastLoginCheck',
   'lastLoginReason',
+  'gameCharacterId',
   'statsSets',
   'wardenStatsDay',
   'skyExp',
@@ -107,6 +108,11 @@ function nullableNumber(value) {
 function boolean(value) {
   if (typeof value !== 'boolean') throw invalid();
   return value;
+}
+function gameCharacterId(value) {
+  const id = number(value);
+  if (!Number.isSafeInteger(id) || id <= 0 || id > 4294967295) throw invalid();
+  return id;
 }
 function stats(value) {
   const data = shape(value, STATS, LEGACY_STATS);
@@ -192,6 +198,8 @@ export function exportCharacter(character, options) {
   }
   const sky = shape(data.sky, ['name', 'level']);
   const passes = shape(data.dungeonPasses, ['weapon', 'armor', 'relic']);
+  const gameId =
+    data.gameCharacterId === null || data.gameCharacterId === undefined ? null : gameCharacterId(data.gameCharacterId);
   return {
     id: opts.syncId,
     type: 'character',
@@ -207,6 +215,7 @@ export function exportCharacter(character, options) {
       level: number(data.level),
       sky: { name: nullableText(sky.name), level: nullableNumber(sky.level) },
       dungeonPasses: { weapon: number(passes.weapon), armor: number(passes.armor), relic: number(passes.relic) },
+      ...(gameId === null ? {} : { gameCharacterId: gameId }),
       stats: preparationCheck('stats', () => stats(data.stats)),
       statsHistory: preparationCheck('statsHistory', () => statsHistory(data.statsHistory)),
       tags: array(data.tags, text),

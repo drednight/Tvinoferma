@@ -119,6 +119,16 @@ describe('разрешённые поля персонажа для будуще
     expect(after.fields.nick).toBe('Новое имя');
   });
 
+  it('переносит ID в игре в публичные поля и отклоняет некорректный', () => {
+    expect(exportCharacter(char, opts).fields).not.toHaveProperty('gameCharacterId');
+    char.gameCharacterId = 2068489648;
+    expect(exportCharacter(char, opts).fields.gameCharacterId).toBe(2068489648);
+    char.gameCharacterId = 0;
+    expect(() => exportCharacter(char, opts)).toThrow('экспорт остановлен');
+    char.gameCharacterId = 4294967296;
+    expect(() => exportCharacter(char, opts)).toThrow('экспорт остановлен');
+  });
+
   it('не теряет ссылки на партии при отсутствии соответствия — останавливает экспорт', () => {
     expect(() => exportCharacter(char, { syncId, partySyncIds: new Map() })).toThrow('идентификаторы партий');
     const incomplete = new Map([['local-party-a', party1]]);

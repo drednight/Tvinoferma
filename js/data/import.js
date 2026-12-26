@@ -109,19 +109,31 @@ export function mergeFinance(local, incoming) {
  * @param {any[]} [archivedChars]
  */
 export function planImport(localChars, incomingChars, presentFor = () => null, archivedChars = []) {
+  const gameKey = c => {
+    const n = Number(c?.gameCharacterId);
+    return Number.isFinite(n) && Math.trunc(n) > 0 ? String(Math.trunc(n)) : '';
+  };
   const byId = new Map(localChars.map(c => [c.id, c]));
   const byNick = new Map(localChars.map(c => [nickKey(c.nick), c]));
+  const byGame = new Map(localChars.flatMap(c => (gameKey(c) ? [[gameKey(c), c]] : [])));
   const archivedById = new Map(archivedChars.map(c => [c.id, c]));
   const archivedByNick = new Map(archivedChars.map(c => [nickKey(c.nick), c]));
+  const archivedByGame = new Map(archivedChars.flatMap(c => (gameKey(c) ? [[gameKey(c), c]] : [])));
   const plan = { added: [], conflicts: [], identical: [] };
   const usedLocal = new Set();
   incomingChars.forEach(inc => {
-    // Сначала активные, затем архивные: совпадение по id, иначе по нику без учёта регистра.
+    // Сначала активные, затем архивные: совпадение по id, ID в игре или нику без учёта регистра.
+    const incGame = gameKey(inc);
     let local = byId.get(inc.id);
     let archived = false;
+    if (!local || usedLocal.has(local.id)) local = incGame ? byGame.get(incGame) : undefined;
     if (!local || usedLocal.has(local.id)) local = byNick.get(nickKey(inc.nick));
     if (!local || usedLocal.has(local.id)) {
       local = archivedById.get(inc.id);
+      archived = true;
+    }
+    if (!local || usedLocal.has(local.id)) {
+      local = incGame ? archivedByGame.get(incGame) : undefined;
       archived = true;
     }
     if (!local || usedLocal.has(local.id)) {

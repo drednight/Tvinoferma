@@ -20,6 +20,7 @@ export const FIELD_GROUPS = [
     title: 'Основное',
     fields: [
       { path: 'nick', label: 'Ник' },
+      { path: 'gameCharacterId', label: 'ID в игре', type: 'number' },
       { path: 'class', label: 'Класс' },
       { path: 'level', label: 'Уровень', type: 'number' },
       { path: 'mainPartyId', label: 'Основная пати', type: 'party' },

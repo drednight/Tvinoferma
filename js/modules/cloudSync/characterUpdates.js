@@ -110,7 +110,8 @@ export function characterUpdateReview(localState, cloud, account, privateSnapsho
     marathonData: 'Марафоны',
     coinsParserV: 'Версия проверки монет',
     createdAt: 'Дата создания',
-    updatedAt: 'Дата изменения'
+    updatedAt: 'Дата изменения',
+    gameCharacterId: 'ID в игре'
   };
   // Keep values confined to this call. Only identity decisions/field names leave it.
   const recordIds = new Set(cloud.sections.characters.records.map(c => c.id));

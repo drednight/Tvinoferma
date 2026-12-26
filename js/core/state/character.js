@@ -43,6 +43,15 @@ export function normalizeWardenStatsDay(input) {
   return typeof input === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(input) ? input : null;
 }
 
+/** ID персонажа в игре (u32 из пакетов/записи Warden); пустое или мусор — null. */
+export function normalizeGameCharacterId(input) {
+  if (input === null || input === undefined || input === '') return null;
+  const value = Number(input);
+  if (!Number.isFinite(value)) return null;
+  const id = Math.trunc(value);
+  return id > 0 && id <= 4294967295 ? id : null;
+}
+
 /**
  * История характеристик: список снимков `{ at, stats }`.
  * Чужой мусор в state.json отсекаем, число снимков ограничиваем — иначе файл
@@ -143,6 +152,7 @@ export function normalizeCharacter(input = {}) {
   return {
     id: input.id ? String(input.id) : null, // пустой id назначается из ника в normalizeState
     ...preserveSyncId(input), // не зависит от ника или папки профиля; назначается только при настройке облака
+    gameCharacterId: normalizeGameCharacterId(input.gameCharacterId),
     nick: String(input.nick || ''),
     favorite: input.favorite === true,
     class: normalizeClassName(input.class),

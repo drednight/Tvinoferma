@@ -21,6 +21,7 @@ const PATHS = {
   statusByDate: 'Выполнение по дням',
   updatedAt: 'Дата изменения',
   createdAt: 'Дата создания',
+  gameCharacterId: 'ID в игре',
   status: 'Статус',
   nick: 'Имя',
   title: 'Название',

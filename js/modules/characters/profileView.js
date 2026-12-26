@@ -280,6 +280,7 @@ export function openCharacterProfile(char, { onClose = () => {} } = {}) {
             <p class="pf-meta-line muted" id="profile-auth-line">${isArchived ? '📦 Персонаж в архиве · автоматические проверки для него отключены' : authLineHtml(char)}</p>
             ${extraPartiesHtml(char)}
             <p class="pf-meta-line muted" title="Внутренний id: так персонаж называется в журнале задач и в папке профиля браузера">id: <code>${escapeHtml(char.id)}</code></p>
+            ${char.gameCharacterId != null ? `<p class="pf-meta-line muted" title="ID персонажа в игре — сохраняется из записи Warden и помогает сопоставлять карточки при переносе">ID в игре: <code>${escapeHtml(String(char.gameCharacterId))}</code></p>` : ''}
             ${tagsHtml}
           </div>
           <div class="pf-coins" id="profile-coins-block">${coinBlockHtml(char)}</div>

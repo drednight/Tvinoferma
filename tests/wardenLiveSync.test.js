@@ -90,6 +90,7 @@ describe('Warden: обновление проходок по записи', () =
 
   it('не перезаписывает проходки, когда галочка выключена', async () => {
     state.settings.warden.syncPasses = false;
+    state.characters[0].gameCharacterId = 1;
     rememberLaunched(101, 'first');
     await applyWardenSummary({
       characters: [
@@ -100,7 +101,42 @@ describe('Warden: обновление проходок по записи', () =
     expect(mocks.persist).not.toHaveBeenCalled();
   });
 
+  it('сохраняет ID персонажа из игры и находит карточку по нему, даже если ник другой', async () => {
+    state.characters[0].gameCharacterId = 2068489648;
+    const summary = {
+      characters: [
+        {
+          character_id: 2068489648,
+          character: 'ДругойНик',
+          pid: null,
+          has_inventory: true,
+          weapon: 4,
+          relic: 2,
+          armor: 1
+        }
+      ]
+    };
+    const matched = matchWardenCharacters(summary);
+    expect(matched[0]).toMatchObject({ appCharacterId: 'first', matchedBy: 'game' });
+    await applyWardenSummary(summary);
+    expect(state.characters[0].gameCharacterId).toBe(2068489648);
+    expect(state.characters[0].dungeonPasses).toEqual({ weapon: 4, armor: 1, relic: 2 });
+    expect(mocks.persist).toHaveBeenCalled();
+  });
+
+  it('запоминает ID в игре у персонажа, найденного по нику', async () => {
+    state.settings.warden.syncPasses = false;
+    state.settings.warden.syncStats = false;
+    state.settings.warden.syncSky = false;
+    await applyWardenSummary({
+      characters: [{ character_id: 2068489648, character: 'Второй', pid: null, has_inventory: false }]
+    });
+    expect(state.characters[1].gameCharacterId).toBe(2068489648);
+    expect(mocks.persist).toHaveBeenCalled();
+  });
+
   it('при включённой смене ника не переименовывает карточку, а предлагает выбор', async () => {
+    state.characters[0].gameCharacterId = 1;
     rememberLaunched(101, 'first');
     state.settings.warden.syncNick = true;
     state.settings.warden.syncPasses = false;
@@ -283,6 +319,7 @@ describe('Warden: обновление проходок по записи', () =
 
   it('не обновляет характеристики, когда галочка выключена', async () => {
     state.settings.warden.syncStats = false;
+    state.characters[0].gameCharacterId = 1;
     rememberLaunched(101, 'first');
     await applyWardenSummary({
       characters: [
@@ -333,6 +370,7 @@ describe('Warden: обновление проходок по записи', () =
 
   it('не обновляет небо, когда галочка выключена', async () => {
     state.settings.warden.syncSky = false;
+    state.characters[0].gameCharacterId = 1;
     rememberLaunched(101, 'first');
     await applyWardenSummary({
       characters: [

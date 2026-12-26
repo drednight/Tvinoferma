@@ -366,7 +366,13 @@ function materialize(
     fields.mainPartyId = resolve(localIds, fields.mainPartyId, true);
     fields.partyOrder = mappedDictionary(fields.partyOrder, localIds, value => value);
     const local = before || normalizeCharacter({ id: localIds.get(record.id), syncId: record.id, nick: fields.nick });
-    chars.set(record.id, { ...local, ...fields, id: localIds.get(record.id), syncId: record.id });
+    chars.set(record.id, {
+      ...local,
+      gameCharacterId: null,
+      ...fields,
+      id: localIds.get(record.id),
+      syncId: record.id
+    });
   }
   state.characters = listFor(chars, target.sections.characters.order.active);
   state.archivedCharacters = listFor(chars, target.sections.characters.order.archived);

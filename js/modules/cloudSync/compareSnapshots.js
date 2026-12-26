@@ -96,6 +96,7 @@ const PRIVATE_KEYS = new Set([
   'lastLoginCheck',
   'lastLoginReason'
 ]);
+const CHARACTER_OPTIONAL_FIELDS = ['gameCharacterId'];
 const MISSING = Symbol('missing');
 
 function noPrivateFields(value) {
@@ -140,7 +141,19 @@ function validate(snapshot) {
       const archivedType = item.type === 'character' || item.type === 'party';
       if (archivedType !== Object.hasOwn(item, 'archived') || (archivedType && typeof item.archived !== 'boolean'))
         throw invalidExport();
-      object(item.fields, FIELD_KEYS[item.type]);
+      const fields = object(
+        item.fields,
+        FIELD_KEYS[item.type],
+        item.type === 'character' ? CHARACTER_OPTIONAL_FIELDS : []
+      );
+      if (
+        item.type === 'character' &&
+        Object.hasOwn(fields, 'gameCharacterId') &&
+        (!Number.isSafeInteger(fields.gameCharacterId) ||
+          fields.gameCharacterId <= 0 ||
+          fields.gameCharacterId > 4294967295)
+      )
+        throw invalidExport();
       noPrivateFields(item.fields);
       register(item.id, `${section}:${item.type}`);
       if (item.type === 'plannerEntry') {

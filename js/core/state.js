@@ -49,6 +49,6 @@ export function serializeState() {
 
 // Нормализация — чистые функции, переиспользуются по всему приложению
 export { normalizeState } from './state/normalize.js';
-export { normalizeCharacter, normalizeTags, NOTES_MAX_LENGTH } from './state/character.js';
+export { normalizeCharacter, normalizeTags, normalizeGameCharacterId, NOTES_MAX_LENGTH } from './state/character.js';
 export { normalizePartyColor, normalizeParty, normalizeArchivedParty } from './state/party.js';
 export { mergeSettings } from './state/settings.js';

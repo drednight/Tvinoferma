@@ -22,6 +22,22 @@ describe('импорт: сопоставление', () => {
     expect(plan.conflicts[0].local.id).toBe('old-uuid');
   });
 
+  it('совпадает по ID в игре, даже если ник и локальный id изменились', () => {
+    const local = ch({ id: 'OldNick', nick: 'Старый', gameCharacterId: 2068489648 });
+    const incoming = ch({ id: 'NewNick', nick: 'Новый', gameCharacterId: 2068489648, level: 20 });
+    const plan = planImport([local], [incoming]);
+    expect(plan.added).toHaveLength(0);
+    expect(plan.conflicts[0].local.id).toBe('OldNick');
+    expect(plan.conflicts[0].diffs.map(f => f.path)).toEqual(expect.arrayContaining(['nick', 'level']));
+  });
+
+  it('нормализует ID в игре и отбрасывает мусор', () => {
+    expect(normalizeCharacter({ id: 'A', nick: 'A', gameCharacterId: '2068489648' }).gameCharacterId).toBe(2068489648);
+    for (const bad of [null, '', 0, -1, 'abc', 4294967296]) {
+      expect(normalizeCharacter({ id: 'A', nick: 'A', gameCharacterId: bad }).gameCharacterId).toBeNull();
+    }
+  });
+
   it('поля, которых нет в файле, не считаются отличиями', () => {
     const local = ch({ contacts: { email: 'a@a', password: 'secret' }, stats: { pa: 5 } });
     const raw = { id: 'Bob', nick: 'Bob', level: 10, contacts: { email: 'a@a' } }; // без пароля и статов

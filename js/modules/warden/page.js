@@ -149,7 +149,7 @@ function charactersHtml(summary) {
           <td class="muted">${c.pid != null ? escapeHtml(String(c.pid)) : '—'}</td>
           <td>${
             c.appCharacter
-              ? `<b>${escapeHtml(c.appCharacter.nick)}</b> <span class="muted">${escapeHtml(String(c.appCharacter.id))}${c.matchedBy === 'pid' ? ' · по PID' : ' · по нику'}</span>${nickDiffers(c) ? ' · <span class="tf-warn">ник отличается — выберите выше</span>' : ''}`
+              ? `<b>${escapeHtml(c.appCharacter.nick)}</b> <span class="muted">${escapeHtml(String(c.appCharacter.id))}${c.matchedBy === 'pid' ? ' · по PID' : c.matchedBy === 'game' ? ' · по ID в игре' : ' · по нику'}</span>${nickDiffers(c) ? ' · <span class="tf-warn">ник отличается — выберите выше</span>' : ''}`
               : '<span class="muted">не найден</span>'
           }</td>
           <td style="text-align:center">${c.has_inventory ? Number(c.weapon ?? 0) : '—'}</td>

@@ -38,6 +38,7 @@ export const DEFAULT_STATS = {
 export function createEmptyCharacter() {
   return {
     id: null, // назначается из ника при сохранении (core/ids.js)
+    gameCharacterId: null, // ID персонажа в игре (из записи Warden)
     nick: '',
     favorite: false,
     class: '',

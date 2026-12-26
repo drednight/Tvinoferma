@@ -27,7 +27,7 @@ use super::tables::{Cell, Row, Table};
 const KNOWN_FLAGS: &[u32] = &[
     0x0, 0x1, 0x3, 0x8, 0x13, 0x17, 0x4000, 0x4013, 0x4017, 0x401b, 0x4033, 0x404013, 0x404037,
     0x20000, 0x20003, 0x20008, 0x20009, 0x8017, 0xc017, 0x40c017, 0x44017, 0x1c05017, 0x200c017,
-    0x240c017,
+    0x24013, 0x240c017,
 ];
 
 const KNOWN_FLAGS_LOW: &[u32] = &[
@@ -102,7 +102,7 @@ fn candidate(b: &[u8], pos: usize, capacity: u8, relaxed: bool) -> Option<Candid
     }
     let slot = u32_at(b, pos)?;
     let item_id = u32_at(b, pos + 4)?;
-    let field8 = u32_at(b, pos + 8)?;
+    let _field8 = u32_at(b, pos + 8)?;
     let flags = u32_at(b, pos + 12)?;
     let count = u32_at(b, pos + 16)?;
     let _extra = u32_at(b, pos + 20)?;
@@ -120,11 +120,9 @@ fn candidate(b: &[u8], pos: usize, capacity: u8, relaxed: bool) -> Option<Candid
     if !flags_ok {
         return None;
     }
-    // У простых записей поле 8 обычно 0, но у вещей и особых предметов
-    // может быть ненулевым (например, при флагах с битом 0x4000).
-    if field8 != 0 && (flags & 0xffff_0000) == 0 && (flags & 0x4000) == 0 {
-        return None;
-    }
+    // Поле 8 — служебное/id экземпляра: у предметов оно бывает ненулевым
+    // независимо от флагов (в том числе с обычным 0x13), поэтому не отбрасываем
+    // запись только из-за него — иначе рассыпается разбор всего контейнера.
     Some(Candidate {
         pos,
         slot,
@@ -541,6 +539,48 @@ mod tests {
         assert_eq!(entries[0].item_id, 74826);
         assert_eq!(entries[1].slot, 88);
         assert_eq!(entries[1].count, 136);
+    }
+
+    #[test]
+    fn parses_inventory_with_new_flag_and_nonzero_field8() {
+        // Реальный инвентарь 26-12-2026: часть предметов приходит с флагом
+        // 0x24013, а у предмета с флагами 0x13 ненулевое поле 8. Раньше из-за
+        // этого не собиралась цепочка из всех 80 записей и терялись проходки.
+        let mut s2c = Vec::new();
+        let inv = payload(
+            0,
+            96,
+            &[
+                record(0, 50164, 0, 0x40c017, 1, 0x6aa82382),
+                record(48, 82389, 0, 0x24013, 21, 0),
+                record(49, 58419, 0, 0x24013, 24, 0),
+                record(50, 58418, 0, 0x24013, 24, 0),
+                record(51, 58420, 0, 0x24013, 24, 0),
+                record(55, 41149, 0x6b3fd4ff, 0x24013, 1, 0),
+                record(60, 27071, 0x6b33fe59, 0x13, 1, 0),
+                record(80, 50410, 0, 0x4013, 1010, 0),
+                record(81, 54687, 0, 0x4013, 671, 0),
+                record(82, 70020, 0, 0x4013, 727, 0),
+            ],
+            &[],
+        );
+        let p = packet(&mut s2c, &inv);
+        let entries = extract(&s2c, &[p]);
+        assert_eq!(entries.len(), 10, "{entries:?}");
+        let find = |slot: u32| {
+            entries
+                .iter()
+                .find(|e| e.kind == 0 && e.slot == slot)
+                .unwrap()
+        };
+        assert_eq!(find(55).item_id, 41149);
+        assert_eq!(find(60).item_id, 27071);
+        assert_eq!(find(80).item_id, 50410);
+        assert_eq!(find(80).count, 1010);
+        assert_eq!(find(81).item_id, 54687);
+        assert_eq!(find(81).count, 671);
+        assert_eq!(find(82).item_id, 70020);
+        assert_eq!(find(82).count, 727);
     }
 
     #[test]

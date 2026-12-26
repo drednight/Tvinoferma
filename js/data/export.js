@@ -191,6 +191,7 @@ export function openExportDialog() {
               createdAt: copy.createdAt,
               updatedAt: copy.updatedAt
             };
+            if (copy.gameCharacterId != null) clean.gameCharacterId = copy.gameCharacterId;
             const contacts = {};
             if (incEmails) {
               contacts.email = copy.contacts?.email || '';

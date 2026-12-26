@@ -5,7 +5,7 @@
 // сохраняет проходки; по отдельной галочке может менять ник на игровой.
 // Модуль работает в фоне, даже если страница Warden не открыта.
 
-import { state } from '../../core/state.js';
+import { state, normalizeGameCharacterId } from '../../core/state.js';
 import { persist } from '../../core/storage.js';
 import { mskDate } from '../../core/msk.js';
 import { launchedOwners, rememberLaunched, renameLaunchedCharacter } from '../launcher/launchedWindows.js';
@@ -61,6 +61,7 @@ const normNick = value =>
     .trim()
     .replace(/\s+/g, ' ')
     .toLocaleLowerCase('ru-RU');
+const gameIdKey = value => normalizeGameCharacterId(value) ?? '';
 const validGameNick = value => {
   const text = String(value || '').trim();
   return !!text && !/^#\d+$/.test(text);
@@ -104,9 +105,16 @@ export function matchWardenCharacters(summary, characters = allCharacters(), own
   const byId = new Map();
   const nickCount = new Map();
   const byNick = new Map();
+  const gameCount = new Map();
+  const byGame = new Map();
   for (const character of characters || []) {
     if (!character) continue;
     byId.set(String(character.id), character);
+    const gameKey = gameIdKey(character.gameCharacterId);
+    if (gameKey) {
+      gameCount.set(gameKey, (gameCount.get(gameKey) || 0) + 1);
+      byGame.set(gameKey, character);
+    }
     const key = normNick(character.nick);
     if (!key) continue;
     nickCount.set(key, (nickCount.get(key) || 0) + 1);
@@ -119,6 +127,11 @@ export function matchWardenCharacters(summary, characters = allCharacters(), own
     if (pid && owners?.[pid]) {
       appCharacter = byId.get(String(owners[pid])) || null;
       if (appCharacter) matchedBy = 'pid';
+    }
+    const gameKey = gameIdKey(row.character_id);
+    if (!appCharacter && gameKey && gameCount.get(gameKey) === 1) {
+      appCharacter = byGame.get(gameKey) || null;
+      if (appCharacter) matchedBy = 'game';
     }
     if (!appCharacter && validGameNick(row.character)) {
       const key = normNick(row.character);
@@ -230,7 +243,6 @@ async function applyWardenSummaryInner(summary, options = {}) {
   const syncStats = options.syncStats ?? settings.syncStats;
   const syncSky = options.syncSky ?? settings.syncSky;
   const syncNick = options.syncNick ?? settings.syncNick;
-  if (!syncPasses && !syncStats && !syncSky && !syncNick) return { changed: false, renamed: 0 };
 
   const matched = matchWardenCharacters(summary);
   const now = new Date().toISOString();
@@ -241,6 +253,12 @@ async function applyWardenSummaryInner(summary, options = {}) {
   for (const row of matched) {
     const character = row.appCharacter;
     if (!character) continue;
+    const gameId = normalizeGameCharacterId(row.character_id);
+    if (gameId != null && normalizeGameCharacterId(character.gameCharacterId) !== gameId) {
+      character.gameCharacterId = gameId;
+      character.updatedAt = now;
+      changed = true;
+    }
     if (syncPasses && row.has_inventory && row.weapon != null && row.relic != null && row.armor != null) {
       const next = {
         weapon: Math.max(0, Math.trunc(Number(row.weapon) || 0)),
