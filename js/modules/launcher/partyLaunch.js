@@ -239,9 +239,10 @@ async function openGameCentersForFix(pre, opts) {
  *
  * @param {string} title заголовок задачи в журнале
  * @param {any[]} characters
- * @param {{ gcId?: string, interactive?: boolean }} [opts] gcId — GameCenter, из которого запускать в этот раз (у кого его нет — из доступного).
+ * @param {{ gcId?: string, interactive?: boolean, partyId?: string, chooseMembers?: boolean, memberIds?: string[] }} [opts] gcId — GameCenter, из которого запускать в этот раз (у кого его нет — из доступного).
  *   Не указан — берётся GameCenter, которым пользуется больше всего участников (pickMajorityGc).
  *   interactive: false — без экрана проверок (запуск из трея: окно приложения может быть скрыто).
+ *   chooseMembers: true — перед запуском пати открыть выбор состава; memberIds — запустить только указанных.
  */
 /**
  * Повторяем только подтверждённый отказ закрытия лаунчера ДО отправки запуска.
@@ -671,12 +672,7 @@ export async function launchPartyByName(name, opts = {}) {
       toast('Выберите хотя бы одного персонажа для запуска', 'warning');
       return null;
     }
-  } else if (
-    isTauri() &&
-    state.settings?.launcher?.askBeforeLaunch !== false &&
-    opts.interactive !== false &&
-    members.length > 1
-  ) {
+  } else if (opts.chooseMembers === true && isTauri() && opts.interactive !== false && members.length > 1) {
     let runningIds;
     try {
       const { matchRunningClients } = await import('./preflight.js');
@@ -703,9 +699,12 @@ export async function launchPartyByName(name, opts = {}) {
 
   // `partyId` уходит в экран проверки, чтобы «Исправить» открыл «GameCenter и персонажи»
   // уже отфильтрованными по этой пати, а не по всему списку.
+  const groupOpts = { ...opts };
+  delete groupOpts.chooseMembers;
+  delete groupOpts.memberIds;
   return launchGroup(`Запуск игры: ${party.name}`, members, {
     partyId: party.id,
-    ...opts
+    ...groupOpts
   });
 }
 

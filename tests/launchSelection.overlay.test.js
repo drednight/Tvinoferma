@@ -30,10 +30,9 @@ describe('оверлей: встроенный выбор состава пат�
     await vi.waitFor(() => expect(document.querySelector('#party-launch').onclick).toBeTypeOf('function'));
   });
 
-  it('показывает встроенный список с бейджем «уже запущено» и отправляет только отмеченные memberIds', async () => {
+  it('показывает встроенный список по отдельной кнопке и отправляет только отмеченные memberIds', async () => {
     mocks.handlers.get('game-macro-snapshot')({
       payload: {
-        askBeforeLaunch: true,
         parties: [
           {
             id: 'p1',
@@ -56,7 +55,6 @@ describe('оверлей: встроенный выбор состава пат�
     );
     mocks.handlers.get('game-macro-snapshot')({
       payload: {
-        askBeforeLaunch: true,
         busy: false,
         parties: [
           {
@@ -77,7 +75,36 @@ describe('оверлей: встроенный выбор состава пат�
     mocks.emitTo.mockClear();
 
     expect(document.querySelector('#party-launch').disabled).toBe(false);
+    expect(document.querySelector('#party-pick').disabled).toBe(false);
+
+    // Основная кнопка сразу запускает всю пати, без списка состава.
     document.querySelector('#party-launch').click();
+    await vi.waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith('game_macro_navigate', { action: 'party-launch', partyId: 'p1' })
+    );
+    expect(document.querySelector('#party-launch-picker').hidden).toBe(true);
+
+    // Как и в приложении, после запуска приходит свежий снимок состояния.
+    mocks.handlers.get('game-macro-snapshot')({
+      payload: {
+        busy: false,
+        parties: [
+          {
+            id: 'p1',
+            name: 'Основа',
+            members: [
+              { id: 'c', nick: 'Вв', cls: 'Жрец' },
+              { id: 'a', nick: 'Аа', cls: 'Воин' },
+              { id: 'b', nick: 'Бб', cls: 'Маг' }
+            ]
+          }
+        ],
+        partyId: 'p1',
+        windows: [{ name: 'Аа', pid: 10, known: true }]
+      }
+    });
+    mocks.invoke.mockClear();
+    document.querySelector('#party-pick').click();
     const picker = document.querySelector('#party-launch-picker');
     expect(picker.hidden).toBe(false);
     expect(mocks.invoke).not.toHaveBeenCalledWith(
@@ -107,10 +134,9 @@ describe('оверлей: встроенный выбор состава пат�
     expect(picker.hidden).toBe(true);
   });
 
-  it('при снятии всех кнопка запуска блокируется, а при askBeforeLaunch: false список не открывается', async () => {
+  it('кнопка выбора блокируется без пати или для одного участника, а основная кнопка шлёт запуск всей пати', async () => {
     mocks.handlers.get('game-macro-snapshot')({
       payload: {
-        askBeforeLaunch: true,
         parties: [
           {
             id: 'p1',
@@ -119,41 +145,29 @@ describe('оверлей: встроенный выбор состава пат�
               { id: 'a', nick: 'Аа', cls: 'Воин' },
               { id: 'b', nick: 'Бб', cls: 'Маг' }
             ]
-          }
+          },
+          { id: 'p2', name: 'Один', members: [{ id: 'c', nick: 'Вв', cls: 'Жрец' }] }
         ],
         partyId: 'p1',
         windows: []
       }
     });
-    document.querySelector('#party-launch').click();
+    document.querySelector('#party-pick').click();
     document.querySelector('#party-picker-none').click();
     expect(document.querySelector('#party-picker-confirm').disabled).toBe(true);
     document.querySelector('#party-picker-cancel').click();
     expect(document.querySelector('#party-launch-picker').hidden).toBe(true);
 
-    mocks.handlers.get('game-macro-snapshot')({
-      payload: {
-        askBeforeLaunch: false,
-        parties: [
-          {
-            id: 'p1',
-            name: 'Основа',
-            members: [
-              { id: 'a', nick: 'Аа', cls: 'Воин' },
-              { id: 'b', nick: 'Бб', cls: 'Маг' }
-            ]
-          }
-        ],
-        partyId: 'p1',
-        windows: []
-      }
-    });
+    const select = document.querySelector('#party-select');
+    select.value = 'p2';
+    select.dispatchEvent(new Event('change'));
+    expect(document.querySelector('#party-pick').disabled).toBe(true);
     mocks.invoke.mockClear();
     expect(document.querySelector('#party-launch').disabled).toBe(false);
     document.querySelector('#party-launch').click();
     expect(document.querySelector('#party-launch-picker').hidden).toBe(true);
     await vi.waitFor(() =>
-      expect(mocks.invoke).toHaveBeenCalledWith('game_macro_navigate', { action: 'party-launch', partyId: 'p1' })
+      expect(mocks.invoke).toHaveBeenCalledWith('game_macro_navigate', { action: 'party-launch', partyId: 'p2' })
     );
   });
 });

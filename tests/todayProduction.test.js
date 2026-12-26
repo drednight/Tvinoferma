@@ -87,8 +87,10 @@ describe('production Today adapters', () => {
     window.__TAURI_INTERNALS__ = {};
     expect((await runTodayAction('launch', { partyId: 'missing' })).ok).toBe(false);
     await runTodayAction('launch', { partyId: 'real' });
+    await runTodayAction('launch-pick', { partyId: 'real' });
     await runTodayAction('windows');
     expect(calls.launch).toHaveBeenCalledWith('Настоящий отряд');
+    expect(calls.launch).toHaveBeenCalledWith('Настоящий отряд', { chooseMembers: true });
     expect(calls.windows).toHaveBeenCalledTimes(1);
   });
   it('does not execute clan operations unless the production activation flag permits them', async () => {

@@ -164,7 +164,6 @@ export function snapshot() {
   return {
     overlayOpenRequest,
     busy,
-    askBeforeLaunch: state.settings?.launcher?.askBeforeLaunch !== false,
     parties: (state.parties || []).map(({ id, name }) => ({
       id,
       name,

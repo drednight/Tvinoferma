@@ -179,9 +179,10 @@ function partyCardHtml(name, members) {
             </div>
             <div class="pt-actions">
                 <button class="pt-btn pt-btn-launch launch-party-action-btn" type="button" data-party-name="${escapeHtml(name)}" ${activeMembers.length ? '' : 'disabled'}
-                        title="${launchReady ? 'Запустить игру для активных участников по очереди (GameCenter выбирается по большинству участников)' : activeMembers.length ? `Готовы к запуску: ${launchReady} из ${activeMembers.length}. Остальным нужен GameCenter и запомненный вход — проблемные окна будут пропущены, причина в журнале` : 'В пати нет активных персонажей'}">
+                        title="${launchReady ? 'Запустить всю пати по очереди: уже запущенные окна пропускаются (GameCenter выбирается по большинству участников)' : activeMembers.length ? `Готовы к запуску: ${launchReady} из ${activeMembers.length}. Остальным нужен GameCenter и запомненный вход — проблемные окна будут пропущены, причина в журнале` : 'В пати нет активных персонажей'}">
                     ▶ Запустить <small>${launchReady}/${activeMembers.length}</small>
                 </button>
+                ${party && activeMembers.length > 1 ? `<button class="pt-btn pt-btn-icon pick-party-action-btn" type="button" data-party-name="${escapeHtml(name)}" title="Выбрать, кого запускать из пати (список участников)" aria-label="Выбрать, кого запускать из пати">☑</button>` : ''}
                 ${hasRunning ? `<button class="pt-btn pt-btn-icon sign-party-action-btn" type="button" data-party-name="${escapeHtml(name)}" title="Подписать окна игры этой пати: вернуть название «Ник — Класс» и значок класса" aria-label="Подписать окна игры пати">🔖</button>` : ''}
                 ${canAssemble ? `<button class="pt-btn pt-btn-icon assemble-party-action-btn" type="button" data-party-id="${escapeHtml(party.id)}" title="Собрать пати: пригласить участников по откалиброванным кнопкам (ПЛ не приглашается)" aria-label="Собрать пати">🧩</button>` : ''}
                 ${activeMembers.length ? `<button class="pt-btn pt-btn-icon close-party-action-btn" type="button" data-party-name="${escapeHtml(name)}" title="Закрыть окна игры этой пати (откроется список, если запущено больше окон)" aria-label="Закрыть окна игры пати">🛑</button>` : ''}
@@ -497,7 +498,7 @@ function bindPartyEvents(container) {
       return;
     }
 
-    // 1a. Клик по кнопке "Запустить пати"
+    // 1a. Клик по кнопке "Запустить пати" — вся пати; уже запущенные окна пропускаются проверкой.
     const launchBtn = target.closest('.launch-party-action-btn');
     if (launchBtn) {
       e.stopPropagation();
@@ -509,6 +510,19 @@ function bindPartyEvents(container) {
         const members = state.characters.filter(c => hasNoParty(c, state.parties));
         import('../launcher/partyLaunch.js').then(m => m.launchGroup(`Запуск игры: ${name}`, members));
       }
+      return;
+    }
+
+    // 1a2. Дополнительный выбор состава из списка пати.
+    const pickBtn = target.closest('.pick-party-action-btn');
+    if (pickBtn) {
+      e.stopPropagation();
+      const name = pickBtn.dataset.partyName;
+      const party = partyByName(state.parties, name);
+      if (!party) return;
+      import('../launcher/partyLaunch.js').then(m =>
+        m.launchPartyByName(name, { partyId: party.id, chooseMembers: true })
+      );
       return;
     }
 

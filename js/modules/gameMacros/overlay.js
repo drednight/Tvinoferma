@@ -95,7 +95,6 @@ async function init() {
   let windowSignature = '';
   let latestParties = [];
   let latestWindows = [];
-  let askBeforeLaunch = true;
   let recipientRevision = '',
     recipientDirty = false,
     recipientsPending = false;
@@ -255,14 +254,19 @@ async function init() {
       selected = partySelect.value || data.partyId;
     latestParties = Array.isArray(data.parties) ? data.parties : [];
     latestWindows = Array.isArray(data.windows) ? data.windows : [];
-    askBeforeLaunch = data.askBeforeLaunch !== false;
     partySelect.replaceChildren(new Option('Выберите пати', ''), ...latestParties.map(p => new Option(p.name, p.id)));
     partySelect.value = selected || '';
     if (data.busy) {
       const picker = document.getElementById('party-launch-picker');
       if (picker) picker.hidden = true;
     }
+    const chosenParty = latestParties.find(p => p.id === partySelect.value);
     document.getElementById('party-launch').disabled = !!data.busy || !partySelect.value;
+    const partyPick = document.getElementById('party-pick');
+    if (partyPick)
+      partyPick.disabled =
+        !!data.busy || !partySelect.value || !Array.isArray(chosenParty?.members) || chosenParty.members.length < 2;
+
     document.getElementById('party-refresh').disabled = !!data.busy;
     document.getElementById('window-notice').textContent = data.windowNotice || 'Нажмите «Обновить окна».';
     const signature = JSON.stringify(data.windows || []);
@@ -551,6 +555,8 @@ async function init() {
       .forEach(input => (input.nextElementSibling.style.color = colors[input.value]));
   let partyBusy = false;
   document.getElementById('party-launch').disabled = true;
+  const partyPick = document.getElementById('party-pick');
+  if (partyPick) partyPick.disabled = true;
   const partyPicker = document.getElementById('party-launch-picker');
   const pickerList = document.getElementById('party-picker-list');
   const pickerTitle = document.getElementById('party-picker-title');
@@ -567,10 +573,16 @@ async function init() {
     pickerConfirm.textContent = `▶ Запустить (${checked})`;
     pickerConfirm.disabled = checked === 0;
   };
+  const partyPickAvailable = () => {
+    const selectedId = document.getElementById('party-select').value;
+    const party = latestParties.find(p => p.id === selectedId);
+    return !!selectedId && Array.isArray(party?.members) && party.members.length >= 2;
+  };
   const sendOverlayPartyLaunch = async (partyId, memberIds) => {
     if (partyBusy) return;
     partyBusy = true;
     document.getElementById('party-launch').disabled = true;
+    if (partyPick) partyPick.disabled = true;
     document.getElementById('party-refresh').disabled = true;
     document.getElementById('party-close-all').disabled = true;
     try {
@@ -585,6 +597,7 @@ async function init() {
       document.getElementById('party-refresh').disabled = false;
       document.getElementById('party-close-all').disabled = false;
       document.getElementById('party-launch').disabled = !document.getElementById('party-select').value;
+      if (partyPick) partyPick.disabled = !partyPickAvailable();
     } finally {
       partyBusy = false;
     }
@@ -662,6 +675,7 @@ async function init() {
     if (partyBusy) return;
     partyBusy = true;
     document.getElementById('party-launch').disabled = true;
+    if (partyPick) partyPick.disabled = true;
     document.getElementById('party-refresh').disabled = true;
     document.getElementById('party-close-all').disabled = true;
     try {
@@ -676,26 +690,30 @@ async function init() {
       document.getElementById('party-refresh').disabled = false;
       document.getElementById('party-close-all').disabled = false;
       document.getElementById('party-launch').disabled = !document.getElementById('party-select').value;
+      if (partyPick) partyPick.disabled = !partyPickAvailable();
     } finally {
       partyBusy = false;
     }
   };
+  const updatePartyButtons = () => {
+    const selectedId = document.getElementById('party-select').value;
+    document.getElementById('party-launch').disabled = partyBusy || !selectedId;
+    if (partyPick) partyPick.disabled = partyBusy || !partyPickAvailable();
+  };
   document.getElementById('party-select').onchange = () => {
     closeInlinePicker();
-    document.getElementById('party-launch').disabled = partyBusy || !document.getElementById('party-select').value;
+    updatePartyButtons();
   };
   document.getElementById('party-launch').onclick = () => {
-    const selectedId = document.getElementById('party-select').value;
-    const party = latestParties.find(p => p.id === selectedId);
-    if (
-      askBeforeLaunch !== false &&
-      Array.isArray(party?.members) &&
-      party.members.length > 1 &&
-      openInlinePicker(party)
-    )
-      return;
     void partyRequest('party-launch');
   };
+  if (partyPick)
+    partyPick.onclick = () => {
+      const selectedId = document.getElementById('party-select').value;
+      const party = latestParties.find(p => p.id === selectedId);
+      if (!party || !Array.isArray(party.members) || party.members.length < 2) return;
+      if (!openInlinePicker(party)) return;
+    };
   const assembleButton = document.getElementById('party-assemble');
   if (assembleButton) {
     assembleButton.hidden = !PARTY_ASSEMBLY_ENABLED;

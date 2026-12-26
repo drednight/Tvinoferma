@@ -43,7 +43,6 @@ beforeEach(async () => {
     preferredGcId: '',
     decorateWindows: false,
     skipRunning: true,
-    askBeforeLaunch: true,
     preflight: 'issues',
     delaySec: 0
   };
@@ -53,17 +52,27 @@ beforeEach(async () => {
   ({ renderPartiesGrid } = await import('../js/modules/parties/renderer.js'));
 });
 
-describe('настройка launcher.askBeforeLaunch', () => {
-  it('включена по умолчанию и сохраняет false при выключении', () => {
-    expect(mergeSettings({}).launcher.askBeforeLaunch).toBe(true);
-    expect(mergeSettings({ launcher: { askBeforeLaunch: false } }).launcher.askBeforeLaunch).toBe(false);
+describe('режим запуска пати', () => {
+  it('основная кнопка запускает всю пати, а старая настройка askBeforeLaunch удалена', () => {
+    expect(mergeSettings({}).launcher.askBeforeLaunch).toBeUndefined();
+    expect(mergeSettings({ launcher: { askBeforeLaunch: true } }).launcher.askBeforeLaunch).toBeUndefined();
   });
 });
 
 describe('выбор состава перед запуском пати (интеграция)', () => {
-  it('вкладка «Пати» → открывает выбор в порядке пати, запускает только отмеченных', async () => {
+  it('главная кнопка сразу запускает всю пати и пропускает уже запущенные окна', async () => {
     renderPartiesGrid();
+    expect(document.querySelector('.pick-party-action-btn[data-party-name="Основа"]')).not.toBeNull();
     document.querySelector('.launch-party-action-btn[data-party-name="Основа"]').click();
+
+    await vi.waitFor(() => expect(started()).toEqual(['c', 'b']));
+    expect(pickerDialog()).toBeNull();
+    expect(partyLaunch.isLaunching()).toBe(false);
+  });
+
+  it('кнопка ☑ открывает выбор в порядке пати, запускает только отмеченных', async () => {
+    renderPartiesGrid();
+    document.querySelector('.pick-party-action-btn[data-party-name="Основа"]').click();
     await vi.waitFor(() => expect(pickerDialog()).not.toBeNull());
 
     // Порядок строк: Вв (1), Аа (2, с бейджем), Бб (3)
@@ -84,7 +93,7 @@ describe('выбор состава перед запуском пати (инт
   });
 
   it('отмена в окне выбора ничего не запускает и не оставляет блокировку', async () => {
-    const p = partyLaunch.launchPartyByName('Основа');
+    const p = partyLaunch.launchPartyByName('Основа', { chooseMembers: true });
     await vi.waitFor(() => expect(pickerDialog()).not.toBeNull());
     document.querySelector('[data-act="cancel"]').click();
     expect(await p).toBeNull();
@@ -92,22 +101,21 @@ describe('выбор состава перед запуском пати (инт
     expect(partyLaunch.isLaunching()).toBe(false);
   });
 
-  it('пропускает выбор если в пати 1 персонаж, при interactive: false или askBeforeLaunch: false', async () => {
+  it('по стандарту выбор не открывается, а chooseMembers открывает его только для пати из 2+ персонажей', async () => {
     state.settings.launcher.skipRunning = false;
-    await partyLaunch.launchPartyByName('Основа', { interactive: false });
+    renderPartiesGrid();
+    document.querySelector('.launch-party-action-btn[data-party-name="Основа"]').click();
+    await vi.waitFor(() => expect(started()).toEqual(['c', 'a', 'b']));
+    expect(pickerDialog()).toBeNull();
+
+    invoke.mockClear();
+    await partyLaunch.launchPartyByName('Основа', { interactive: false, chooseMembers: true });
     expect(pickerDialog()).toBeNull();
     expect(started()).toEqual(['c', 'a', 'b']);
 
     invoke.mockClear();
-    state.settings.launcher.askBeforeLaunch = false;
-    await partyLaunch.launchPartyByName('Основа');
-    expect(pickerDialog()).toBeNull();
-    expect(started()).toEqual(['c', 'a', 'b']);
-
-    invoke.mockClear();
-    state.settings.launcher.askBeforeLaunch = true;
     state.characters = [ch('a', 'Аа', 1)];
-    await partyLaunch.launchPartyByName('Основа');
+    await partyLaunch.launchPartyByName('Основа', { chooseMembers: true });
     expect(pickerDialog()).toBeNull();
     expect(started()).toEqual(['a']);
   });

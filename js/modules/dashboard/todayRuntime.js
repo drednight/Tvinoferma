@@ -110,10 +110,12 @@ export async function runTodayAction(action, { partyId, eventId, response, date,
     (await import('../guild/page.js')).touchGuildResponses();
   if (action?.startsWith('clan-') && state.settings.guild?.enabled !== true)
     return { ok: false, message: 'Клан не активирован.' };
-  if (action === 'launch') {
+  if (action === 'launch' || action === 'launch-pick') {
     const party = state.parties.find(p => p.id === partyId);
     if (!party) return { ok: false, message: 'Выбранный отряд не найден в приложении.' };
-    await (await import('../launcher/partyLaunch.js')).launchPartyByName(party.name);
+    const launcher = await import('../launcher/partyLaunch.js');
+    if (action === 'launch-pick') await launcher.launchPartyByName(party.name, { chooseMembers: true });
+    else await launcher.launchPartyByName(party.name);
   } else if (action === 'windows') await (await import('../launcher/windowPicker.js')).openWindowPicker();
   else if (action === 'decorate-windows') {
     const { runningClientDetails, redecorateRunningWindows, redecorateText } = await import('../launcher/launch.js');

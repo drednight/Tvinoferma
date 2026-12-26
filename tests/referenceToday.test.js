@@ -141,11 +141,13 @@ describe('Today 12 revised connected dashboard', () => {
     $('[data-today-month="1"]').click();
     expect(dialog.querySelectorAll('[data-today-date]')).toHaveLength(31);
   });
-  it('party picker is immediately visible; both buttons delegate to production instead of the mock launcher', async () => {
+  it('party picker is immediately visible; launch and pick buttons delegate to production instead of the mock launcher', async () => {
     expect($('.rt-party-select').closest('details')).toBeNull();
     $('[data-today-action=launch]').click();
+    $('[data-today-action=launch-pick]').click();
     $('[data-today-action=windows]').click();
     await vi.waitFor(() => expect(mocks.actions).toHaveBeenCalledWith('launch', { partyId: 'p1' }));
+    expect(mocks.actions).toHaveBeenCalledWith('launch-pick', { partyId: 'p1' });
     expect(mocks.actions).toHaveBeenCalledWith('windows', { partyId: 'p1' });
     expect(state.activeWindows).toHaveLength(2);
   });
@@ -265,8 +267,8 @@ it('places the decoration icon after running windows and displays progress witho
     return { ok: true };
   });
   const buttons = [...document.querySelectorAll('.rt-launch-actions button')];
-  expect(buttons.map(b => b.dataset.todayAction)).toEqual(['launch', 'windows', 'decorate-windows']);
-  buttons[2].click();
+  expect(buttons.map(b => b.dataset.todayAction)).toEqual(['launch', 'launch-pick', 'windows', 'decorate-windows']);
+  buttons[3].click();
   await vi.waitFor(() => expect($('[data-today-decoration-progress]').textContent).toContain('50%'));
   expect($('[data-today-action="decorate-windows"]').disabled).toBe(true);
   $('[data-today-action="decorate-windows"]').click();
