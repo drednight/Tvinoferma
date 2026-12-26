@@ -953,6 +953,7 @@ pub async fn gc_site_login_open(
     char_id: String,
     char_nick: String,
     account_key: String,
+    hidden: Option<bool>,
 ) -> Result<String, String> {
     if window.label() != "main" {
         return Err("forbidden".into());
@@ -969,7 +970,7 @@ pub async fn gc_site_login_open(
     }
     #[cfg(not(windows))]
     {
-        let _ = (app, char_nick);
+        let _ = (app, char_nick, hidden);
         Err("windows_only".into())
     }
     #[cfg(windows)]
@@ -1039,6 +1040,7 @@ pub async fn gc_site_login_open(
             Some(char_id),
             Some(char_nick),
             request_id,
+            hidden.unwrap_or(false),
         )
         .await
         .map_err(|_| "open_failed")?;

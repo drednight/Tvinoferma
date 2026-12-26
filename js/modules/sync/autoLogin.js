@@ -10,6 +10,7 @@ import { state } from '../../core/state.js';
 import { persist } from '../../core/storage.js';
 import { toast } from '../../core/ui.js';
 import { startTask, errorText, taskSignal } from '../../core/taskLog.js';
+import { attachedGcs, accountKey, resolveGameCenter, launcherKind } from '../launcher/gameCenters.js';
 import { runQueue, createLimiter } from './queue.js';
 import { setAuthChecking } from './authStatus.js';
 import { applyLoginResult, rerenderLists, scriptSettings } from './syncManager.js';
@@ -42,6 +43,145 @@ export function loginCredentials(char) {
 /** Персонажи без подтверждённого входа — только их имеет смысл автоматически вводить. */
 export function autoLoginCandidates(chars = state.characters) {
   return (chars || []).filter(c => c && c.isLoggedIn !== true);
+}
+
+/**
+ * Запомненные входы GameCenter, пригодные для персонажа. Сначала обычный GameCenter,
+ * затем AstrumPlay: для Astrum автоматическая выдача ссылки зависит от его сервера.
+ * @param {any} char
+ * @param {any} [launcher]
+ * @returns {Array<{ key: string, name: string, kind: string }>}
+ */
+export function savedGameCenterTargets(char, launcher = state.settings?.launcher || {}) {
+  const list = Array.isArray(launcher.gameCenters) ? launcher.gameCenters : [];
+  const attached = attachedGcs(char, list);
+  const resolved = resolveGameCenter(char, {
+    gameCenters: list,
+    preferredId: launcher.preferredGcId
+  });
+  const raw = attached.length
+    ? attached.map(gc => ({
+        key: accountKey(char, gc.id),
+        saved: !!char.launch?.gcAccounts?.[gc.id],
+        kind: launcherKind(gc),
+        name: gc.name
+      }))
+    : resolved
+      ? [
+          {
+            key: resolved.key,
+            saved: resolved.saved,
+            kind: resolved.kind,
+            name: resolved.gc?.name || (resolved.kind === 'astrum' ? 'AstrumPlay' : 'GameCenter')
+          }
+        ]
+      : [];
+  const seen = new Set();
+  const targets = [];
+  for (const target of raw) {
+    if (!target.saved || !target.key || seen.has(target.key)) continue;
+    seen.add(target.key);
+    targets.push(target);
+  }
+  return targets.sort((a, b) => (a.kind === 'astrum' ? 1 : 0) - (b.kind === 'astrum' ? 1 : 0));
+}
+
+/**
+ * Скрытый вход через сохранённый вход GameCenter (как в профиле персонажа, но без окон).
+ * После подтверждения нативного окна проверяет сессию обычной командой, не занимая
+ * очередь задач (автовход уже выполняется в своей задаче).
+ * @param {any} char
+ * @param {{ key: string }} target
+ * @param {{ cancelled?: boolean }} signal
+ */
+async function loginViaGameCenter(char, target, signal) {
+  const requestId = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  let resolveDone;
+  const done = new Promise(resolve => {
+    resolveDone = resolve;
+  });
+  let finished = false;
+  let unlisten = null;
+  let timer = null;
+  let cancelPoll = null;
+  const cleanup = () => {
+    if (timer) clearTimeout(timer);
+    if (cancelPoll) clearInterval(cancelPoll);
+    timer = null;
+    cancelPoll = null;
+    try {
+      unlisten?.();
+    } catch {
+      /* ignore */
+    }
+    unlisten = null;
+  };
+  const settle = value => {
+    if (finished) return;
+    finished = true;
+    cleanup();
+    resolveDone(value);
+  };
+  timer = setTimeout(() => settle('timeout'), 50000);
+  cancelPoll = setInterval(() => {
+    if (!signal?.cancelled) return;
+    settle('cancelled');
+    void invoke('gc_site_login_cancel', { requestId }).catch(() => {});
+  }, 250);
+  try {
+    const { listen } = await import('@tauri-apps/api/event');
+    unlisten = await listen('gc-site-login-page-done', event => {
+      if (event.payload === requestId) settle('done');
+    });
+    if (signal?.cancelled) {
+      settle('cancelled');
+      return { charId: char.id, status: 'offline', reason: 'cancelled' };
+    }
+    const opened = await invoke('gc_site_login_open', {
+      requestId,
+      charId: char.id,
+      charNick: char.nick,
+      accountKey: target.key,
+      hidden: true
+    });
+    if (opened !== 'opened') {
+      settle('failed');
+      return { charId: char.id, status: 'offline', reason: 'gamecenter_failed' };
+    }
+    if (signal?.cancelled) {
+      settle('cancelled');
+      void invoke('gc_site_login_cancel', { requestId }).catch(() => {});
+      return { charId: char.id, status: 'offline', reason: 'cancelled' };
+    }
+  } catch (error) {
+    settle('failed');
+    const code = typeof error === 'string' && /^[a-z0-9_]{1,64}$/.test(error) ? error : 'gamecenter_failed';
+    return { charId: char.id, status: 'offline', reason: code };
+  }
+  const outcome = await done;
+  if (outcome === 'cancelled' || signal?.cancelled) {
+    return { charId: char.id, status: 'offline', reason: 'cancelled' };
+  }
+  if (outcome !== 'done') {
+    return { charId: char.id, status: 'offline', reason: 'gamecenter_timeout' };
+  }
+  try {
+    const auth = await invoke('check_login_status_http', {
+      charId: char.id,
+      timeoutSeconds: 12,
+      closeAfter: true
+    });
+    if (auth?.status === 'online') {
+      return { ...auth, charId: char.id, status: 'online', reason: null, method: 'gamecenter' };
+    }
+    return {
+      charId: char.id,
+      status: 'offline',
+      reason: auth?.reason || 'gamecenter_not_confirmed'
+    };
+  } catch {
+    return { charId: char.id, status: 'offline', reason: 'gamecenter_not_confirmed' };
+  }
 }
 
 /**
@@ -111,20 +251,58 @@ export async function runAutoLogin(chars = state.characters) {
       if (signal.cancelled) return { skipped: true };
       if (attempt > 0) task.log(`${char.nick}: повтор ${attempt}`, 'info');
       const credentials = loginCredentials(char);
+      let result;
       if ('reason' in credentials) {
-        return { charId: char.id, status: 'skipped', reason: credentials.reason, skipped: true };
+        result = { charId: char.id, status: 'skipped', reason: credentials.reason, skipped: true };
+      } else {
+        try {
+          result = await invoke('site_auto_login', {
+            charId: char.id,
+            email: credentials.email,
+            password: credentials.password
+          });
+        } catch (error) {
+          // Не показываем текст IPC-исключения: он может содержать лишние подробности.
+          const code = typeof error === 'string' && /^[a-z0-9_]{1,64}$/.test(error) ? error : 'login_failed';
+          result = { charId: char.id, status: 'offline', reason: code };
+        }
       }
-      try {
-        return await invoke('site_auto_login', {
-          charId: char.id,
-          email: credentials.email,
-          password: credentials.password
-        });
-      } catch (error) {
-        // Не показываем текст IPC-исключения: он может содержать лишние подробности.
-        const code = typeof error === 'string' && /^[a-z0-9_]{1,64}$/.test(error) ? error : 'login_failed';
-        return { charId: char.id, status: 'offline', reason: code };
+      if (result?.status === 'online') return result;
+      if (signal.cancelled || result?.reason === 'cancelled') {
+        return { charId: char.id, status: 'offline', reason: 'cancelled' };
       }
+      if (result?.reason === 'window_open') return result;
+
+      const gcTargets = savedGameCenterTargets(char);
+      if (!gcTargets.length) return result;
+      const scope = `char:${char.id}`;
+      const reason = result?.reason || 'login_failed';
+      if (result?.status === 'skipped') {
+        task.log(
+          `${char.nick}: сохранённые контакты не подошли (${errorText(reason)}) — пробую вход через GameCenter…`,
+          'info',
+          scope
+        );
+      } else {
+        task.log(
+          `${char.nick}: по паролю не удалось (${errorText(reason)}) — пробую вход через GameCenter…`,
+          'info',
+          scope
+        );
+      }
+      let lastGcFailure = null;
+      for (const target of gcTargets) {
+        if (signal.cancelled) return { charId: char.id, status: 'offline', reason: 'cancelled' };
+        const gc = await loginViaGameCenter(char, target, signal);
+        if (gc?.status === 'online') return gc;
+        lastGcFailure = gc;
+        if (gc?.reason === 'cancelled') return gc;
+      }
+      if (lastGcFailure) {
+        if (result?.status === 'skipped') return { ...lastGcFailure, charId: char.id };
+        return { charId: char.id, status: 'offline', reason: 'password_and_gamecenter_failed' };
+      }
+      return result;
     },
     {
       limiter,

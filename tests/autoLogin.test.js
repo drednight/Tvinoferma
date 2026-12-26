@@ -4,10 +4,18 @@ const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
   apply: vi.fn(),
   rerender: vi.fn(),
-  toast: vi.fn()
+  toast: vi.fn(),
+  listener: null,
+  unlisten: vi.fn()
 }));
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }));
+vi.mock('@tauri-apps/api/event', () => ({
+  listen: vi.fn(async (_name, callback) => {
+    mocks.listener = callback;
+    return mocks.unlisten;
+  })
+}));
 vi.mock('../js/core/storage.js', () => ({ persist: vi.fn(async () => {}) }));
 vi.mock('../js/core/ui.js', () => ({ toast: mocks.toast }));
 vi.mock('../js/modules/sync/syncManager.js', () => ({
@@ -31,8 +39,13 @@ beforeEach(async () => {
   mocks.apply.mockReset();
   mocks.rerender.mockReset();
   mocks.toast.mockReset();
+  mocks.listener = null;
+  mocks.unlisten.mockReset();
   ({ state } = await import('../js/core/state.js'));
-  state.settings = { scripts: { concurrency: 2, retries: 2, retryDelayMs: 0, authIntervalHours: 0 } };
+  state.settings = {
+    scripts: { concurrency: 2, retries: 2, retryDelayMs: 0, authIntervalHours: 0 },
+    launcher: { gameCenters: [], preferredGcId: '' }
+  };
   state.ui = { authCheck: {} };
   mocks.apply.mockImplementation(payload => {
     const char = state.characters.find(c => c.id === payload.charId);
@@ -148,6 +161,91 @@ describe('runAutoLogin: массовый автоматический вход',
     expect(char.lastLoginReason).toBe('login_failed');
     expect(JSON.stringify(mocks.toast.mock.calls)).not.toContain('SECRET');
     expect(JSON.stringify(mocks.toast.mock.calls)).not.toContain('secret');
+  });
+
+  it('если пароль не подошёл, входит через сохранённый вход GameCenter', async () => {
+    const char = mk('hero', false);
+    char.launch = { gcIds: ['gc-1'], gcAccounts: { 'gc-1': { nick: 'Hero' } } };
+    state.settings.launcher = {
+      gameCenters: [{ id: 'gc-1', name: 'Основной', path: 'C:\\GameCenter\\GameCenter.exe' }],
+      preferredGcId: 'gc-1'
+    };
+    state.characters = [char];
+    mocks.invoke.mockImplementation(async (command, args) => {
+      if (command === 'site_auto_login') {
+        return { charId: 'hero', status: 'offline', reason: 'bad_credentials' };
+      }
+      if (command === 'gc_site_login_open') {
+        expect(args.hidden).toBe(true);
+        mocks.listener?.({ payload: args.requestId });
+        return 'opened';
+      }
+      if (command === 'check_login_status_http') {
+        return { charId: 'hero', status: 'online', reason: null };
+      }
+      throw new Error(`unexpected ${command}`);
+    });
+
+    const res = await autoLogin.runAutoLogin();
+
+    expect(res.online).toBe(1);
+    expect(res.failed).toBe(0);
+    expect(char.isLoggedIn).toBe(true);
+    expect(mocks.invoke).toHaveBeenCalledWith(
+      'gc_site_login_open',
+      expect.objectContaining({
+        charId: 'hero',
+        charNick: 'hero',
+        accountKey: 'hero@gc-1',
+        hidden: true
+      })
+    );
+    expect(mocks.unlisten).toHaveBeenCalled();
+  });
+
+  it('без сохранённых контактов тоже пробует GameCenter и не вызывает вход по паролю', async () => {
+    const char = mk('hero', false, { email: '', password: '' });
+    char.launch = { gcIds: ['gc-1'], gcAccounts: { 'gc-1': { nick: 'Hero' } } };
+    state.settings.launcher = {
+      gameCenters: [{ id: 'gc-1', name: 'Основной', path: 'C:\\GameCenter\\GameCenter.exe' }],
+      preferredGcId: 'gc-1'
+    };
+    state.characters = [char];
+    mocks.invoke.mockImplementation(async (command, args) => {
+      if (command === 'gc_site_login_open') {
+        mocks.listener?.({ payload: args.requestId });
+        return 'opened';
+      }
+      if (command === 'check_login_status_http') return { charId: 'hero', status: 'online', reason: null };
+      throw new Error(`unexpected ${command}`);
+    });
+
+    const res = await autoLogin.runAutoLogin();
+
+    expect(res.online).toBe(1);
+    expect(mocks.invoke.mock.calls.some(([command]) => command === 'site_auto_login')).toBe(false);
+  });
+
+  it('если не помогли ни пароль, ни GameCenter — ставит общую причину', async () => {
+    const char = mk('hero', false);
+    char.launch = { gcIds: ['gc-1'], gcAccounts: { 'gc-1': { nick: 'Hero' } } };
+    state.settings.launcher = {
+      gameCenters: [{ id: 'gc-1', name: 'Основной', path: 'C:\\GameCenter\\GameCenter.exe' }],
+      preferredGcId: 'gc-1'
+    };
+    state.characters = [char];
+    mocks.invoke.mockImplementation(async command => {
+      if (command === 'site_auto_login') {
+        return { charId: 'hero', status: 'offline', reason: 'bad_credentials' };
+      }
+      if (command === 'gc_site_login_open') throw 'portal_failed';
+      throw new Error(`unexpected ${command}`);
+    });
+
+    const res = await autoLogin.runAutoLogin();
+
+    expect(res.failed).toBe(1);
+    expect(char.lastLoginReason).toBe('password_and_gamecenter_failed');
   });
 
   it('строки итоговой таблицы различают успех, ошибку и пропуск', () => {

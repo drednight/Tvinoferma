@@ -515,15 +515,43 @@ async fn open_link_browser_inner(
 
 /// GameCenter → сайт: открыть свежую одноразовую ссылку в профиле персонажа и
 /// провести подтверждение сохранённого аккаунта до возврата на pwonline.ru.
+/// `hidden = true` используется автовходом: окно не показывается, а после подтверждения
+/// cookies снимаются в банк и окно закрывается.
 pub(crate) async fn open_gamecenter_site_login(
     app: AppHandle,
     url: String,
     char_id: Option<String>,
     char_nick: Option<String>,
     request_id: String,
+    hidden: bool,
 ) -> Result<String, String> {
+    if hidden {
+        let (key, _) = link_browser_profile(char_id)?;
+        let label = format!("gc-site-login-{}", key);
+        if let Some(old) = app.get_webview_window(&label) {
+            let _ = old.destroy();
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
+        let parsed = parse_link_url(&url)?;
+        let title = format!(
+            "Авторизация GameCenter — {}",
+            char_nick.as_deref().unwrap_or(&key)
+        );
+        let builder = WebviewWindowBuilder::new(&app, &label, WebviewUrl::External(parsed))
+            .title(title)
+            .inner_size(1000.0, 750.0)
+            .resizable(false)
+            .visible(false)
+            .data_directory(profile_dir(&app, &key)?)
+            .on_navigation(|url| parse_link_url(url.as_str()).is_ok());
+        let _ = guard_popups(builder, &app, &label, &key)
+            .build()
+            .map_err(|e| e.to_string())?;
+        start_gc_site_login_assist(app, label.clone(), request_id, Some(key));
+        return Ok(label);
+    }
     let label = open_link_browser_inner(app.clone(), url, char_id, char_nick).await?;
-    start_gc_site_login_assist(app, label.clone(), request_id);
+    start_gc_site_login_assist(app, label.clone(), request_id, None);
     Ok(label)
 }
 
@@ -540,7 +568,12 @@ fn is_gc_login_page_host(host: &str) -> bool {
     )
 }
 
-fn start_gc_site_login_assist(app: AppHandle, label: String, request_id: String) {
+fn start_gc_site_login_assist(
+    app: AppHandle,
+    label: String,
+    request_id: String,
+    hidden_key: Option<String>,
+) {
     tauri::async_runtime::spawn(async move {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
         let mut saw_login_page = false;
@@ -573,6 +606,18 @@ fn start_gc_site_login_assist(app: AppHandle, label: String, request_id: String)
                 settled_at = None;
             }
             let _ = window.eval(GC_SITE_LOGIN_ASSIST);
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        }
+        if let Some(key) = hidden_key {
+            if let Some(window) = app.get_webview_window(&label) {
+                let _ = tokio::time::timeout(
+                    std::time::Duration::from_secs(3),
+                    crate::cookie_bank::capture_for_close(&app, &key, &window),
+                )
+                .await;
+                let _ = window.destroy();
+            }
+            // Дать WebView освободить профиль перед проверкой входа в том же профиле.
             tokio::time::sleep(std::time::Duration::from_millis(300)).await;
         }
         let _ = app.emit_to("main", "gc-site-login-page-done", &request_id);
