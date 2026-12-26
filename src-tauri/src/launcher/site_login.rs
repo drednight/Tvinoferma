@@ -882,9 +882,15 @@ pub async fn gc_site_login_open(
         {
             return Err("cancelled".into());
         }
-        crate::windows::open_link_browser(app, redirect.0.clone(), Some(char_id), Some(char_nick))
-            .await
-            .map_err(|_| "open_failed")?;
+        crate::windows::open_gamecenter_site_login(
+            app,
+            redirect.0.clone(),
+            Some(char_id),
+            Some(char_nick),
+            request_id,
+        )
+        .await
+        .map_err(|_| "open_failed")?;
         Ok("opened".into())
     }
 }

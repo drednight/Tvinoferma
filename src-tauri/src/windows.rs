@@ -8,10 +8,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use tauri::webview::NewWindowResponse;
 use tauri::webview::PageLoadEvent;
 use tauri::{
-    command, AppHandle, Manager, State, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    command, AppHandle, Emitter, Manager, State, Url, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder,
 };
 
 const POPUP_PATCH: &str = include_str!("scripts/popup_patch.js");
+const GC_SITE_LOGIN_ASSIST: &str = include_str!("scripts/gc_site_login_assist.js");
 static NEXT_POPUP_ID: AtomicU64 = AtomicU64::new(1);
 /// Снимает клиентский лимит сайта «не более 6 предметов» на странице передачи предметов (только видимые окна).
 const PROMO_ITEMS_UNLIMITED: &str = include_str!("scripts/promo_items_unlimited.js");
@@ -458,6 +460,15 @@ pub async fn open_link_browser(
     char_id: Option<String>,
     char_nick: Option<String>,
 ) -> Result<String, String> {
+    open_link_browser_inner(app, url, char_id, char_nick).await
+}
+
+async fn open_link_browser_inner(
+    app: AppHandle,
+    url: String,
+    char_id: Option<String>,
+    char_nick: Option<String>,
+) -> Result<String, String> {
     let parsed = parse_link_url(&url)?;
     let (key, label) = link_browser_profile(char_id)?;
     let title = format!(
@@ -483,6 +494,72 @@ pub async fn open_link_browser(
         .map_err(|e| e.to_string())?;
     center_window(&app, &win)?;
     Ok(label)
+}
+
+/// GameCenter → сайт: открыть свежую одноразовую ссылку в профиле персонажа и
+/// провести подтверждение сохранённого аккаунта до возврата на pwonline.ru.
+pub(crate) async fn open_gamecenter_site_login(
+    app: AppHandle,
+    url: String,
+    char_id: Option<String>,
+    char_nick: Option<String>,
+    request_id: String,
+) -> Result<String, String> {
+    let label = open_link_browser_inner(app.clone(), url, char_id, char_nick).await?;
+    start_gc_site_login_assist(app, label.clone(), request_id);
+    Ok(label)
+}
+
+fn is_gc_login_page_host(host: &str) -> bool {
+    matches!(
+        host,
+        "auth-ac.vkplay.ru"
+            | "auth.vkplay.ru"
+            | "account.vkplay.ru"
+            | "pw.vkplay.ru"
+            | "account.astrum-play.ru"
+            | "auth-ac.astrum-play.ru"
+            | "auth.astrum-play.ru"
+    )
+}
+
+fn start_gc_site_login_assist(app: AppHandle, label: String, request_id: String) {
+    tauri::async_runtime::spawn(async move {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
+        let mut saw_login_page = false;
+        let mut settled_at: Option<std::time::Instant> = None;
+        while std::time::Instant::now() < deadline {
+            let Some(window) = app.get_webview_window(&label) else {
+                break;
+            };
+            let url = window.url().ok();
+            let host = url
+                .as_ref()
+                .and_then(|url| url.host_str().map(str::to_ascii_lowercase))
+                .unwrap_or_default();
+            if is_gc_login_page_host(&host) {
+                saw_login_page = true;
+                settled_at = None;
+            } else if saw_login_page && (host == "pwonline.ru" || host.ends_with(".pwonline.ru")) {
+                // Сначала pwonline.ru может прийти с `?code=...` и обменять его на сессию;
+                // дождёмся URL без кода и короткой паузы, чтобы cookies уже применились.
+                let has_code = url
+                    .as_ref()
+                    .is_some_and(|url| url.query_pairs().any(|(key, _)| key.as_ref() == "code"));
+                if !has_code {
+                    let since = *settled_at.get_or_insert_with(std::time::Instant::now);
+                    if since.elapsed() >= std::time::Duration::from_millis(1500) {
+                        break;
+                    }
+                }
+            } else if saw_login_page {
+                settled_at = None;
+            }
+            let _ = window.eval(GC_SITE_LOGIN_ASSIST);
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        }
+        let _ = app.emit_to("main", "gc-site-login-page-done", &request_id);
+    });
 }
 
 /// Открывает ВИДИМОЕ окно браузера (для ручного входа/действия)
@@ -718,10 +795,24 @@ pub fn dispose(window: &WebviewWindow, created_here: bool, close_after: bool) {
 #[cfg(test)]
 mod tests {
     use super::{
-        centered_position, collection_reports_from_url, is_oauth_callback, is_oauth_popup_url,
-        link_browser_profile, parse_link_url,
+        centered_position, collection_reports_from_url, is_gc_login_page_host, is_oauth_callback,
+        is_oauth_popup_url, link_browser_profile, parse_link_url,
     };
     use tauri::Url;
+
+    #[test]
+    fn gamecenter_login_assist_hosts_are_exact_only() {
+        for host in [
+            "account.vkplay.ru",
+            "account.astrum-play.ru",
+            "pw.vkplay.ru",
+        ] {
+            assert!(is_gc_login_page_host(host));
+        }
+        for host in ["evil.test", "account.vkplay.ru.evil.test", "pwonline.ru"] {
+            assert!(!is_gc_login_page_host(host));
+        }
+    }
 
     #[test]
     fn ordinary_links_reject_schemes_credentials_and_unsafe_profile_paths() {

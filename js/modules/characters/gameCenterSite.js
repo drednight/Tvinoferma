@@ -26,12 +26,25 @@ export function gameCenterSiteUrl(value) {
 export function openGameCenterSitePilot(char) {
   let closed = false,
     attempt = null,
-    verifyTimer = null;
+    verifyTimer = null,
+    pageTimer = null,
+    unlistenPage = null,
+    pageDoneResolve = null;
   const clearVerifyTimer = () => {
     if (verifyTimer) {
       clearTimeout(verifyTimer);
       verifyTimer = null;
     }
+  };
+  const clearPageWait = () => {
+    if (pageTimer) {
+      clearTimeout(pageTimer);
+      pageTimer = null;
+    }
+    unlistenPage?.();
+    unlistenPage = null;
+    pageDoneResolve?.();
+    pageDoneResolve = null;
   };
   const cancelWait = async () => {
     clearVerifyTimer();
@@ -48,6 +61,7 @@ export function openGameCenterSitePilot(char) {
     title: `Вход через GameCenter: ${char.nick}`,
     onClose: () => {
       closed = true;
+      clearPageWait();
       void cancelWait();
     }
   });
@@ -130,6 +144,18 @@ export function openGameCenterSitePilot(char) {
     attempt = id;
     status.textContent = 'Проверяем сохранённый вход и запрашиваем свежую ссылку…';
     try {
+      const pageDone = new Promise(resolve => {
+        pageDoneResolve = resolve;
+        pageTimer = setTimeout(() => {
+          pageTimer = null;
+          resolve();
+        }, 50000);
+      });
+      const { listen } = await import('@tauri-apps/api/event');
+      unlistenPage = await listen('gc-site-login-page-done', event => {
+        if (event.payload === id) pageDoneResolve?.();
+      });
+      if (closed || attempt !== id) return;
       const { invoke } = await import('@tauri-apps/api/core');
       const result = await invoke('gc_site_login_open', {
         requestId: id,
@@ -139,7 +165,15 @@ export function openGameCenterSitePilot(char) {
       });
       if (closed || attempt !== id) return;
       if (result === 'opened') {
-        status.textContent = 'Свежая ссылка открыта в профиле персонажа. Проверяем наличие сессии сайта…';
+        cancel.disabled = true;
+        status.textContent = 'Окно входа открыто. Подтверждаем вход и проверяем сессию…';
+        await pageDone;
+        if (pageTimer) {
+          clearTimeout(pageTimer);
+          pageTimer = null;
+        }
+        if (closed || attempt !== id) return;
+        status.textContent = 'Проверяем наличие сессии сайта…';
         try {
           const { refreshAuthFor } = await import('../sync/syncManager.js');
           const authMessage = () =>
@@ -177,6 +211,7 @@ export function openGameCenterSitePilot(char) {
           messages[typeof error === 'string' ? error : ''] ||
           'Не удалось выполнить авторизацию. Ссылка и технические подробности не выводятся.';
     } finally {
+      clearPageWait();
       if (attempt === id) attempt = null;
       busy = false;
       if (!closed) {

@@ -2,9 +2,17 @@ import { beforeEach, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   open: vi.fn(async () => {}),
   check: vi.fn(async () => {}),
-  invoke: vi.fn()
+  invoke: vi.fn(),
+  listener: null,
+  unlisten: vi.fn()
 }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }));
+vi.mock('@tauri-apps/api/event', () => ({
+  listen: vi.fn(async (_name, callback) => {
+    mocks.listener = callback;
+    return mocks.unlisten;
+  })
+}));
 vi.mock('../js/core/linkBrowser.js', () => ({ openCharacterWebLink: mocks.open }));
 vi.mock('../js/modules/sync/syncManager.js', () => ({ refreshAuthFor: mocks.check }));
 import { gameCenterSiteUrl, openGameCenterSitePilot } from '../js/modules/characters/gameCenterSite.js';
@@ -15,6 +23,7 @@ beforeEach(() => {
   document.body.innerHTML = '<div id="modal-root"></div>';
   vi.clearAllMocks();
   mocks.invoke.mockReset();
+  mocks.listener = null;
   state.settings.launcher = {
     gameCenters: [{ id: 'gc-1', name: 'Основной', path: 'C:\\GameCenter\\GameCenter.exe' }],
     preferredGcId: 'gc-1'
@@ -68,8 +77,11 @@ const boundChar = () => ({
   launch: { gcIds: ['gc-1'], gcAccounts: { 'gc-1': { nick: 'A' } } }
 });
 it('starts a native login request using only the saved vault key, then checks auth', async () => {
-  mocks.invoke.mockImplementation(async name => {
-    if (name === 'gc_site_login_open') return 'opened';
+  mocks.invoke.mockImplementation(async (name, args) => {
+    if (name === 'gc_site_login_open') {
+      mocks.listener?.({ payload: args.requestId });
+      return 'opened';
+    }
     return true;
   });
   const char = boundChar();
@@ -113,6 +125,7 @@ it('close cancels an active native request and ignores the late result', async (
   finish('opened');
   await new Promise(resolve => setTimeout(resolve, 0));
   expect(mocks.check).not.toHaveBeenCalled();
+  expect(mocks.unlisten).toHaveBeenCalled();
 });
 it('disables automatic waiting when no saved GameCenter login exists', () => {
   openGameCenterSitePilot({ id: 'a', nick: 'A' });
