@@ -2,17 +2,9 @@ import { beforeEach, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   open: vi.fn(async () => {}),
   check: vi.fn(async () => {}),
-  invoke: vi.fn(),
-  listener: null,
-  unlisten: vi.fn()
+  invoke: vi.fn()
 }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }));
-vi.mock('@tauri-apps/api/event', () => ({
-  listen: vi.fn(async (_name, callback) => {
-    mocks.listener = callback;
-    return mocks.unlisten;
-  })
-}));
 vi.mock('../js/core/linkBrowser.js', () => ({ openCharacterWebLink: mocks.open }));
 vi.mock('../js/modules/sync/syncManager.js', () => ({ refreshAuthFor: mocks.check }));
 import { gameCenterSiteUrl, openGameCenterSitePilot } from '../js/modules/characters/gameCenterSite.js';
@@ -23,7 +15,6 @@ beforeEach(() => {
   document.body.innerHTML = '<div id="modal-root"></div>';
   vi.clearAllMocks();
   mocks.invoke.mockReset();
-  mocks.listener = null;
   state.settings.launcher = {
     gameCenters: [{ id: 'gc-1', name: 'Основной', path: 'C:\\GameCenter\\GameCenter.exe' }],
     preferredGcId: 'gc-1'
@@ -76,9 +67,9 @@ const boundChar = () => ({
   isLoggedIn: false,
   launch: { gcIds: ['gc-1'], gcAccounts: { 'gc-1': { nick: 'A' } } }
 });
-it('starts a scoped wait using the saved vault key, never a URL or token, then checks auth', async () => {
+it('starts a native login request using only the saved vault key, then checks auth', async () => {
   mocks.invoke.mockImplementation(async name => {
-    if (name === 'gc_site_login_wait') return 'opened';
+    if (name === 'gc_site_login_open') return 'opened';
     return true;
   });
   const char = boundChar();
@@ -86,11 +77,11 @@ it('starts a scoped wait using the saved vault key, never a URL or token, then c
   document.querySelector('[data-gc-site-start]').click();
   await vi.waitFor(() => expect(mocks.check).toHaveBeenCalledWith(char));
   const [name, args] = mocks.invoke.mock.calls[0];
-  expect(name).toBe('gc_site_login_wait');
+  expect(name).toBe('gc_site_login_open');
   expect(args).toMatchObject({ charId: 'a', charNick: 'A', accountKey: 'a@gc-1' });
   expect(Object.keys(args).sort()).toEqual(['accountKey', 'charId', 'charNick', 'requestId']);
   expect(mocks.open).not.toHaveBeenCalled();
-  expect(document.body.textContent).toContain('ID ссылки совпал');
+  expect(document.body.textContent).toContain('Ссылка входа открыта');
 });
 it('shows wrong-account result without opening or silently replacing a binding', async () => {
   mocks.invoke.mockRejectedValue('wrong_account');
@@ -104,26 +95,24 @@ it('shows wrong-account result without opening or silently replacing a binding',
   expect(mocks.check).not.toHaveBeenCalled();
   expect(char.launch.gcAccounts['gc-1'].nick).toBe('A');
 });
-it('close cancels an active native wait and removes ready listener', async () => {
+it('close cancels an active native request and ignores the late result', async () => {
   let finish;
-  mocks.invoke.mockImplementation((name, args) =>
-    name === 'gc_site_login_wait'
+  mocks.invoke.mockImplementation(name =>
+    name === 'gc_site_login_open'
       ? new Promise(resolve => {
           finish = resolve;
-          mocks.listener({ payload: args.requestId });
         })
       : Promise.resolve(true)
   );
   const overlay = openGameCenterSitePilot(boundChar());
   document.querySelector('[data-gc-site-start]').click();
   await vi.waitFor(() => expect(mocks.invoke).toHaveBeenCalled());
-  expect(document.querySelector('[data-gc-site-status]').textContent).toContain('30 с');
+  expect(document.querySelector('[data-gc-site-status]').textContent).toContain('Проверяем сохранённый вход');
   overlay.close();
   await vi.waitFor(() => expect(mocks.invoke.mock.calls.some(([name]) => name === 'gc_site_login_cancel')).toBe(true));
   finish('opened');
-  await Promise.resolve();
+  await new Promise(resolve => setTimeout(resolve, 0));
   expect(mocks.check).not.toHaveBeenCalled();
-  expect(mocks.unlisten).toHaveBeenCalled();
 });
 it('disables automatic waiting when no saved GameCenter login exists', () => {
   openGameCenterSitePilot({ id: 'a', nick: 'A' });

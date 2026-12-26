@@ -3,8 +3,9 @@ import { attachedGcs, accountKey, resolveGameCenter } from '../launcher/gameCent
 import { openOverlay } from '../marathons/overlay.js';
 import { openCharacterWebLink } from '../../core/linkBrowser.js';
 import { escapeHtml } from '../../core/utils.js';
-// Browser-process observation is explicit, bounded and native; captured URLs never cross IPC.
-// A pasted one-use URL exists only in this dialog and the navigation request.
+// Native Rust prepares a fresh one-use exchange URL from the saved GameCenter login;
+// the URL/tokens never cross IPC. A pasted one-use URL exists only in this dialog and
+// the navigation request.
 export function gameCenterSiteUrl(value) {
   try {
     const u = new URL(String(value || '').trim());
@@ -25,10 +26,7 @@ export function gameCenterSiteUrl(value) {
 export function openGameCenterSitePilot(char) {
   let closed = false,
     attempt = null,
-    countdown = null,
-    unlisten = null,
-    verifyTimer = null,
-    cancelRequested = false;
+    verifyTimer = null;
   const clearVerifyTimer = () => {
     if (verifyTimer) {
       clearTimeout(verifyTimer);
@@ -36,9 +34,7 @@ export function openGameCenterSitePilot(char) {
     }
   };
   const cancelWait = async () => {
-    cancelRequested = true;
     clearVerifyTimer();
-    clearInterval(countdown);
     const id = attempt;
     if (!id) return;
     try {
@@ -53,10 +49,9 @@ export function openGameCenterSitePilot(char) {
     onClose: () => {
       closed = true;
       void cancelWait();
-      unlisten?.();
     }
   });
-  ov.body.innerHTML = `<section class="gc-site-login-wait"><p><b>Авторизация через «Пополнить счёт» — эксперимент</b></p><p>Нажмите «Начать», затем в течение 30 секунд нажмите «Пополнить счёт» в нужном GameCenter. Платить не нужно. Ссылка откроется в профиле этого персонажа только при совпадении user_id с MyComUserUid сохранённого входа.</p><label>Привязанный GameCenter<select data-gc-site-launcher></select></label><button type="button" class="btn secondary" data-gc-site-bind>Выбрать / привязать GameCenter и запомнить аккаунт…</button><div class="row gap"><button type="button" class="btn primary" data-gc-site-start>Начать авторизацию через «Пополнить счёт»</button><button type="button" class="btn ghost" data-gc-site-cancel disabled>Отмена ожидания</button></div><p class="muted">Наблюдаются только новые процессы известных браузеров вашего пользователя, только во время ожидания. Короткий процесс может быть пропущен. GameCenter и браузер Windows не переключаются. Совпадение ID ссылки не подтверждает итоговую сессию сайта.</p></section><details><summary>Ручной способ — если запуск браузера не обнаружен</summary><p><b>Ручная проверка</b></p><ol><li>В GameCenter выберите аккаунт этого персонажа и нажмите «Пополнить счёт». Платить ничего не нужно.</li><li>Если доступна исходная ссылка перехода, откройте её ниже в профиле персонажа. Уже использованная одноразовая ссылка может не сработать. Обычный адрес сайта не переносит авторизацию из другого браузера.</li><li>В окне сайта вручную проверьте аккаунт, затем проверьте наличие входа. Cookies этого профиля сохраняются отдельно от других персонажей.</li></ol><p class="muted">Автоматическое ожидание не гарантирует обнаружение короткого процесса браузера. Браузер Windows не подменяется, GameCenter не переключается автоматически. Ссылки и cookies не нужно присылать в чат.</p><label>Одноразовая ссылка (не сохраняется)<input class="input" type="password" autocomplete="off" spellcheck="false" data-gc-site-url></label><p class="muted">Разрешены только HTTPS-страницы Perfect World и VK/VK Play. Адрес используется только для этой попытки.</p><div class="row gap"><button type="button" class="btn" data-gc-site-open>Открыть ссылку в профиле ${escapeHtml(char.nick)}</button></div></details><p><button type="button" class="btn" data-gc-site-home>Открыть сайт персонажа «${escapeHtml(char.nick)}»</button></p><p><label><input type="checkbox" data-gc-site-identity> Я проверил, что на сайте открыт нужный аккаунт</label></p><button type="button" class="btn" data-gc-site-check disabled>Проверить наличие входа на сайте</button><p role="status" aria-live="polite" data-gc-site-status>Способ входа: GameCenter (эксперимент). Вход пока не проверен этой процедурой.</p>`;
+  ov.body.innerHTML = `<section class="gc-site-login-wait"><p><b>Вход на сайт через GameCenter</b></p><p>Нажмите «Войти» — приложение использует сохранённый вход выбранного GameCenter, запрашивает свежую одноразовую ссылку и открывает её в профиле этого персонажа. Нажимать «Пополнить счёт» в GameCenter и платить не нужно.</p><label>Привязанный GameCenter<select data-gc-site-launcher></select></label><button type="button" class="btn secondary" data-gc-site-bind>Выбрать / привязать GameCenter и запомнить аккаунт…</button><div class="row gap"><button type="button" class="btn primary" data-gc-site-start>Войти через GameCenter</button><button type="button" class="btn ghost" data-gc-site-cancel disabled>Отмена</button></div><p class="muted">Ссылка и токены не показываются и не сохраняются в журнале. Идентификатор аккаунта сверяется с сохранённым входом; открытие страницы ещё не подтверждает итоговую сессию сайта.</p></section><details><summary>Ручной способ — если автоматический вход не сработал</summary><p><b>Ручная проверка</b></p><ol><li>В GameCenter выберите аккаунт этого персонажа и нажмите «Пополнить счёт». Платить ничего не нужно.</li><li>Если доступна исходная ссылка перехода, откройте её ниже в профиле персонажа. Уже использованная одноразовая ссылка может не сработать. Обычный адрес сайта не переносит авторизацию из другого браузера.</li><li>В окне сайта вручную проверьте аккаунт, затем проверьте наличие входа. Cookies этого профиля сохраняются отдельно от других персонажей.</li></ol><p class="muted">Автоматический вход не подменяет браузер и не переключает GameCenter. Ссылки и cookies не нужно присылать в чат.</p><label>Одноразовая ссылка (не сохраняется)<input class="input" type="password" autocomplete="off" spellcheck="false" data-gc-site-url></label><p class="muted">Разрешены только HTTPS-страницы Perfect World и VK/VK Play. Адрес используется только для этой попытки.</p><div class="row gap"><button type="button" class="btn" data-gc-site-open>Открыть ссылку в профиле ${escapeHtml(char.nick)}</button></div></details><p><button type="button" class="btn" data-gc-site-home>Открыть сайт персонажа «${escapeHtml(char.nick)}»</button></p><p><label><input type="checkbox" data-gc-site-identity> Я проверил, что на сайте открыт нужный аккаунт</label></p><button type="button" class="btn" data-gc-site-check disabled>Проверить наличие входа на сайте</button><p role="status" aria-live="polite" data-gc-site-status>Способ входа: GameCenter. Вход пока не проверен этой процедурой.</p>`;
   ov.foot.innerHTML = '<button type="button" class="btn" data-gc-site-close>Закрыть</button>';
   ov.body.querySelector('[data-gc-site-bind]').onclick = async () => {
     if (busy) return;
@@ -100,25 +95,32 @@ export function openGameCenterSitePilot(char) {
   launcherSelect.onchange = updateStart;
   const messages = {
     wrong_account:
-      'Открыт неправильный аккаунт: ID перехода не совпадает с аккаунтом персонажа, сохранённым для выбранного GameCenter. Ссылка не открыта.',
+      'Выбран неправильный аккаунт: сохранённый вход относится к другому аккаунту, а ID входа не совпадает с аккаунтом персонажа для выбранного GameCenter. Ссылка не открыта.',
     missing_account: 'Сначала запомните вход этого персонажа для выбранного GameCenter.',
     missing_uid:
       'В сохранённом входе нет подходящего MyComUserUid. Повторно выполните «Запомнить вход» для нужного аккаунта.',
-    account_changed: 'Сохранённый вход изменился во время ожидания. Запустите проверку заново.',
+    missing_magic:
+      'В сохранённом входе нет подходящего токена GameCenter. Повторно выполните «Запомнить вход» для нужного аккаунта.',
+    invalid_magic:
+      'Не удалось расшифровать сохранённый вход на этом ПК. Войдите в GameCenter заново и снова нажмите «Запомнить вход».',
+    machine_key_unavailable:
+      'Не удалось получить системные данные ПК для расшифровки сохранённого входа. Вход не запускался.',
+    login_expired: 'Сохранённый вход GameCenter устарел. Войдите в GameCenter и снова нажмите «Запомнить вход».',
+    network_unavailable: 'Не удалось связаться с VK Play. Проверьте подключение и повторите.',
+    token_failed: 'VK Play не выдал доступ по сохранённому входу. Повторите позже или обновите сохранённый вход.',
+    portal_failed: 'VK Play не выдал свежую ссылку входа. Повторите позже.',
+    invalid_response: 'VK Play вернул неожиданный ответ. Ссылка не открыта; повторите позже.',
+    account_changed: 'Сохранённый вход изменился во время подготовки. Запустите вход заново.',
     account_unavailable: 'Хранилище входов недоступно. Авторизация не запускалась.',
-    timeout: 'За 30 секунд переход не обнаружен. Короткий процесс браузера мог быть пропущен; попробуйте снова.',
-    process_unavailable:
-      'Переход не получен: часть новых процессов браузера недоступна для чтения или уже завершилась. Автоматическое повышение прав не выполняется.',
-    cancelled: 'Ожидание отменено.',
-    busy: 'Уже запущено ожидание для другого окна. Завершите его перед новой попыткой.',
-    windows_only: 'Ожидание запуска браузера доступно только в Windows.',
-    open_failed: 'ID совпал, но открыть браузер персонажа не удалось. Ссылка не сохранена.'
+    busy: 'Уже запущен вход для другого окна. Завершите его перед новой попыткой.',
+    windows_only: 'Вход через GameCenter доступен только в Windows.',
+    open_failed: 'Ссылка входа получена, но открыть браузер персонажа не удалось. Ссылка не сохранена.',
+    cancelled: 'Вход отменён.'
   };
   start.onclick = async () => {
     if (busy || !targets.some(target => target.key === launcherSelect.value && target.saved)) return;
     busy = true;
     clearVerifyTimer();
-    cancelRequested = false;
     updateStart();
     cancel.disabled = false;
     launcherSelect.disabled = true;
@@ -126,41 +128,24 @@ export function openGameCenterSitePilot(char) {
     check.disabled = true;
     const id = crypto.randomUUID();
     attempt = id;
-    status.textContent = 'Подготовка ожидания и проверка сохранённого входа…';
+    status.textContent = 'Проверяем сохранённый вход и запрашиваем свежую ссылку…';
     try {
-      const { listen } = await import('@tauri-apps/api/event');
       const { invoke } = await import('@tauri-apps/api/core');
-      unlisten = await listen('gc-site-login-ready', event => {
-        if (closed || cancelRequested || attempt !== id || event.payload !== id) return;
-        const deadline = Date.now() + 30000;
-        const tick = () => {
-          if (!closed && attempt === id)
-            status.textContent = `Ожидаем «Пополнить счёт» в выбранном GameCenter — осталось ${Math.max(0, Math.ceil((deadline - Date.now()) / 1000))} с.`;
-        };
-        tick();
-        countdown = setInterval(tick, 250);
-      });
-      if (closed || cancelRequested || attempt !== id) {
-        if (!closed) status.textContent = 'Ожидание отменено.';
-        return;
-      }
-      const result = await invoke('gc_site_login_wait', {
+      const result = await invoke('gc_site_login_open', {
         requestId: id,
         charId: char.id,
         charNick: char.nick,
         accountKey: launcherSelect.value
       });
-      clearInterval(countdown);
       if (closed || attempt !== id) return;
       if (result === 'opened') {
-        status.textContent =
-          'ID перехода совпал с сохранённым входом. Браузер персонажа открыт. Проверяем наличие сессии сайта…';
+        status.textContent = 'Свежая ссылка открыта в профиле персонажа. Проверяем наличие сессии сайта…';
         try {
           const { refreshAuthFor } = await import('../sync/syncManager.js');
           const authMessage = () =>
             char.isLoggedIn === true
-              ? 'ID ссылки совпал; сайт подтвердил наличие входа. Аккаунт итоговой сессии сверьте в браузере персонажа.'
-              : 'ID ссылки совпал. Вход пока не подтверждён: дождитесь загрузки сайта, затем повторите проверку ниже.';
+              ? 'Ссылка входа открыта; сайт подтвердил наличие входа. Аккаунт итоговой сессии сверьте в браузере персонажа.'
+              : 'Ссылка входа открыта. Вход пока не подтверждён: дождитесь загрузки сайта, затем повторите проверку ниже.';
           await refreshAuthFor(char);
           if (closed) return;
           status.textContent = authMessage();
@@ -182,19 +167,16 @@ export function openGameCenterSitePilot(char) {
           }
         } catch {
           if (!closed)
-            status.textContent = 'ID совпал, браузер открыт. После загрузки страницы проверьте вход кнопкой ниже.';
+            status.textContent =
+              'Ссылка входа открыта в профиле персонажа. После загрузки страницы проверьте вход кнопкой ниже.';
         }
       }
     } catch (error) {
-      clearInterval(countdown);
       if (!closed && attempt === id)
         status.textContent =
           messages[typeof error === 'string' ? error : ''] ||
           'Не удалось выполнить авторизацию. Ссылка и технические подробности не выводятся.';
     } finally {
-      clearInterval(countdown);
-      unlisten?.();
-      unlisten = null;
       if (attempt === id) attempt = null;
       busy = false;
       if (!closed) {
@@ -206,7 +188,7 @@ export function openGameCenterSitePilot(char) {
     }
   };
   cancel.onclick = () => {
-    status.textContent = 'Отменяем ожидание…';
+    status.textContent = 'Отменяем вход…';
     void cancelWait();
   };
   updateStart();
