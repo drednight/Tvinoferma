@@ -2349,6 +2349,7 @@ function mirrorFingerprint() {
     keyboardLeader: c.leaders[c.partyId],
     activeModifier: c.mirrorActiveModifier,
     twinsModifier: c.mirrorTwinsModifier,
+    gateModifier: c.mirrorGateModifier,
     twinsLeader: c.mirrorTwinsModifier ? c.leaders[c.partyId] : null,
     twinsLeaderValid:
       !c.mirrorTwinsModifier || partyMembers(state, c.partyId).some(character => character.id === c.leaders[c.partyId]),
@@ -2501,6 +2502,7 @@ async function applyMirrorToggle(kind = 'keyboard', commandName = '', refreshMod
       mirrorArgs('start', id, {
         activeModifier: desiredMouse && c.mirrorActiveModifier ? c.mirrorActiveModifier : null,
         twinsModifier: twinsLeader ? c.mirrorTwinsModifier : null,
+        gateModifier: desiredMouse && c.mirrorGateModifier ? c.mirrorGateModifier : null,
         twinsSource: twinsLeader
           ? { pid: twinsLeader.pid, startedAt: twinsLeader.startedAt, hwnd: twinsLeader.hwnd }
           : null,
@@ -2561,6 +2563,10 @@ async function applyMirrorToggle(kind = 'keyboard', commandName = '', refreshMod
     if (desiredMouse && c.mirrorActiveModifier)
       log(
         `Мышь только в активном окне: ${c.mirrorActiveModifier}. Кнопки не копируются при этом жесте; режим повтора остаётся включённым, локальный клик не блокируется.`
+      );
+    if (desiredMouse && c.mirrorGateModifier)
+      log(
+        `Повтор мыши только при зажатом модификаторе: ${c.mirrorGateModifier}. Без него кнопки не передаются твинам и остаются в активном окне.`
       );
     if (twinsLeader)
       log(

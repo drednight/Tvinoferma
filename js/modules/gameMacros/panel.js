@@ -117,7 +117,23 @@ const repeatSettingsHtml = c =>
     )
     .join(
       ''
-    )}</select><small>При включённом повторе мыши удерживайте ровно выбранные модификаторы: ЛКМ, ПКМ, средняя и боковые кнопки остаются только в активном игровом окне, без копирования остальным клиентам. Сам повтор остаётся включённым. Клавиатурный повтор не меняется. При совпадении с «ЛКМ только твинам» приоритет у активного окна. Модификаторы не удаляются из локального клика: игра получает обычный Ctrl/Shift/Alt + клик.</small></label></fieldset></div>`;
+    )}</select><small>При включённом повторе мыши удерживайте ровно выбранные модификаторы: ЛКМ, ПКМ, средняя и боковые кнопки остаются только в активном игровом окне, без копирования остальным клиентам. Сам повтор остаётся включённым. Клавиатурный повтор не меняется. При совпадении с «ЛКМ только твинам» приоритет у активного окна. Модификаторы не удаляются из локального клика: игра получает обычный Ctrl/Shift/Alt + клик.</small></label><label class="gm-field">Повтор мыши только при зажатом модификаторе<select data-gm-gate-modifier>${[
+    ['', 'Выключено — передавать мышь всегда'],
+    ['CTRL', 'Ctrl'],
+    ['ALT', 'Alt'],
+    ['SHIFT', 'Shift'],
+    ['CTRL+ALT', 'Ctrl + Alt'],
+    ['CTRL+SHIFT', 'Ctrl + Shift'],
+    ['ALT+SHIFT', 'Alt + Shift'],
+    ['CTRL+ALT+SHIFT', 'Ctrl + Alt + Shift']
+  ]
+    .map(
+      ([value, label]) =>
+        `<option value="${value}" ${c.mirrorGateModifier === value ? 'selected' : ''}>${label}</option>`
+    )
+    .join(
+      ''
+    )}</select><small>При включённом повторе мыши кнопки передаются остальным проверенным клиентам только пока зажаты ровно выбранные модификаторы (Win не учитывается). Без модификатора клики остаются только в активном окне, исходный клик не блокируется. Передача кнопки запоминается до отпускания: клавишу можно отпустить раньше кнопки. Клавиатурный повтор не меняется, а служебные модификаторы не копируются клавиатурой. При совпадении с «Мышь только в активном окне» приоритет у активного окна; «ЛКМ только твинам» сохраняет приоритет для своего жеста.</small></label></fieldset></div>`;
 export function mountGameMacros(host) {
   if (!host) return;
   activeHost = host;
@@ -277,7 +293,8 @@ export function mountGameMacros(host) {
       'mirrorKeyboardTargets',
       'mirrorSource',
       'mirrorTwinsModifier',
-      'mirrorActiveModifier'
+      'mirrorActiveModifier',
+      'mirrorGateModifier'
     ];
     const opened = config();
     const revision = JSON.stringify(keys.map(key => opened[key]));
@@ -316,7 +333,8 @@ export function mountGameMacros(host) {
             mirrorKeyboardTargets: value('[data-gm-keyboard-targets]'),
             mirrorSource: value('[data-gm-mirror-source]'),
             mirrorTwinsModifier: value('[data-gm-twins-modifier]'),
-            mirrorActiveModifier: value('[data-gm-active-modifier]')
+            mirrorActiveModifier: value('[data-gm-active-modifier]'),
+            mirrorGateModifier: value('[data-gm-gate-modifier]')
           });
         } catch (error) {
           toast(error?.message || 'Не удалось сохранить настройки повтора.', 'error');

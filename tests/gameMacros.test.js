@@ -227,3 +227,10 @@ it('normalizes active-window mouse modifier without changing existing twins-only
   expect(normalizeGameMacros({ mirrorActiveModifier: 'WIN' }).mirrorActiveModifier).toBe('');
   expect(normalizeGameMacros({}).mirrorActiveModifier).toBe('');
 });
+it('normalizes the opt-in mouse forwarding gate modifier without enabling repeat', () => {
+  expect(normalizeGameMacros({}).mirrorGateModifier).toBe('');
+  for (const value of ['CTRL', 'ALT', 'SHIFT', 'CTRL+ALT', 'CTRL+SHIFT', 'ALT+SHIFT', 'CTRL+ALT+SHIFT'])
+    expect(normalizeGameMacros({ mirrorGateModifier: value }).mirrorGateModifier).toBe(value);
+  for (const value of ['WIN', 'B', 'CTRL+B', true, null])
+    expect(normalizeGameMacros({ mirrorGateModifier: value }).mirrorGateModifier).toBe('');
+});

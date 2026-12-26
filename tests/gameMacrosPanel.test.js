@@ -366,6 +366,7 @@ it('groups execution controls together and separates repeat configuration in a n
   expect(group.querySelector('[data-repeat-mouse] [data-gm-mirror-source]')).not.toBeNull();
   expect(group.contains(document.querySelector('[data-gm-mirror-source]'))).toBe(true);
   expect(group.contains(document.querySelector('[data-gm-twins-modifier]'))).toBe(true);
+  expect(group.contains(document.querySelector('[data-gm-gate-modifier]'))).toBe(true);
 });
 
 it('requires explicit per-save consent for experimental keyboard global input', async () => {
@@ -422,6 +423,29 @@ it('offers independent active-window-only mouse modifier, disabled by default an
   document.querySelector('.modal-footer .primary').click();
   await vi.waitFor(() => expect(state.settings.gameMacros.mirrorActiveModifier).toBe('SHIFT'));
   expect(state.settings.gameMacros.mirrorTwinsModifier).toBe('');
+});
+
+it('offers a mouse forwarding gate modifier that copies clicks only while held', async () => {
+  document.querySelector('[data-gm-repeat-config]').click();
+  const input = document.querySelector('[data-gm-gate-modifier]');
+  expect(input).not.toBeNull();
+  expect(input.value).toBe('');
+  expect([...input.options].map(o => o.value)).toEqual([
+    '',
+    'CTRL',
+    'ALT',
+    'SHIFT',
+    'CTRL+ALT',
+    'CTRL+SHIFT',
+    'ALT+SHIFT',
+    'CTRL+ALT+SHIFT'
+  ]);
+  input.value = 'CTRL+SHIFT';
+  input.dispatchEvent(new Event('change'));
+  document.querySelector('.modal-footer .primary').click();
+  await vi.waitFor(() => expect(state.settings.gameMacros.mirrorGateModifier).toBe('CTRL+SHIFT'));
+  expect(state.settings.gameMacros.mirrorTwinsModifier).toBe('');
+  expect(state.settings.gameMacros.mirrorActiveModifier).toBe('');
 });
 
 it('removes obsolete background test shortcuts and the separate journal while retaining E and hybrid checks', () => {

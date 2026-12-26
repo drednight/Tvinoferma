@@ -360,6 +360,26 @@ it('refuses to arm a twins-only gesture without a PL who belongs to the selected
   expect(m.invoke.mock.calls.some(([c, a]) => c === 'game_macro_mirror' && a.operation === 'start')).toBe(false);
   expect(runtime.snapshot().notice).toContain('назначьте ПЛ');
 });
+it('passes the mouse forwarding gate modifier only for mouse repeat and reconnects when it changes', async () => {
+  await runtime.toggleKeyboardMirror('mouse');
+  let args = m.invoke.mock.calls.find(([c, a]) => c === 'game_macro_mirror' && a.operation === 'start')[1];
+  expect(args.gateModifier).toBeNull();
+  m.invoke.mockClear();
+  state.settings.gameMacros.mirrorGateModifier = 'SHIFT';
+  await runtime.configure();
+  args = m.invoke.mock.calls.find(([c, a]) => c === 'game_macro_mirror' && a.operation === 'start')[1];
+  expect(args.gateModifier).toBe('SHIFT');
+  expect(args.mouse).toBe(true);
+  expect(args.keyboard).toBe(false);
+  expect(runtime.snapshot().logs.join('\n')).toContain('только при зажатом модификаторе');
+  await runtime.disableKeyboardMirror();
+  m.invoke.mockClear();
+  state.settings.gameMacros.mirrorGateModifier = 'ALT';
+  await runtime.toggleKeyboardMirror('keyboard');
+  args = m.invoke.mock.calls.find(([c, a]) => c === 'game_macro_mirror' && a.operation === 'start')[1];
+  expect(args.gateModifier).toBeNull();
+});
+
 it('reconnects an enabled mouse repeat when its configurable modifier changes', async () => {
   state.characters.forEach(c => (c.partyIds = ['p']));
   Object.assign(state.settings.gameMacros, { partyId: 'p', leaders: { p: 'a' }, mirrorTwinsModifier: 'ALT' });

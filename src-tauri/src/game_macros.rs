@@ -3326,6 +3326,7 @@ pub async fn game_macro_mirror(
     source: Option<Target>,
     twins_modifier: Option<String>,
     active_modifier: Option<String>,
+    gate_modifier: Option<String>,
     twins_source: Option<Target>,
 ) -> Result<bool, String> {
     main_only(&window)?;
@@ -3357,6 +3358,7 @@ pub async fn game_macro_mirror(
                         source,
                         twins_modifier,
                         active_modifier,
+                        gate_modifier,
                         twins_source,
                     },
                 ),
@@ -3389,6 +3391,7 @@ pub async fn game_macro_mirror(
             source,
             twins_modifier,
             active_modifier,
+            gate_modifier,
             twins_source,
         );
         Err("Game control is Windows-only".into())

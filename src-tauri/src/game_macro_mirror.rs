@@ -73,6 +73,7 @@ struct Context {
     last_mouse: Option<(usize, u8, i32, i32, u64)>,
     twins_modifier: u8,
     active_modifier: u8,
+    gate_modifier: u8,
     local_buttons: u8,
     twins_source: Option<usize>,
     exclusive_left: bool,
@@ -156,6 +157,11 @@ fn twins_modifier_key(mask: u8, vk: u32) -> bool {
 }
 fn twins_gesture(mask: u8, held: u8, win: bool) -> bool {
     mask != 0 && mask == held && !win
+}
+// Mouse forwarding gate: zero means ordinary repeat; otherwise require the exact
+// configured Ctrl/Alt/Shift set so unheld clicks stay local to the active window.
+fn mouse_gate_allows(mask: u8, held: u8, win: bool) -> bool {
+    mask == 0 || twins_gesture(mask, held, win)
 }
 // Decide local-only per press, never per release: pressing a modifier mid-drag must
 // still forward an already mirrored release; releasing the modifier must not leak a local up.
@@ -256,8 +262,10 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 // The chosen gesture modifiers are local controls, not copied keyboard input.
                 // Still pass all physical keyboard events to the PL and preserve emergency stop.
                 if ctx.mouse
-                    && ctx.twins_source == Some(source)
-                    && twins_modifier_key(ctx.twins_modifier, event.vkCode)
+                    && ((ctx.twins_source == Some(source)
+                        && twins_modifier_key(ctx.twins_modifier, event.vkCode))
+                        || (ctx.gate_modifier != 0
+                            && twins_modifier_key(ctx.gate_modifier, event.vkCode)))
                 {
                     return;
                 }
@@ -400,15 +408,13 @@ unsafe extern "system" fn mouse_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
                     }
                     return;
                 }
+                let held = held_mouse_modifiers();
+                let win = GetAsyncKeyState(0x5b) < 0 || GetAsyncKeyState(0x5c) < 0;
                 if !up
                     && local_mouse_route(
                         button,
                         false,
-                        twins_gesture(
-                            ctx.active_modifier,
-                            held_mouse_modifiers(),
-                            GetAsyncKeyState(0x5b) < 0 || GetAsyncKeyState(0x5c) < 0,
-                        ),
+                        twins_gesture(ctx.active_modifier, held, win),
                         &mut ctx.local_buttons,
                     )
                 {
@@ -421,12 +427,15 @@ unsafe extern "system" fn mouse_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
                         captured_up,
                         msg == WM_LBUTTONDOWN
                             && ctx.twins_source == Some(source)
-                            && twins_gesture(
-                                ctx.twins_modifier,
-                                held_mouse_modifiers(),
-                                GetAsyncKeyState(0x5b) < 0 || GetAsyncKeyState(0x5c) < 0,
-                            ),
+                            && twins_gesture(ctx.twins_modifier, held, win),
                     );
+                // Broadcast mouse forwarding only while the selected modifier is held.
+                // The captured button release still follows the down route via local_buttons.
+                if !up && !exclusive && !mouse_gate_allows(ctx.gate_modifier, held, win) {
+                    local_mouse_route(button, false, true, &mut ctx.local_buttons);
+                    ctx.last_mouse = None;
+                    return;
+                }
                 if exclusive && !up {
                     // Fail closed: never turn a twins-only gesture into an accidental PL click.
                     suppress = true;
@@ -462,7 +471,7 @@ unsafe extern "system" fn mouse_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
                         Some((source, button, event.pt.x, event.pt.y, at))
                     };
                 }
-                let flags = mouse_flags(exclusive, held_mouse_modifiers());
+                let flags = mouse_flags(exclusive || ctx.gate_modifier != 0, held);
                 let key = Key {
                     source,
                     at,
@@ -1582,6 +1591,7 @@ pub struct Options {
     pub source: Option<Target>,
     pub twins_modifier: Option<String>,
     pub active_modifier: Option<String>,
+    pub gate_modifier: Option<String>,
     pub twins_source: Option<Target>,
 }
 pub fn start(
@@ -1604,6 +1614,7 @@ pub fn start(
         source,
         twins_modifier,
         active_modifier,
+        gate_modifier,
         twins_source,
     } = options;
     if id.is_empty()
@@ -1656,6 +1667,11 @@ pub fn start(
         .transpose()?
         .unwrap_or(0);
     let twins_modifier = twins_modifier
+        .as_deref()
+        .map(twins_modifier_mask)
+        .transpose()?
+        .unwrap_or(0);
+    let gate_modifier = gate_modifier
         .as_deref()
         .map(twins_modifier_mask)
         .transpose()?
@@ -1744,6 +1760,7 @@ pub fn start(
                 last_mouse: None,
                 twins_modifier,
                 active_modifier,
+                gate_modifier,
                 local_buttons: 0,
                 twins_source: twins_source_hwnd,
                 exclusive_left: false,
@@ -1993,6 +2010,16 @@ mod tests {
         }
         assert!(!twins_gesture(1, 3, false));
         assert!(!twins_gesture(0, 0, false));
+    }
+    #[test]
+    fn mouse_forward_gate_requires_exact_modifier_or_is_disabled() {
+        assert!(mouse_gate_allows(0, 0, false));
+        assert!(mouse_gate_allows(0, 7, true));
+        assert!(mouse_gate_allows(2, 2, false));
+        assert!(mouse_gate_allows(7, 7, false));
+        assert!(!mouse_gate_allows(2, 0, false));
+        assert!(!mouse_gate_allows(2, 3, false));
+        assert!(!mouse_gate_allows(2, 2, true));
     }
     #[test]
     fn captured_left_release_does_not_depend_on_modifier_or_focus_and_unmatched_up_is_not_captured()

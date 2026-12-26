@@ -179,6 +179,11 @@ export function normalizeGameMacros(input = {}) {
     )
       ? input.mirrorTwinsModifier
       : '',
+    mirrorGateModifier: ['', 'CTRL', 'ALT', 'SHIFT', 'CTRL+ALT', 'CTRL+SHIFT', 'ALT+SHIFT', 'CTRL+ALT+SHIFT'].includes(
+      input.mirrorGateModifier
+    )
+      ? input.mirrorGateModifier
+      : '',
     mirrorSource: input.mirrorSource === 'leader' ? 'leader' : 'any',
     mirrorPresetVersion: [1, 2].includes(input.mirrorPresetVersion) ? input.mirrorPresetVersion : 0,
     ahkPresetsVersion: input.ahkPresetsVersion === 1 ? 1 : 0,
