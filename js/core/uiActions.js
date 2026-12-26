@@ -94,6 +94,9 @@ export async function runScriptAction(action) {
       toast('Запуск проверки авторизации...', 'info');
       await refreshAllLoginStatuses();
       toast('Проверка авторизации завершена.', 'success');
+    } else if (action === 'auto-login') {
+      const { runAutoLogin } = await import('../modules/sync/autoLogin.js');
+      await runAutoLogin();
     } else if (action === 'update-balance') {
       toast('Запуск обновления балансов...', 'info');
       await refreshAllBalances();

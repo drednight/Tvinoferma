@@ -88,25 +88,32 @@ describe('содержимое раздела', () => {
 
   it('все скрипты видны сразу списком, без второго нажатия', () => {
     const ids = [...root.querySelectorAll('[data-script-action]')].map(b => b.dataset.scriptAction);
-    expect(ids).toEqual(['check-auth', 'update-balance', 'update-marathons', 'promo', 'transfer', 'shop', 'caravan']);
+    expect(ids).toEqual([
+      'check-auth',
+      'auto-login',
+      'update-balance',
+      'update-marathons',
+      'promo',
+      'transfer',
+      'shop',
+      'caravan'
+    ]);
     // Под каждым — что именно он сделает
-    expect(root.querySelectorAll('.tools-card-body small').length).toBe(7);
+    expect(root.querySelectorAll('.tools-card-body small').length).toBe(8);
   });
 
-  it('скрипты разделены на две зоны: проверки и операции', () => {
+  it('скрипты разделены на зоны: вход, проверки и операции', () => {
     const groups = [...root.querySelectorAll('.tools-group')];
-    expect(groups.length).toBe(2);
+    expect(groups.length).toBe(3);
 
     const titles = groups.map(g => g.querySelector('.tools-group-head h4').textContent.trim());
-    expect(titles).toEqual(['Проверки', 'Операции']);
+    expect(titles).toEqual(['Вход на сайт', 'Проверки', 'Операции']);
 
-    const checkCards = groups[0].querySelectorAll('[data-script-action]');
-    const actionCards = groups[1].querySelectorAll('[data-script-action]');
-    expect([...checkCards].map(c => c.dataset.scriptAction)).toEqual([
-      'check-auth',
-      'update-balance',
-      'update-marathons'
-    ]);
+    const loginCards = groups[0].querySelectorAll('[data-script-action]');
+    const checkCards = groups[1].querySelectorAll('[data-script-action]');
+    const actionCards = groups[2].querySelectorAll('[data-script-action]');
+    expect([...loginCards].map(c => c.dataset.scriptAction)).toEqual(['check-auth', 'auto-login']);
+    expect([...checkCards].map(c => c.dataset.scriptAction)).toEqual(['update-balance', 'update-marathons']);
     expect([...actionCards].map(c => c.dataset.scriptAction)).toEqual(['promo', 'transfer', 'shop', 'caravan']);
   });
 
@@ -115,12 +122,13 @@ describe('содержимое раздела', () => {
     // поэтому тип теперь несут только модификаторы: по ним красится левая полоса и ховер.
     expect(root.querySelector('.tools-chip')).toBeNull();
     expect(root.querySelector('[data-script-action="check-auth"]').classList).toContain('tools-card--check');
+    expect(root.querySelector('[data-script-action="auto-login"]').classList).toContain('tools-card--action');
     expect(root.querySelector('[data-script-action="update-balance"]').classList).toContain('tools-card--check');
     expect(root.querySelector('[data-script-action="promo"]').classList).toContain('tools-card--action');
     expect(root.querySelector('[data-script-action="caravan"]').classList).toContain('tools-card--action');
-    // Все семь карточек размечены, ни одна не осталась без типа
+    // Все восемь карточек размечены, ни одна не осталась без типа
     expect(root.querySelectorAll('.tools-card--check').length).toBe(3);
-    expect(root.querySelectorAll('.tools-card--action').length).toBe(4);
+    expect(root.querySelectorAll('.tools-card--action').length).toBe(5);
   });
 
   it('клик по карточке запускает скрипт с её id', async () => {
@@ -128,15 +136,23 @@ describe('содержимое раздела', () => {
     await vi.waitFor(() => expect(runScriptAction).toHaveBeenCalledWith('promo'));
   });
 
+  it('автовход стоит рядом с проверкой входа и запускается своим id', async () => {
+    const cards = [...root.querySelectorAll('[data-script-action]')].map(b => b.dataset.scriptAction);
+    expect(cards.indexOf('auto-login')).toBe(cards.indexOf('check-auth') + 1);
+    root.querySelector('[data-script-action="auto-login"]').click();
+    await vi.waitFor(() => expect(runScriptAction).toHaveBeenCalledWith('auto-login'));
+  });
+
   it('у каждого скрипта подпись объясняет, что он сделает', () => {
     // Подпись «Передать предметы с сайта в игру» обещала не то, что делает скрипт:
     // он переносит с сайта все предметы, а не выбранные.
-    expect(root.querySelectorAll('.tools-card-body small').length).toBe(7);
+    expect(root.querySelectorAll('.tools-card-body small').length).toBe(8);
     const hints = Object.fromEntries(
       [...root.querySelectorAll('.tools-card')].map(c => [c.dataset.scriptAction, c.title])
     );
     expect(hints.transfer).toBe('Передать все предметы с сайта');
     expect(hints['check-auth']).toContain('вход');
+    expect(hints['auto-login']).toContain('почта');
     expect(hints.caravan).toContain('сундук');
   });
 

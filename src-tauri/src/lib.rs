@@ -86,6 +86,7 @@ mod pool;
 mod profile;
 #[cfg(not(feature = "acceptance"))]
 mod shortcut;
+mod site_auto_login;
 mod stats_ocr;
 mod tray;
 mod vault;
@@ -268,6 +269,7 @@ pub fn run() {
             automation::transfer::read_server_status,
             automation::transfer::transfer_items,
             auth::check_login_status_http,
+            site_auto_login::site_auto_login,
             balance::fetch_and_parse_balance_v4,
             marathons::fetch_marathon_progress_v1,
             marathons::get_available_marathon_titles,

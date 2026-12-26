@@ -16,7 +16,10 @@
   const clickText = pattern => click(buttons().find(el => enabled(el) && pattern.test(textOf(el))));
   let clicked = false;
 
-  if (host === 'account.vkplay.ru' && (path === '/oauth2/' || path === '/oauth2' || path.startsWith('/oauth2/confirm'))) {
+  if (
+    (host === 'account.vkplay.ru' || host === 'account.astrum-play.ru') &&
+    (path === '/oauth2/' || path === '/oauth2' || path.startsWith('/oauth2/confirm'))
+  ) {
     // Do not touch a real password/login form; only confirmation/permission pages.
     if (!document.querySelector('input[type="password"]')) {
       const form = path.startsWith('/oauth2/confirm')
@@ -43,8 +46,8 @@
         clicked = click(chosen);
       }
     }
-  } else if (host === 'account.astrum-play.ru' && path.startsWith('/app/auth_set_password')) {
-    // Skip the optional password creation step; the account keeps VK Play sign-in.
+  } else if (host === 'account.astrum-play.ru' && path.startsWith('/app/')) {
+    // Skip optional password/email setup steps; the account keeps its sign-in method.
     let chosen = buttons().find(
       el =>
         enabled(el) &&
@@ -52,7 +55,7 @@
           textOf(el)
         )
     );
-    if (!chosen) {
+    if (!chosen && path.startsWith('/app/auth_set_password')) {
       const withoutCode = buttons().filter(
         el =>
           enabled(el) &&

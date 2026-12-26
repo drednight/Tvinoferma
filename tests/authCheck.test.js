@@ -314,13 +314,21 @@ describe('открытое окно персонажа: пропуск вмес�
     expect(res.failed).toBe(0);
   });
 
-  it('Rust: и проверка входа, и баланс, и любое окно скрипта не берут видимое окно', async () => {
+  it('Rust: проверка входа читает видимое окно без перехода, а остальные скрипты его не берут', async () => {
     const { readFileSync } = await import('node:fs');
     const auth = readFileSync('src-tauri/src/auth.rs', 'utf8');
+    const visible = readFileSync('src-tauri/src/scripts/check_auth_visible.js', 'utf8');
     const balance = readFileSync('src-tauri/src/balance.rs', 'utf8');
     const windows = readFileSync('src-tauri/src/windows.rs', 'utf8');
-    // Проверка входа и баланс сообщают о пропуске, а не падают
-    expect(auth).toMatch(/window_is_open[\s\S]{0,200}окно занято, персонаж пропущен/);
+    // Проверка входа сначала читает признаки на открытой странице pwonline.ru,
+    // и только при нераспознанном состоянии сообщает о пропуске.
+    expect(auth).toMatch(/window_is_open[\s\S]*?check_visible_login/);
+    expect(auth).toMatch(/check_visible_login[\s\S]*?окно занято, персонаж пропущен/);
+    expect(auth).toContain('check_auth_visible.js');
+    expect(visible).toContain('auth.loginButton');
+    expect(visible).toContain('auth.nick');
+    expect(visible).not.toContain('window.location.href');
+    expect(visible).not.toContain('window.location.assign');
     expect(balance).toMatch(/window_is_open[\s\S]{0,200}окно занято, персонаж пропущен/);
     // Центральная функция не отдаёт видимое окно ни одному скрипту
     expect(windows).toMatch(/get_or_create_hidden_window[\s\S]{0,900}is_visible[\s\S]{0,120}ERR_WINDOW_OPEN/);

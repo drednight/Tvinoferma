@@ -14,6 +14,7 @@
     ],
 
     "auth.nick": [".info__forumname"],
+    "auth.loginButton": [".js-login", ".login-button"],
 
     "titles.heading": ["h2"],
 

@@ -56,6 +56,27 @@ export function charIdFromWindowLabel(label) {
 }
 
 /**
+ * Дождаться, пока закрытое окно действительно исчезнет из Tauri: событие закрытия
+ * приходит ещё до уничтожения окна, а новая проверка входа не должна успеть
+ * открыть профиль раньше, чем старый WebView его отпустит.
+ * @param {string} label
+ * @param {number} [timeoutMs]
+ */
+async function waitForWindowClosed(label, timeoutMs = 4000) {
+  if (!window.__TAURI_INTERNALS__) return;
+  const { invoke } = await import('@tauri-apps/api/core');
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    try {
+      if (!(await invoke('check_window_exists', { label }))) return;
+    } catch {
+      return;
+    }
+    await new Promise(r => setTimeout(r, 100));
+  }
+}
+
+/**
  * Закрытие окна браузера.
  *
  * Закрытие окна ≠ выход с сайта: сессия лежит в профиле персонажа. Поэтому и при закрытии
@@ -78,8 +99,9 @@ export async function handleBrowserWindowClosed(label) {
     },
     { scope: document.body, key: activeSection, focus: false }
   );
-  // Даём окну закрыться полностью: пока оно живо, новая попытка ждёт тот же профиль
-  await new Promise(r => setTimeout(r, 1000));
+  await waitForWindowClosed(label);
+  // Небольшая пауза после фактического закрытия: WebView дописывает cookies профиля.
+  await new Promise(r => setTimeout(r, 400));
   await runAuthChecks([char], { baseTimeout: 8, closeAfter: true, silent: true });
 }
 

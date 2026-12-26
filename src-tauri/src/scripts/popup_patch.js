@@ -13,7 +13,7 @@
   const isAuthUrl = (u) => {
     try {
       const host = new URL(u).hostname.toLowerCase();
-      return ['vk.com', 'vk.ru', 'vkplay.ru', 'pwonline.ru'].some(
+      return ['vk.com', 'vk.ru', 'vkplay.ru', 'astrum-play.ru', 'pwonline.ru'].some(
         (domain) => host === domain || host.endsWith('.' + domain)
       );
     } catch (e) {

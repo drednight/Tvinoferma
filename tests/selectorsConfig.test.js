@@ -10,8 +10,11 @@ const keysOf = c => sections.flatMap(s => Object.keys(c[s]).map(k => `${s}:${k}`
 // guild.js — исключение: это скрипт окна ДРУГОГО сайта (клановый pw-eternals.ru).
 // Он не подключает common.js, не ходит в __TF и разбирает чужую вёрстку, поэтому его
 // селекторы нельзя положить в конфиг парсеров pwonline.ru. Своя фикстура и тесты — в guild.test.js.
+// gc_site_login_assist.js — тоже не парсер: это короткий помощник подтверждения входа
+// на страницах VK Play/Astrum, он внедряется без common.js и работает только с точными
+// хостами/путями, поэтому его селекторы не относятся к селекторам парсеров сайта.
 const parserScripts = readdirSync(SCRIPTS).filter(
-  f => f.endsWith('.js') && !['common.js', 'popup_patch.js', 'guild.js'].includes(f)
+  f => f.endsWith('.js') && !['common.js', 'popup_patch.js', 'guild.js', 'gc_site_login_assist.js'].includes(f)
 );
 
 describe('selectors.json: структура', () => {

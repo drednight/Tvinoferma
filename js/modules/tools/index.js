@@ -37,6 +37,13 @@ const SCRIPTS = [
     hint: 'Проверить вход у всех персонажей на сайте игры'
   },
   {
+    id: 'auto-login',
+    type: 'action',
+    ico: '🔑',
+    label: 'Автовход',
+    hint: 'Проверить вход и войти на сайт всем, у кого нет авторизации и сохранены почта и пароль'
+  },
+  {
     id: 'update-balance',
     type: 'check',
     ico: '<svg class="ic" aria-hidden="true"><use href="#i-coin"/></svg>',
@@ -58,8 +65,9 @@ const SCRIPTS = [
   // ниже, рядом со списком окон, к которому относится.
 ];
 
-const CHECKS = SCRIPTS.filter(s => s.type === 'check');
-const ACTIONS = SCRIPTS.filter(s => s.type === 'action');
+const LOGIN = SCRIPTS.filter(s => s.id === 'check-auth' || s.id === 'auto-login');
+const CHECKS = SCRIPTS.filter(s => s.type === 'check' && !LOGIN.includes(s));
+const ACTIONS = SCRIPTS.filter(s => s.type === 'action' && !LOGIN.includes(s));
 
 const root = () => document.getElementById('tools-root');
 
@@ -88,6 +96,16 @@ export function renderTools() {
         <h3 id="tools-scripts-title">Скрипты</h3>
         <p class="muted">Скрипты выполняются по одному: новый встаёт в очередь и ждёт, пока закончит предыдущий. Ход работы — в плашке журнала в шапке.</p>
       </header>
+
+      <div class="tools-group">
+        <header class="tools-group-head">
+          <h4>Вход на сайт</h4>
+          <p class="muted">Проверка входа и автоматический вход по сохранённым почте и паролю. Для входа откроется скрытое окно профиля персонажа.</p>
+        </header>
+        <div class="tools-grid tools-grid--check">
+          ${renderScriptCards(LOGIN)}
+        </div>
+      </div>
 
       <div class="tools-group">
         <header class="tools-group-head">

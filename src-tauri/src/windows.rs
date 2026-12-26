@@ -169,6 +169,10 @@ fn guard_popups<'a, M: Manager<tauri::Wry>>(
                 label,
                 NEXT_POPUP_ID.fetch_add(1, Ordering::Relaxed)
             );
+            let parent_visible = app
+                .get_webview_window(&label)
+                .map(|w| w.is_visible().unwrap_or(true))
+                .unwrap_or(true);
             let data_dir = match profile_dir(&app, &profile_key) {
                 Ok(dir) => dir,
                 Err(error) => {
@@ -186,6 +190,11 @@ fn guard_popups<'a, M: Manager<tauri::Wry>>(
                     .inner_size(1000.0, 750.0)
                     .window_features(features)
                     .data_directory(data_dir);
+            if !parent_visible {
+                // Фоновая автоавторизация работает в скрытом окне профиля:
+                // окно OAuth тоже не показываем, чтобы не мешать пользователю.
+                popup_builder = popup_builder.visible(false);
+            }
             popup_builder = guard_popups(popup_builder, &app, &label, &profile_key);
 
             // Страница возврата OAuth (`oauth2.htm`) отдаёт код родителю через `window.opener`
@@ -254,7 +263,9 @@ fn guard_popups<'a, M: Manager<tauri::Wry>>(
                     // оставляет на переднем плане родительское окно, а попап уходит за него —
                     // пользователь его не видит и не понимает, что нужно ввести пароль.
                     // Поэтому показываем попап по центру родителя и отдаём ему фокус.
-                    raise_above_parent(&app, &window, &label);
+                    if parent_visible {
+                        raise_above_parent(&app, &window, &label);
+                    }
                     NewWindowResponse::Create { window }
                 }
                 Err(error) => {
@@ -286,9 +297,15 @@ fn is_oauth_popup_url(url: &Url) -> bool {
         return false;
     }
     let host = url.host_str().unwrap_or_default();
-    ["vk.com", "vk.ru", "vkplay.ru", "pwonline.ru"]
-        .iter()
-        .any(|domain| host == *domain || host.ends_with(&format!(".{domain}")))
+    [
+        "vk.com",
+        "vk.ru",
+        "vkplay.ru",
+        "astrum-play.ru",
+        "pwonline.ru",
+    ]
+    .iter()
+    .any(|domain| host == *domain || host.ends_with(&format!(".{domain}")))
 }
 
 /// Страница возврата OAuth: адрес содержит код или токен И лежит на странице `oauth2`.
@@ -848,6 +865,7 @@ mod tests {
             "https://id.vk.com/auth",
             "https://oauth.vk.ru/oauth2.htm",
             "https://account.vkplay.ru/login",
+            "https://account.astrum-play.ru/oauth2/",
             "https://pwonline.ru/oauth2.htm",
             "about:blank",
         ] {
