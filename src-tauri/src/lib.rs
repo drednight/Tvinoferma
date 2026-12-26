@@ -98,6 +98,14 @@ mod warden_parse;
 mod warden_private;
 mod windows;
 
+/// Окна персонажей, которые уже закрываются: не даём повторному CloseRequested
+/// запустить вторую задачу сохранения cookie.
+fn closing_sync_windows() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
+    static SET: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+        std::sync::OnceLock::new();
+    SET.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
+}
+
 use std::sync::atomic::Ordering;
 use tauri::{Emitter, Manager, WindowEvent};
 
@@ -228,9 +236,47 @@ pub fn run() {
                 WindowEvent::Destroyed if label.starts_with("sync-win-") => {
                     windows::close_popups_of(window.app_handle(), label);
                 }
-                WindowEvent::CloseRequested { .. }
-                    if label.starts_with("sync-win-") || label.starts_with("popup-sync-win-") =>
-                {
+                WindowEvent::CloseRequested { api, .. } if label.starts_with("sync-win-") => {
+                    // Перед закрытием видимого окна успеваем снять cookies профиля в банк:
+                    // WebView может ещё не успеть записать их на диск, и следующая проверка
+                    // входа по тому же профилю ложно увидела бы «Вы не авторизованы».
+                    let fresh = {
+                        let mut closing = closing_sync_windows()
+                            .lock()
+                            .unwrap_or_else(|p| p.into_inner());
+                        closing.insert(label.to_string())
+                    };
+                    api.prevent_close();
+                    if !fresh {
+                        return;
+                    }
+                    let app = window.app_handle().clone();
+                    let label = label.to_string();
+                    tauri::async_runtime::spawn(async move {
+                        if let Some(char_id) = label.strip_prefix("sync-win-") {
+                            if let Some(win) = app.get_webview_window(&label) {
+                                let _ = tokio::time::timeout(
+                                    std::time::Duration::from_secs(3),
+                                    cookie_bank::capture_for_close(&app, char_id, &win),
+                                )
+                                .await;
+                            }
+                        }
+                        if let Some(win) = app.get_webview_window(&label) {
+                            let _ = win.destroy();
+                        }
+                        closing_sync_windows()
+                            .lock()
+                            .unwrap_or_else(|p| p.into_inner())
+                            .remove(&label);
+                        let _ = app.emit_to(
+                            "main",
+                            "browser-window-closed",
+                            serde_json::json!({ "label": label }),
+                        );
+                    });
+                }
+                WindowEvent::CloseRequested { .. } if label.starts_with("popup-sync-win-") => {
                     debug_println!("[RUST EVENT] Browser window closed: {}", label);
                     let _ = window.app_handle().emit_to(
                         "main",

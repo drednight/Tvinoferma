@@ -136,13 +136,33 @@ pub async fn check_login_status_http(
     let (window, created_here) = get_or_create_hidden_window(&app, &char_id, USERCP_URL).await?;
     let after_window = started.elapsed().as_millis() as u64;
     // Переход возвращает своё время: ждём готовности страницы, а не слепую паузу
-    let (checked, navigate_ms) = match check_window_login(&window, timeout, &scope).await {
+    let (mut checked, mut navigate_ms) = match check_window_login(&window, timeout, &scope).await {
         Ok(value) => value,
         Err(error) => {
             dispose(&window, created_here, close_after.unwrap_or(false));
             return Err(error);
         }
     };
+    // Если профиль ещё не записал cookies после закрытия окна, пробуем сессию из банка:
+    // туда cookies снимаются перед закрытием видимого окна. Если и она не подтвердилась,
+    // ниже сработает явный ответ сайта «Вы не авторизованы» и банк очистится.
+    if checked.0 != "online"
+        && checked.1.as_deref() == Some("not_logged_in")
+        && crate::cookie_bank::has_session(&app, &char_id)
+        && crate::cookie_bank::restore_into(&app, &char_id, &window)
+            .await
+            .is_ok()
+    {
+        if let Ok((retry, retry_navigate)) = check_window_login(&window, timeout, &scope).await {
+            let use_retry = retry.0 == "online";
+            checked = if use_retry { retry } else { checked };
+            navigate_ms = if use_retry {
+                retry_navigate
+            } else {
+                navigate_ms
+            };
+        }
+    }
     let (status, reason) = checked;
     let after_parse = started.elapsed().as_millis() as u64;
 

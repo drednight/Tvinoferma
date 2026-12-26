@@ -234,6 +234,45 @@ pub async fn save_from_window(
     Ok(count)
 }
 
+/// Снимает cookies профиля перед закрытием видимого окна персонажа.
+///
+/// Нужно, чтобы сессия не потерялась, если WebView ещё не успел записать cookies на диск:
+/// при пустом наборе cookie банк очищается, чтобы старые куки не подставились после выхода.
+pub(crate) async fn capture_for_close(
+    app: &AppHandle,
+    char_id: &str,
+    win: &WebviewWindow,
+) -> Result<usize, String> {
+    check_id(char_id)?;
+    let all = read_cookies(win).await?;
+    let kept: Vec<String> = all
+        .iter()
+        .filter(|c| in_scope(c))
+        .map(|c| c.to_string())
+        .collect();
+    let dir = bank_dir(app)?;
+    let id = char_id.to_string();
+    if kept.is_empty() {
+        blocking(move || {
+            let path = dir.join(format!("{id}.bin"));
+            if path.exists() {
+                std::fs::remove_file(&path).map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        })
+        .await?;
+        return Ok(0);
+    }
+    let count = kept.len();
+    let rec = Record {
+        v: 1,
+        saved_at: now_secs(),
+        cookies: kept,
+    };
+    blocking(move || write_record(&dir, &id, &rec)).await?;
+    Ok(count)
+}
+
 /// Записывает куки из банка в окно: сначала удаляет там куки банковских доменов, затем ставит свои.
 /// Куки других доменов (VK и т.п.) в окне не трогает. Возвращает (записано, ошибок).
 async fn restore_into_window(win: &WebviewWindow, rec: &Record) -> (usize, usize) {
