@@ -564,12 +564,13 @@ function entryHtml(e) {
 
 /**
  * Итоговая таблица журнала: заголовок, счётчики и по строке на персонажа.
- * @param {{ message?: string, rows?: Array<{ name: string, status: string, tone?: string, note?: string }>, totals?: Array<{ label: string, value: number, tone?: string }> }} e
+ * @param {{ message?: string, rows?: Array<{ charId?: string, name: string, status: string, tone?: string, note?: string, actions?: Array<{ id: string, label: string }> }>, totals?: Array<{ label: string, value: number, tone?: string }> }} e
  */
 function summaryTableHtml(e) {
   const rows = e.rows || [];
   const totals = (e.totals || []).filter(t => t && Number(t.value) !== 0);
   if (!rows.length && !totals.length) return '';
+  const hasActions = rows.some(r => Array.isArray(r.actions) && r.actions.length);
   return `<div class="tl-summary-table">
     <div class="tl-summary-title">${escapeHtml(e.message || 'Итоги')}</div>
     ${
@@ -585,13 +586,27 @@ function summaryTableHtml(e) {
     ${
       rows.length
         ? `<table class="tl-summary-rows">
-      <thead><tr><th>Персонаж</th><th>Результат</th><th>Пояснение</th></tr></thead>
+      <thead><tr><th>Персонаж</th><th>Результат</th><th>Пояснение</th>${hasActions ? '<th>Действия</th>' : ''}</tr></thead>
       <tbody>${rows
         .map(
           r => `<tr>
         <td>${escapeHtml(r.name)}</td>
         <td><span class="tl-sum-status${r.tone ? ` is-${escapeHtml(r.tone)}` : ''}">${escapeHtml(r.status)}</span></td>
         <td class="muted">${escapeHtml(r.note || '')}</td>
+        ${
+          hasActions
+            ? `<td>${
+                Array.isArray(r.actions) && r.actions.length
+                  ? `<div class="tl-row-actions">${r.actions
+                      .map(
+                        a =>
+                          `<button type="button" class="btn ghost small" data-task-row-act="${escapeHtml(a.id)}" data-char-id="${escapeHtml(r.charId || '')}" title="${escapeHtml(a.title || a.label)}">${escapeHtml(a.label)}</button>`
+                      )
+                      .join('')}</div>`
+                  : ''
+              }</td>`
+            : ''
+        }
       </tr>`
         )
         .join('')}</tbody>
@@ -1043,7 +1058,31 @@ registerLogSource({
 // элемент, и слушатель на самом узле однажды остался бы с замыканием на старый модуль.
 // При пересоздании модуля (тесты, горячая перезагрузка) прежний слушатель снимается —
 // иначе один клик обрабатывался бы столько раз, сколько раз модуль импортировали.
-function onTaskLogClick(e) {
+async function onTaskLogClick(e) {
+  const rowAct = /** @type {HTMLElement | null} */ (e.target.closest?.('[data-task-row-act]'));
+  if (rowAct) {
+    const act = rowAct.dataset.taskRowAct;
+    const charId = rowAct.dataset.charId;
+    const char = state.characters.find(c => c.id === charId);
+    if (!char) {
+      toast('Персонаж не найден — возможно, удалён из списка', 'error');
+      return;
+    }
+    if (act === 'open-window') {
+      const { openSyncHelper } = await import('../modules/sync/syncManager.js');
+      await openSyncHelper(charId);
+    } else if (act === 'remember-gc') {
+      const { captureLogin } = await import('../modules/launcher/partyLaunch.js');
+      await captureLogin(char);
+    } else if (act === 'gc-site') {
+      const { openGameCenterSitePilot } = await import('../modules/characters/gameCenterSite.js');
+      openGameCenterSitePilot(char);
+    } else if (act === 'retry') {
+      const { runAutoLogin } = await import('../modules/sync/autoLogin.js');
+      await runAutoLogin([char]);
+    }
+    return;
+  }
   const fold = e.target.closest?.('[data-dock-fold]');
   if (fold) {
     dockFolded = !dockFolded;

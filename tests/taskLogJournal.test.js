@@ -493,6 +493,37 @@ describe('ход выполнения в полном логе', () => {
     expect(document.querySelector('.tf-overlay')).toBeNull();
     task.finish('Готово');
   });
+  it('итоговая таблица показывает кнопки действий для строк с действиями', async () => {
+    localStorage.clear();
+    document.body.innerHTML = '<div id="modal-root"></div>';
+    const { startTask, openTaskLog } = await import('../js/core/taskLog.js');
+    const task = startTask('Автовход', { dock: false });
+    task.summaryTable(
+      [
+        {
+          charId: 'c1',
+          name: 'Герой',
+          status: 'Не удалось',
+          tone: 'warn',
+          note: 'сайт не принял пароль',
+          actions: [
+            { id: 'open-window', label: 'Открыть окно' },
+            { id: 'retry', label: 'Повторить' }
+          ]
+        }
+      ],
+      { title: 'Итоги автовхода' }
+    );
+    task.finish('Готово', 'warn');
+    openTaskLog(task.id);
+    const retry = document.querySelector('[data-task-row-act="retry"][data-char-id="c1"]');
+    expect(retry).not.toBeNull();
+    expect(retry.textContent).toContain('Повторить');
+    expect(document.querySelector('[data-task-row-act="open-window"]')).not.toBeNull();
+    const { closeModal } = await import('../js/core/ui.js');
+    closeModal();
+  });
+
   it('в строки журнала пишется процент выполнения проверки', async () => {
     const { startTask } = await import('../js/core/taskLog.js');
     const task = startTask('Проверка входа', { total: 4, dock: false });

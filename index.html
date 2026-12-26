@@ -795,6 +795,34 @@
             </div>
             <div class="hours-field"><input class="input setting-num" type="number" min="0" max="720" step="1" data-setting="scripts.authIntervalHours" /><span class="muted hours-hint" data-hours-for="scripts.authIntervalHours"></span></div>
           </div>
+          <div class="setting-row">
+            <div>
+              <strong>🔑 Автовход через GameCenter</strong>
+              <p class="muted">Если вход по сохранённым почте и паролю не удался или контактов нет, пробовать сохранённый вход привязанного GameCenter (тем же способом, что кнопка «Войти через GameCenter»).</p>
+            </div>
+            <label><input type="checkbox" data-setting="scripts.autoLoginTryGameCenter" /> Пробовать GameCenter при сбое пароля</label>
+          </div>
+          <div class="setting-row">
+            <div>
+              <strong>👤 Ждать ручное подтверждение входа</strong>
+              <p class="muted">Если сайт показал капчу, код из SMS/письма или 2FA, автовход покажет окно персонажа и подождёт, пока вы подтвердите вход. Если не успеть — окно закроется, а автовход продолжит с остальными персонажами. 0 — не показывать окно и сразу переходить к следующему способу/персонажу.</p>
+            </div>
+            <div class="hours-field"><input class="input setting-num" type="number" min="0" max="600" step="1" data-setting="scripts.autoLoginManualWaitSec" /><span class="muted hours-hint">с</span></div>
+          </div>
+          <div class="setting-row">
+            <div>
+              <strong>🔁 Повторы при временных сбоях автовхода</strong>
+              <p class="muted">Сколько раз повторять попытку при таймауте, сетевой ошибке или временном ответе сервиса. Неверные пароль, капча и 2FA не повторяются.</p>
+            </div>
+            <input class="input setting-num" type="number" min="0" max="3" step="1" data-setting="scripts.autoLoginRetries" />
+          </div>
+          <div class="setting-row">
+            <div>
+              <strong>⏸ Пауза между персонажами</strong>
+              <p class="muted">Сколько секунд ждать перед входом следующего персонажа, чтобы не создавать лишнюю нагрузку на сайт.</p>
+            </div>
+            <div class="hours-field"><input class="input setting-num" type="number" min="0" max="30" step="1" data-setting="scripts.autoLoginPauseSec" /><span class="muted hours-hint">с</span></div>
+          </div>
         </details>
 <details class="panel fold" id="settings-freshness">
           <summary>

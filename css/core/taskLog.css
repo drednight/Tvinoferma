@@ -798,6 +798,16 @@ body[data-ui-style='next'] .tf-dock-toggle {
   max-width: 40%;
   overflow-wrap: anywhere;
 }
+.tl-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+.tl-row-actions .btn {
+  padding: 2px 7px;
+  font-size: 0.74rem;
+}
 .tl-sum-status {
   font-weight: 600;
   white-space: nowrap;

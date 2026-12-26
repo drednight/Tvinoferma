@@ -222,6 +222,13 @@ export function applyLoginResult(payload) {
     char.isLoggedIn = true;
     char.lastLoginReason = null;
     char.lastLoginCheck = new Date().toISOString();
+    if (payload.accountMatch === 'mismatch') {
+      logScope(
+        `char:${charId}`,
+        `${char.nick}: ник на сайте не совпадает с ником персонажа — проверьте выбранный аккаунт`,
+        'warn'
+      );
+    }
   } else if (loggedOut) {
     char.isLoggedIn = false;
     char.lastLoginReason = reason || null;
@@ -360,7 +367,11 @@ async function recheckProblems(task, checked, { baseTimeout, closeAfter }) {
     try {
       setAuthChecking(char.id, true);
       // Запас времени больше обычного: персонаж уже попался, спешить незачем
-      const res = await checkCharacterAuth(char.id, { timeoutSeconds: baseTimeout * 2 + 4, closeAfter });
+      const res = await checkCharacterAuth(char.id, {
+        timeoutSeconds: baseTimeout * 2 + 4,
+        closeAfter,
+        charNick: char.nick
+      });
       if (res?.status === 'online' && applyLoginResult(res) !== null) {
         fixed.push(char.nick);
         task.resolveProblems(scope, 'перепроверка: вход подтверждён');
@@ -416,7 +427,11 @@ export async function runAuthChecks(
     async (char, attempt) => {
       if (signal.cancelled) return { skipped: true }; // ждал свободное окно, а пользователь уже отменил
       if (attempt > 0) task?.log(`${char.nick}: повтор ${attempt}/${retries}`, 'info');
-      return await checkCharacterAuth(char.id, { timeoutSeconds: baseTimeout * (attempt + 1), closeAfter });
+      return await checkCharacterAuth(char.id, {
+        timeoutSeconds: baseTimeout * (attempt + 1),
+        closeAfter,
+        charNick: char.nick
+      });
     },
     {
       retries,
@@ -436,6 +451,13 @@ export async function runAuthChecks(
         // Вход подтвердился (часто с повтора): ошибки прошлых попыток этого персонажа
         // в журнале больше не нужны, иначе задача остаётся жёлтой с «ошибок: 1».
         if (!error && result?.status === 'online') task?.resolveProblems(scope, 'вход подтверждён');
+        if (!error && result?.status === 'online' && result.accountMatch === 'mismatch') {
+          task?.log(
+            `${item.nick}: ник на сайте не совпадает с ником персонажа — проверьте выбранный аккаунт`,
+            'warn',
+            scope
+          );
+        }
         // Вход подтверждён — окно возврата OAuth свою работу сделало (см. closeAuthWindowsAfterLogin).
         // Проверяем не по факту смены статуса: сессия могла быть жива всё время, и `changed`
         // был бы false, хотя белое окно осталось бы всё равно.

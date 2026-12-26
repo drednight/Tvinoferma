@@ -181,7 +181,11 @@ export const DEFAULT_SETTINGS = {
     concurrency: 3, // одновременно открытых скрытых окон
     retries: 2, // повторов при таймауте / «Проверке безопасности»
     retryDelayMs: 2000,
-    authIntervalHours: 6 // через сколько часов повторно проверять вход автоматически (0 — только вручную)
+    authIntervalHours: 6, // через сколько часов повторно проверять вход автоматически (0 — только вручную)
+    autoLoginTryGameCenter: true, // при сбое пароля пробовать сохранённый вход GameCenter
+    autoLoginManualWaitSec: 60, // сколько секунд ждать ручное подтверждение (капча/2FA); 0 — не показывать окно
+    autoLoginRetries: 1, // повторов при временных сбоях автовхода (без пароля и капчи)
+    autoLoginPauseSec: 1 // пауза между персонажами в автовходе
   },
   notifications: {
     enabled: true,

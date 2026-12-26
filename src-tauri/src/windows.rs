@@ -525,6 +525,11 @@ pub(crate) async fn open_gamecenter_site_login(
     request_id: String,
     hidden: bool,
 ) -> Result<String, String> {
+    let scope = char_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(|id| format!("char:{id}"));
     if hidden {
         let (key, _) = link_browser_profile(char_id)?;
         let label = format!("gc-site-login-{}", key);
@@ -547,11 +552,11 @@ pub(crate) async fn open_gamecenter_site_login(
         let _ = guard_popups(builder, &app, &label, &key)
             .build()
             .map_err(|e| e.to_string())?;
-        start_gc_site_login_assist(app, label.clone(), request_id, Some(key));
+        start_gc_site_login_assist(app, label.clone(), request_id, Some(key), scope);
         return Ok(label);
     }
     let label = open_link_browser_inner(app.clone(), url, char_id, char_nick).await?;
-    start_gc_site_login_assist(app, label.clone(), request_id, None);
+    start_gc_site_login_assist(app, label.clone(), request_id, None, scope);
     Ok(label)
 }
 
@@ -573,11 +578,15 @@ fn start_gc_site_login_assist(
     label: String,
     request_id: String,
     hidden_key: Option<String>,
+    scope: Option<String>,
 ) {
     tauri::async_runtime::spawn(async move {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
         let mut saw_login_page = false;
         let mut settled_at: Option<std::time::Instant> = None;
+        let mut logged_login = false;
+        let mut logged_portal = false;
+        let mut completed = false;
         while std::time::Instant::now() < deadline {
             let Some(window) = app.get_webview_window(&label) else {
                 break;
@@ -588,9 +597,31 @@ fn start_gc_site_login_assist(
                 .and_then(|url| url.host_str().map(str::to_ascii_lowercase))
                 .unwrap_or_default();
             if is_gc_login_page_host(&host) {
+                if !logged_login {
+                    logged_login = true;
+                    if let Some(scope) = &scope {
+                        crate::parsers::tf_log(
+                            &app,
+                            scope,
+                            "info",
+                            "GameCenter: подтверждаю вход VK Play/Astrum…",
+                        );
+                    }
+                }
                 saw_login_page = true;
                 settled_at = None;
             } else if saw_login_page && (host == "pwonline.ru" || host.ends_with(".pwonline.ru")) {
+                if !logged_portal {
+                    logged_portal = true;
+                    if let Some(scope) = &scope {
+                        crate::parsers::tf_log(
+                            &app,
+                            scope,
+                            "info",
+                            "GameCenter: сайт вернулся после входа, жду применения сессии…",
+                        );
+                    }
+                }
                 // Сначала pwonline.ru может прийти с `?code=...` и обменять его на сессию;
                 // дождёмся URL без кода и короткой паузы, чтобы cookies уже применились.
                 let has_code = url
@@ -599,6 +630,7 @@ fn start_gc_site_login_assist(
                 if !has_code {
                     let since = *settled_at.get_or_insert_with(std::time::Instant::now);
                     if since.elapsed() >= std::time::Duration::from_millis(1500) {
+                        completed = true;
                         break;
                     }
                 }
@@ -607,6 +639,16 @@ fn start_gc_site_login_assist(
             }
             let _ = window.eval(GC_SITE_LOGIN_ASSIST);
             tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        }
+        if hidden_key.is_some() && !completed {
+            if let Some(scope) = &scope {
+                crate::parsers::tf_log(
+                    &app,
+                    scope,
+                    "warn",
+                    "Вход через GameCenter не завершился за отведённое время",
+                );
+            }
         }
         if let Some(key) = hidden_key {
             if let Some(window) = app.get_webview_window(&label) {

@@ -143,6 +143,13 @@ describe('содержимое раздела', () => {
     await vi.waitFor(() => expect(runScriptAction).toHaveBeenCalledWith('auto-login'));
   });
 
+  it('в блоке входа есть отдельная кнопка входа через GameCenter всем', () => {
+    const btn = root.querySelector('[data-tools-act="auto-login-gc"]');
+    expect(btn).not.toBeNull();
+    expect(btn.textContent).toContain('GameCenter');
+    expect(btn.title).toContain('GameCenter');
+  });
+
   it('у каждого скрипта подпись объясняет, что он сделает', () => {
     // Подпись «Передать предметы с сайта в игру» обещала не то, что делает скрипт:
     // он переносит с сайта все предметы, а не выбранные.

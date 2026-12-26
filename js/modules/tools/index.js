@@ -100,10 +100,14 @@ export function renderTools() {
       <div class="tools-group">
         <header class="tools-group-head">
           <h4>Вход на сайт</h4>
-          <p class="muted">Проверка входа и автоматический вход по сохранённым почте и паролю. Для входа откроется скрытое окно профиля персонажа.</p>
+          <p class="muted">Проверка входа и автоматический вход по сохранённым почте и паролю; при сбое — через сохранённый вход GameCenter. Для входа откроется скрытое окно профиля персонажа, а при капче/2FA — видимое окно для ручного подтверждения.</p>
         </header>
         <div class="tools-grid tools-grid--check">
           ${renderScriptCards(LOGIN)}
+        </div>
+        <div class="tools-actions">
+          <button type="button" class="btn ghost small" data-tools-act="auto-login-gc"
+                  title="Войти через сохранённый вход GameCenter у всех персонажей без авторизации; окно откроется скрыто">🎮 Войти через GameCenter всем</button>
         </div>
       </div>
 
@@ -242,6 +246,9 @@ export function bindTools() {
       // упасть само. Без кнопки сверить список можно было только закрытием окна — то есть
       // цена проверки «какие окна открыты» была в потерянном окне.
       await refreshWindowsButton(act);
+    } else if (act.dataset.toolsAct === 'auto-login-gc') {
+      const { runAutoLogin } = await import('../sync/autoLogin.js');
+      await runAutoLogin(undefined, { mode: 'gamecenter_only' });
     } else if (act.dataset.toolsAct === 'preview-windows') {
       const { openWindowPreview } = await import('../launcher/windowPreview.js');
       openWindowPreview();

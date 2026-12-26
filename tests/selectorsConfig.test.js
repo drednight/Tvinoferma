@@ -14,10 +14,19 @@ const keysOf = c => sections.flatMap(s => Object.keys(c[s]).map(k => `${s}:${k}`
 // на страницах VK Play/Astrum, он внедряется без common.js и работает только с точными
 // хостами/путями, поэтому его селекторы не относятся к селекторам парсеров сайта.
 // mail_password_frame_assist.js — такой же помощник автовхода для iframe Mail.ru.
+// check_account_identity.js — короткая сверка ника после входа, тоже не парсер; он
+// использует общий слой __TF, который уже подключён проверкой входа.
 const parserScripts = readdirSync(SCRIPTS).filter(
   f =>
     f.endsWith('.js') &&
-    !['common.js', 'popup_patch.js', 'guild.js', 'gc_site_login_assist.js', 'mail_password_frame_assist.js'].includes(f)
+    ![
+      'common.js',
+      'popup_patch.js',
+      'guild.js',
+      'gc_site_login_assist.js',
+      'mail_password_frame_assist.js',
+      'check_account_identity.js'
+    ].includes(f)
 );
 
 describe('selectors.json: структура', () => {

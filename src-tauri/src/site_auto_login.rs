@@ -12,7 +12,7 @@ use crate::parsers::{
 use crate::windows::{dispose, get_or_create_hidden_window_with_script, window_is_open};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, WebviewWindow};
+use tauri::{AppHandle, Manager, WebviewWindow};
 
 const SITE_HOME: &str = "https://pwonline.ru/";
 const LOGIN_URL: &str = "https://account.vkplay.ru/oauth2/?client_id=pw.mail.ru&response_type=code&signup_method=email%2Cphone&signup_social=mailru%2Cvk%2Cg%2Cok%2Ctwitch%2Ctw&show_auth_btn=mailru&lang=ru_RU&gc_id=0.61&redirect_uri=https%3A%2F%2Fpwonline.ru%2Foauth2.php%3Fcontinue%3D%2F";
@@ -427,23 +427,49 @@ async fn drive_auto_login(
     email: &Sensitive,
     password: &Sensitive,
     scope: &str,
+    char_nick: Option<&str>,
+    manual_wait: Duration,
 ) -> Result<(String, Option<String>), String> {
     navigate_scoped(main, SITE_HOME, scope).await?;
     tf_log(app, scope, "info", "Открываю страницу входа на сайт…");
 
     let started = Instant::now();
-    let deadline = started + AUTH_FLOW_TIMEOUT;
+    let mut deadline = started + AUTH_FLOW_TIMEOUT;
     let mut form_opened = false;
     let mut saw_auth_page = false;
     let mut home_unknown_since: Option<Instant> = None;
     let mut page_unknown: Option<(String, Instant)> = None;
     let mut portal_seen_at: Option<Instant> = None;
+    let mut portal_logged = false;
+    let mut stage_key = String::new();
+    let mut manual_deadline: Option<Instant> = None;
+    let mut manual_last_notice: Option<Instant> = None;
 
     loop {
         if is_scope_cancelled(scope) {
             return Err("cancelled".into());
         }
-        if Instant::now() >= deadline {
+        if let Some(until) = manual_deadline {
+            if app.get_webview_window(main.label()).is_none() {
+                return Ok(("offline".into(), Some("login_manual_closed".into())));
+            }
+            if Instant::now() >= until {
+                return Ok(("offline".into(), Some("login_manual_timeout".into())));
+            }
+            if manual_last_notice.is_some_and(|at| at.elapsed() >= Duration::from_secs(15)) {
+                manual_last_notice = Some(Instant::now());
+                let left = until
+                    .saturating_duration_since(Instant::now())
+                    .as_secs()
+                    .max(1);
+                tf_log(
+                    app,
+                    scope,
+                    "info",
+                    format!("Ожидаю ручного подтверждения входа… осталось {left} с"),
+                );
+            }
+        } else if Instant::now() >= deadline {
             return Ok(("offline".into(), Some("login_timeout".into())));
         }
         let Some((host, path, _has_code)) = host_and_path(main) else {
@@ -501,8 +527,26 @@ async fn drive_auto_login(
 
         if is_pwonline_host(&host) {
             if saw_auth_page {
+                if manual_deadline.take().is_some() {
+                    deadline = Instant::now() + AUTH_FLOW_TIMEOUT;
+                    tf_log(
+                        app,
+                        scope,
+                        "info",
+                        "Ручное подтверждение получено, продолжаю вход…",
+                    );
+                }
                 // Сайт уже вернул сессию: code в oauth2.php мог сразу обменяться на cookies
                 // без перехода. Даём странице завершить обмен и проверяем usercp.php.
+                if !portal_logged {
+                    portal_logged = true;
+                    tf_log(
+                        app,
+                        scope,
+                        "info",
+                        "Сайт вернулся после входа, жду применения сессии…",
+                    );
+                }
                 let since = *portal_seen_at.get_or_insert_with(Instant::now);
                 if since.elapsed() >= Duration::from_millis(2200) {
                     break;
@@ -518,6 +562,7 @@ async fn drive_auto_login(
 
         saw_auth_page = true;
         portal_seen_at = None;
+        portal_logged = false;
         let page_key = format!("{host}|{path}");
         let probe = match evaluate(main, PAGE_PROBE_BODY, scope).await {
             Ok(code) => code,
@@ -528,6 +573,62 @@ async fn drive_auto_login(
                 continue;
             }
         };
+        let manual_page = matches!(probe.as_str(), "captcha" | "manual");
+        if !manual_page && manual_deadline.take().is_some() {
+            deadline = Instant::now() + AUTH_FLOW_TIMEOUT;
+            tf_log(
+                app,
+                scope,
+                "info",
+                "Ручное подтверждение получено, продолжаю вход…",
+            );
+        }
+        if manual_page {
+            if manual_wait.is_zero() {
+                let code = if probe == "captcha" {
+                    "login_captcha"
+                } else {
+                    "login_manual_required"
+                };
+                return Ok(("offline".into(), Some(code.into())));
+            }
+            if manual_deadline.is_none() {
+                manual_deadline = Some(Instant::now() + manual_wait);
+                manual_last_notice = Some(Instant::now());
+                let _ = main.show();
+                let _ = main.unminimize();
+                let _ = main.set_focus();
+                if let Some(nick) = char_nick.filter(|nick| !nick.trim().is_empty()) {
+                    let _ = main.set_title(&format!("Подтвердите вход — {}", nick.trim()));
+                }
+                tf_log(
+                    app,
+                    scope,
+                    "warn",
+                    format!(
+                        "Нужно подтверждение входа: решите проверку в открытом окне. Жду до {} с, затем перейду к следующему персонажу.",
+                        manual_wait.as_secs()
+                    ),
+                );
+            }
+            tokio::time::sleep(STEP_INTERVAL).await;
+            continue;
+        }
+        let stage = match probe.as_str() {
+            "login_email" => "Ввожу почту…",
+            "password" => "Ввожу пароль…",
+            "mail_email" => "Ввожу почту Mail.ru…",
+            "mail_password_iframe" => "Ввожу пароль Mail.ru…",
+            "confirm" => "Подтверждаю вход…",
+            "skip_setup" => "Пропускаю необязательную настройку AstrumPlay…",
+            "accept_terms" => "Принимаю условия AstrumPlay…",
+            _ => "",
+        };
+        let stage_key_now = format!("{page_key}|{probe}");
+        if !stage.is_empty() && stage_key != stage_key_now {
+            stage_key = stage_key_now;
+            tf_log(app, scope, "info", stage);
+        }
         let action_script = match probe.as_str() {
             "login_email" => Some(Sensitive(login_email_body(&email.0))),
             "password" => Some(Sensitive(password_body(&password.0))),
@@ -538,10 +639,6 @@ async fn drive_auto_login(
         let action_result = match probe.as_str() {
             "bad_credentials" => {
                 return Ok(("offline".into(), Some("bad_credentials".into())));
-            }
-            "captcha" => return Ok(("offline".into(), Some("login_captcha".into()))),
-            "manual" => {
-                return Ok(("offline".into(), Some("login_manual_required".into())));
             }
             "login_email" | "password" | "mail_email" | "mail_password_iframe" => {
                 page_unknown = None;
@@ -624,16 +721,31 @@ async fn verify_auto_login(
     app: &AppHandle,
     main: &WebviewWindow,
     char_id: &str,
+    char_nick: Option<&str>,
     scope: &str,
-) -> (String, Option<String>) {
+) -> (String, Option<String>, Option<&'static str>) {
     for attempt in 0..2 {
         if is_scope_cancelled(scope) {
-            return ("offline".into(), Some("cancelled".into()));
+            return ("offline".into(), Some("cancelled".into()), None);
         }
         match crate::auth::check_window_login(main, 12, scope).await {
             Ok(((status, _reason), _)) if status == "online" => {
                 crate::auth::save_session_cookies(app, main, char_id, scope).await;
-                return ("online".into(), None);
+                let account_match = match char_nick.map(str::trim).filter(|nick| !nick.is_empty()) {
+                    Some(nick) => {
+                        Some(crate::auth::check_account_identity(main, nick, scope).await)
+                    }
+                    None => None,
+                };
+                if account_match == Some("mismatch") {
+                    tf_log(
+                        app,
+                        scope,
+                        "warn",
+                        "Ник на сайте не совпадает с ником персонажа — проверьте выбранный аккаунт",
+                    );
+                }
+                return ("online".into(), None, account_match);
             }
             Ok(((status, reason), _)) => {
                 if attempt == 0 {
@@ -649,21 +761,21 @@ async fn verify_auto_login(
                 if code == "login_not_confirmed" {
                     crate::auth::forget_session_cookies(app, char_id, scope).await;
                 }
-                return ("offline".into(), Some(code));
+                return ("offline".into(), Some(code), None);
             }
             Err(error) => {
                 if error == "cancelled" {
-                    return ("offline".into(), Some("cancelled".into()));
+                    return ("offline".into(), Some("cancelled".into()), None);
                 }
                 if attempt == 0 {
                     tokio::time::sleep(Duration::from_millis(800)).await;
                     continue;
                 }
-                return ("offline".into(), Some("login_timeout".into()));
+                return ("offline".into(), Some("login_timeout".into()), None);
             }
         }
     }
-    ("offline".into(), Some("login_not_confirmed".into()))
+    ("offline".into(), Some("login_not_confirmed".into()), None)
 }
 
 #[tauri::command]
@@ -672,6 +784,8 @@ pub async fn site_auto_login(
     char_id: String,
     email: String,
     password: String,
+    char_nick: Option<String>,
+    manual_wait_sec: Option<u64>,
 ) -> Result<serde_json::Value, String> {
     if !valid_char_id(&char_id) {
         return Ok(payload(&char_id, "offline", Some("bad_char"), false));
@@ -688,6 +802,7 @@ pub async fn site_auto_login(
     if window_is_open(&app, &char_id) {
         return Ok(payload(&char_id, "skipped", Some("window_open"), true));
     }
+    let manual_wait = Duration::from_secs(manual_wait_sec.unwrap_or(60).min(600));
 
     let (window, created_here) = match get_or_create_hidden_window_with_script(
         &app,
@@ -712,18 +827,32 @@ pub async fn site_auto_login(
     };
     let _scope_guard = register_scope_window(&window, &scope);
 
-    let result = match drive_auto_login(&app, &window, &email, &password, &scope).await {
+    let result = match drive_auto_login(
+        &app,
+        &window,
+        &email,
+        &password,
+        &scope,
+        char_nick.as_deref(),
+        manual_wait,
+    )
+    .await
+    {
         Ok((status, _)) if status == "verify" => {
-            verify_auto_login(&app, &window, &char_id, &scope).await
+            verify_auto_login(&app, &window, &char_id, char_nick.as_deref(), &scope).await
         }
-        Ok(value) => value,
-        Err(error) if error == "cancelled" => ("offline".into(), Some("cancelled".into())),
-        Err(_) => ("offline".into(), Some("login_page_failed".into())),
+        Ok((status, reason)) => (status, reason, None),
+        Err(error) if error == "cancelled" => ("offline".into(), Some("cancelled".into()), None),
+        Err(_) => ("offline".into(), Some("login_page_failed".into()), None),
     };
 
     dispose(&window, created_here, true);
-    let (status, reason) = result;
-    Ok(payload(&char_id, &status, reason.as_deref(), false))
+    let (status, reason, account_match) = result;
+    let mut out = payload(&char_id, &status, reason.as_deref(), false);
+    if let Some(account_match) = account_match {
+        out["accountMatch"] = serde_json::Value::String(account_match.into());
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

@@ -1,13 +1,80 @@
 //! Проверка авторизации персонажа на pwonline.ru через скрытое окно его профиля.
 
-use crate::parsers::{eval_and_wait, navigate_scoped, tf_log};
+use crate::parsers::{eval_and_wait, eval_scoped, is_scope_cancelled, navigate_scoped, tf_log};
 use crate::windows::{dispose, get_or_create_hidden_window, window_is_open, window_label};
+use std::sync::atomic::{AtomicU64, Ordering};
 use tauri::{command, AppHandle, Emitter, Manager, WebviewWindow};
 
 const USERCP_URL: &str = "https://pwonline.ru/usercp.php";
 const SCRIPT: &str = include_str!("scripts/check_auth.js");
 const VISIBLE_SCRIPT: &str = include_str!("scripts/check_auth_visible.js");
 const VISIBLE_PREFIX: &str = "#TF_AUTH_VISIBLE_V1_";
+const IDENTITY_SCRIPT: &str = include_str!("scripts/check_account_identity.js");
+static IDENTITY_ID: AtomicU64 = AtomicU64::new(1);
+
+fn identity_script(expected_nick: &str, prefix: &str) -> String {
+    let expected =
+        serde_json::to_string(expected_nick.trim()).unwrap_or_else(|_| "\"\"".to_string());
+    let prefix = serde_json::to_string(prefix).unwrap_or_else(|_| "\"\"".to_string());
+    IDENTITY_SCRIPT
+        .replace("__TF_IDENT_PREFIX__", &prefix)
+        .replace("__TF_EXPECTED_NICK__", &expected)
+}
+
+/// Сверяет ник, показанный на странице сайта, с ником персонажа.
+/// Возвращает только короткий код: `match` | `mismatch` | `unknown`.
+pub(crate) async fn check_account_identity(
+    window: &WebviewWindow,
+    expected_nick: &str,
+    scope: &str,
+) -> &'static str {
+    if expected_nick.trim().is_empty() || is_scope_cancelled(scope) {
+        return "unknown";
+    }
+    let id = IDENTITY_ID.fetch_add(1, Ordering::Relaxed);
+    let prefix = format!("#TF_IDENT_{id}_");
+    let script = identity_script(expected_nick, &prefix);
+    if eval_scoped(window, &script, scope).is_err() {
+        return "unknown";
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
+    while std::time::Instant::now() < deadline {
+        if is_scope_cancelled(scope) {
+            return "unknown";
+        }
+        if let Ok(url) = window.url() {
+            if let Some(pos) = url.as_str().find(&prefix) {
+                let code: String = url.as_str()[pos + prefix.len()..]
+                    .chars()
+                    .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
+                    .collect();
+                if !code.is_empty() {
+                    let _ = window.eval(
+                        "try{history.replaceState(null,'',location.pathname+location.search)}catch(_){}",
+                    );
+                    return match code.as_str() {
+                        "match" => "match",
+                        "mismatch" => "mismatch",
+                        _ => "unknown",
+                    };
+                }
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    "unknown"
+}
+
+fn log_account_match(app: &AppHandle, scope: &str, account_match: Option<&str>) {
+    if account_match == Some("mismatch") {
+        tf_log(
+            app,
+            scope,
+            "warn",
+            "Ник на сайте не совпадает с ником персонажа — проверьте выбранный аккаунт",
+        );
+    }
+}
 
 /// Проверка входа в уже открытом видимом окне без перехода и нажатий.
 /// Возвращает `None`, если окно не на странице сайта или состояние не распознано —
@@ -106,20 +173,42 @@ pub async fn check_login_status_http(
     char_id: String,
     timeout_seconds: Option<u64>,
     close_after: Option<bool>,
+    char_nick: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let timeout = timeout_seconds.unwrap_or(5).max(2);
     let scope = format!("char:{}", char_id);
+    let expected_nick = char_nick
+        .as_deref()
+        .map(str::trim)
+        .filter(|nick| !nick.is_empty());
     // Окно, в котором работает пользователь, не переключаем и не перезагружаем.
     // Если оно уже на сайте, читаем признаки входа с текущей страницы без переходов;
     // если состояние не распознано — прежний пропуск «окно занято».
     if window_is_open(&app, &char_id) {
         if let Some((status, reason)) = check_visible_login(&app, &char_id, timeout, &scope).await {
+            let account_match = if status == "online" {
+                match (
+                    expected_nick,
+                    app.get_webview_window(&window_label(&char_id)),
+                ) {
+                    (Some(nick), Some(window)) => {
+                        Some(check_account_identity(&window, nick, &scope).await)
+                    }
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            log_account_match(&app, &scope, account_match);
             if status == "offline" && reason.as_deref() == Some("not_logged_in") {
                 forget_session_cookies(&app, &char_id, &scope).await;
             }
-            let payload = serde_json::json!({
+            let mut payload = serde_json::json!({
                 "charId": char_id, "status": status, "reason": reason
             });
+            if let Some(account_match) = account_match {
+                payload["accountMatch"] = serde_json::Value::String(account_match.into());
+            }
             let _ = app.emit("login-status-result-global", payload.clone());
             return Ok(payload);
         }
@@ -174,6 +263,15 @@ pub async fn check_login_status_http(
         forget_session_cookies(&app, &char_id, &scope).await;
     }
     let after_cookies = started.elapsed().as_millis() as u64;
+    let account_match = if status == "online" {
+        match expected_nick {
+            Some(nick) => Some(check_account_identity(&window, nick, &scope).await),
+            None => None,
+        }
+    } else {
+        None
+    };
+    log_account_match(&app, &scope, account_match);
     dispose(&window, created_here, close_after.unwrap_or(false));
 
     // Этапы считаются от начала проверки, но «переход» берём из navigate_clean: там своё
@@ -214,9 +312,38 @@ pub async fn check_login_status_http(
         after_parse.saturating_sub(after_navigate),
         after_cookies - after_parse,
     );
-    let payload = serde_json::json!({
+    let mut payload = serde_json::json!({
         "charId": char_id, "status": status, "reason": reason, "timings": timings
     });
+    if let Some(account_match) = account_match {
+        payload["accountMatch"] = serde_json::Value::String(account_match.into());
+    }
     let _ = app.emit("login-status-result-global", payload.clone());
     Ok(payload)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn identity_script_embeds_nick_safely_and_only_reads_page() {
+        let nick = "Тест \"кавычки\" \\ $(x)";
+        let script = identity_script(nick, "#TF_IDENT_7_");
+        assert!(script.contains(&serde_json::to_string(nick).unwrap()));
+        assert!(script.contains("#TF_IDENT_7_"));
+        assert!(!script.contains("__TF_IDENT_PREFIX__"));
+        assert!(!script.contains("__TF_EXPECTED_NICK__"));
+        assert!(script.contains("auth.nick"));
+        assert!(!script.contains("location.href"));
+        assert!(!script.contains("fetch("));
+        assert!(!script.contains("console."));
+    }
+
+    #[test]
+    fn identity_script_handles_empty_or_weird_nick_without_raw_interpolation() {
+        let script = identity_script("'; alert(1); //", "#TF_IDENT_1_");
+        assert!(script.contains("\"'; alert(1); //\""));
+        assert!(!script.contains("const expected = ';"));
+    }
 }
