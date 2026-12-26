@@ -23,6 +23,58 @@ export const ACTIONS = [
   'composite',
   'resize'
 ];
+export function normalizeNickGroups(input) {
+  const rows = Array.isArray(input) ? input : [];
+  const seen = new Set();
+  const out = [];
+  for (const row of rows.slice(0, 50)) {
+    if (!row || typeof row !== 'object') continue;
+    let id = String(row.id || '')
+      .trim()
+      .slice(0, 80);
+    if (!id || seen.has(id)) id = `group-${out.length + 1}`;
+    while (seen.has(id)) id = `${id}-${out.length + 1}`;
+    const name =
+      String(row.name || '')
+        .trim()
+        .slice(0, 60) || `Группа ${out.length + 1}`;
+    const raw = Array.isArray(row.nicks) ? row.nicks : String(row.nicks || '').split(/[\n,;]+/);
+    const nicks = [
+      ...new Set(
+        raw
+          .map(nick =>
+            String(nick || '')
+              .trim()
+              .slice(0, 60)
+          )
+          .filter(Boolean)
+      )
+    ].slice(0, 100);
+    if (!nicks.length) continue;
+    seen.add(id);
+    out.push({ id, name, enabled: row.enabled !== false, nicks });
+  }
+  return out;
+}
+// Горячие клавиши сборки пати хранятся по id пати, а не одной настройкой:
+// у каждой пати в разделе «Пати» своя клавиша.
+function normalizePartyHotkeys(input, legacy) {
+  const out = Object.create(null);
+  const source = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
+  for (const [partyId, value] of Object.entries(source).slice(0, 200)) {
+    const id = String(partyId || '')
+      .trim()
+      .slice(0, 200);
+    const key = chord(value);
+    if (id && key) out[id] = key;
+  }
+  const legacyId = String(legacy?.partyHotkeyPartyId || '')
+    .trim()
+    .slice(0, 200);
+  const legacyKey = chord(legacy?.partyHotkey);
+  if (legacyId && legacyKey && !out[legacyId]) out[legacyId] = legacyKey;
+  return { ...out };
+}
 export function normalizeGameMacros(input = {}) {
   input = input && typeof input === 'object' ? input : {};
   const leaders = Object.create(null);
@@ -193,8 +245,8 @@ export function normalizeGameMacros(input = {}) {
     otherWidth: size(legacySizes ? undefined : input.otherWidth, 2560),
     otherHeight: size(legacySizes ? undefined : input.otherHeight, 1400),
     partyId: String(input.partyId || '').slice(0, 200),
-    partyHotkey: chord(input.partyHotkey),
-    partyHotkeyPartyId: String(input.partyHotkeyPartyId || '').slice(0, 200),
+    partyHotkeys: normalizePartyHotkeys(input.partyHotkeys, input),
+    nickGroups: normalizeNickGroups(input.nickGroups),
     leaders,
     commands,
     profiles,

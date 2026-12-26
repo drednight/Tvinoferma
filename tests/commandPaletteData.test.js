@@ -111,9 +111,9 @@ describe('состав команд', () => {
     expect(titles()).toContain('🛑 Закрыть окна пати: Основа');
   });
 
-  it('сборка пати временно отключена и не попадает в палитру', () => {
-    expect(titles()).not.toContain('🧩 Собрать пати: Основа');
-    expect(commands.some(c => c.id === 'party-assemble-p1')).toBe(false);
+  it('сборка всей пати есть в палитре у пати с назначенным ПЛ', () => {
+    expect(titles()).toContain('🧩 Собрать всю пати: Основа');
+    expect(commands.some(c => c.id === 'party-assemble-p1')).toBe(true);
   });
 
   it('марафоны и папки попадают в список', () => {

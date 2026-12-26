@@ -3,8 +3,9 @@
 //
 // Сценарий:
 // - ПЛ открывает окно пати, вводит ник участника из карточки и нажимает приглашение;
-// - участник открывает уведомление с «!» и подтверждает приглашение;
-// - ПЛ не приглашает сам себя.
+// - своим персонажам с запущенным окном открывается приглашение («!») и подтверждение («Да»);
+// - своим без окна и внешним никам из сохранённых групп отправляется только приглашение;
+// - ПЛ не приглашает сам себя; группы ников общие для всех пати.
 //
 // Это автоматизация клиента: координаты, ввод текста и клики. Правила сервера могут её
 // запрещать; запуск только после подтверждения пользователя и с аварийной остановкой.
@@ -13,11 +14,11 @@ import { state } from '../../core/state.js';
 import { escapeHtml } from '../../core/utils.js';
 import { persist } from '../../core/storage.js';
 import { openOverlay } from '../marathons/overlay.js';
-import { runningWindows } from '../launcher/runningWindows.js';
+import { runningWindows, refreshRunningWindows } from '../launcher/runningWindows.js';
 import { config, runPartyAssembly, stop, pickPoint, configure, snapshot, inspectPartyAssembly } from './runtime.js';
-import { partyAssemblyPlan, PARTY_POINT_NAMES } from './partyPlan.js';
+import { partyAssemblyPlan, PARTY_POINT_NAMES, enabledNickGroupNicks } from './partyPlan.js';
 import { openKeyboardPicker } from './keyboardPicker.js';
-import { normalizeGameMacros } from './model.js';
+import { normalizeGameMacros, normalizeNickGroups } from './model.js';
 import { readPartyAssemblyLog } from './partyAssemblyLog.js';
 import { PARTY_ASSEMBLY_ENABLED } from './features.js';
 
@@ -32,6 +33,8 @@ const ROLES = [
   },
   { id: 'accept', label: 'Кнопка «Да» в подтверждении', hint: 'Появляется после открытия уведомления' }
 ];
+const LEADER_ROLES = ['party', 'nick', 'invite'];
+const MEMBER_ROLES = ['notify', 'accept'];
 
 function pointOption(point, selected) {
   return `<option value="${escapeHtml(point.id)}" ${point.id === selected ? 'selected' : ''}>${escapeHtml(
@@ -51,7 +54,21 @@ function guessRole(role, points) {
   return points.find(point => pattern.test(point.name))?.id || '';
 }
 
-export function openPartyAssemblyDialog(partyId) {
+function knownRunningCharacters() {
+  return runningWindows()
+    .filter(row => row.known && row.charId)
+    .map(row => {
+      const char = (state.characters || []).find(item => String(item.id) === String(row.charId));
+      return {
+        charId: String(row.charId),
+        nick: char?.nick || row.nick || String(row.charId),
+        pid: row.pid
+      };
+    })
+    .filter((row, index, list) => list.findIndex(item => item.charId === row.charId) === index);
+}
+
+export function openPartyAssemblyDialog(partyId, options = {}) {
   if (!PARTY_ASSEMBLY_ENABLED) return;
   const party = state.parties.find(item => item.id === partyId);
   if (!party) return;
@@ -62,7 +79,7 @@ export function openPartyAssemblyDialog(partyId) {
   let running = false;
 
   const ov = openOverlay({
-    title: `Собрать пати: ${party.name}`,
+    title: `Собрать всю пати: ${party.name}`,
     wide: true,
     onClose: () => {
       // Закрытие окна во время сборки должно остановить ввод, а не оставить его в фоне.
@@ -71,14 +88,13 @@ export function openPartyAssemblyDialog(partyId) {
   });
 
   const calibrationMembers = [leader, ...others].filter(Boolean);
-  // Проверка перед запуском по последнему списку окон: кого сейчас нет — будет пропущен.
-  const runningIds = new Set(
-    runningWindows()
-      .filter(row => row.known)
-      .map(row => row.charId)
-  );
-  const missing = others.filter(char => !runningIds.has(char.id));
+  // Проверка перед запуском по последнему списку окон: кого сейчас нет — будет приглашён
+  // без автоматического подтверждения.
+  const runningRows = knownRunningCharacters();
+  const runningIds = new Set(runningRows.map(row => row.charId));
   const leaderRunning = !!leader && runningIds.has(leader.id);
+  const missing = others.filter(char => !runningIds.has(char.id));
+  const externalNicks = enabledNickGroupNicks(cfg);
   const pointsBlock = `<div class="pa-points">${ROLES.map(
     role => `<div class="pa-point"><span>${escapeHtml(role.label)}<small>${escapeHtml(role.hint)}</small></span>
           <div class="pa-point-control">
@@ -91,18 +107,63 @@ export function openPartyAssemblyDialog(partyId) {
           </div></div>`
   ).join('')}</div>`;
 
+  const groupsHtml = (groups, fallbackNicks = []) => {
+    const list = groups?.length
+      ? groups
+      : fallbackNicks.length
+        ? [{ id: '', name: 'Новая группа', enabled: true, nicks: fallbackNicks }]
+        : [];
+    return list
+      .map(
+        group => `<div class="pa-group-row" data-group-row data-group-id="${escapeHtml(group.id || '')}">
+          <label class="pa-group-enabled" title="Участвует в сборке по горячей клавише и кнопке «Собрать всю пати»">
+            <input type="checkbox" data-group-enabled ${group.enabled !== false ? 'checked' : ''} />
+          </label>
+          <input class="input" data-group-name value="${escapeHtml(group.name || '')}" placeholder="Название группы" maxlength="60" />
+          <input class="input pa-group-nicks" data-group-nicks value="${escapeHtml((group.nicks || []).join(', '))}" placeholder="Ники через запятую: Ник1, Ник2" />
+          <button type="button" class="btn ghost small" data-group-remove title="Удалить группу">✕</button>
+        </div>`
+      )
+      .join('');
+  };
+
   ov.body.innerHTML = `
     <div class="pa-dialog">
       <p class="pa-summary">
         ПЛ: <b>${leader ? escapeHtml(leader.nick) : 'не назначен'}</b>.
-        Пригласить: <b>${others.length}</b> ${others.length === 1 ? 'участника' : 'участников'}.
+        Своих участников: <b>${others.length}</b>.
+        Внешних ников из групп: <b>${externalNicks.length}</b>.
         Окно ПЛ: <b>${leaderRunning ? 'запущено' : 'не запущено'}</b>.
       </p>
-      ${leader && !leaderRunning ? '<div class="pa-warning">Окно ПЛ не найдено среди запущенных. Запустите его и нажмите «Обновить» в «Инструментах → Окна игры».</div>' : ''}
-      ${missing.length ? `<div class="pa-warning">Окна не запущены: ${missing.map(char => escapeHtml(char.nick)).join(', ')}. Эти участники будут пропущены.</div>` : ''}
-      ${leader ? '' : '<div class="pa-warning">В настройках пати не назначен ПЛ. Без него сборка невозможна.</div>'}
-      ${others.length ? '' : '<div class="pa-warning">В пати нет участников, кроме ПЛ.</div>'}
-      <p class="muted">Ники берутся из карточек персонажей; ПЛ не приглашается. Кнопки ищутся по сохранённым точкам — калибровка проверяет размер окна и DPI. Окно пати должно оставаться открытым до конца сборки.</p>
+      <div class="pa-running" data-running-box>
+        ${
+          leader && leaderRunning
+            ? ''
+            : `<div class="pa-warning" data-leader-warning>
+          ${leader ? 'Окно ПЛ не запущено. Можно выбрать ведущим любое запущенное окно (кто отправляет приглашения).' : 'В настройках пати не назначен ПЛ.'}
+          <div class="pa-leader-pick">
+            <select class="select" data-leader-override>
+              <option value="">Ведущее окно: ${leader ? 'окно ПЛ' : 'не выбрано'}</option>
+              ${runningRows
+                .map(
+                  row =>
+                    `<option value="${escapeHtml(row.charId)}">${escapeHtml(row.nick)}${row.pid ? ` · PID ${row.pid}` : ''}</option>`
+                )
+                .join('')}
+            </select>
+            <button type="button" class="btn ghost small" data-refresh-windows>Обновить окна</button>
+          </div>
+          ${
+            runningRows.length
+              ? `<p class="muted">Запущенные окна: ${runningRows.map(row => escapeHtml(row.nick)).join(', ')}.</p>`
+              : '<p class="muted">Запущенных игровых окон не найдено. Запустите игру и нажмите «Обновить окна».</p>'
+          }
+        </div>`
+        }
+      </div>
+      ${missing.length ? `<div class="pa-warning">Без запущенного окна: ${missing.map(char => escapeHtml(char.nick)).join(', ')}. Им будет только отправлено приглашение.</div>` : ''}
+      ${leader ? '' : '<div class="pa-warning">Без назначенного ПЛ сборка невозможна — назначьте ПЛ в карточке пати.</div>'}
+      <p class="muted">Ники своих персонажей берутся из карточек (и синхронизируются Warden). ПЛ не приглашается. Кнопки ищутся по сохранённым точкам — калибровка проверяет размер окна и DPI. Окно пати должно оставаться открытым до конца сборки.</p>
       ${
         calibrationMembers.length
           ? `<label class="pa-delay">Окно для калибровки:
@@ -113,14 +174,26 @@ export function openPartyAssemblyDialog(partyId) {
           : ''
       }
       ${pointsBlock}
+      <div class="pa-groups-block">
+        <div class="pa-groups-head">
+          <b>Сохранённые группы ников</b>
+          <small class="muted">Общие для всех пати. Отмеченные группы приглашаются вместе с пати; внешним никам отправляется только приглашение.</small>
+        </div>
+        <div data-nick-groups>${groupsHtml(cfg.nickGroups, [])}</div>
+        <div class="pa-groups-actions">
+          <button type="button" class="btn ghost small" data-group-add>＋ Добавить группу</button>
+          <button type="button" class="btn secondary small" data-groups-save>Сохранить группы</button>
+          <span class="muted" data-groups-status></span>
+        </div>
+      </div>
       <div class="pa-preflight" data-preflight hidden></div>
       <details class="pa-history">
         <summary>История сборок</summary>
         <div data-party-history></div>
       </details>
-      <p class="muted">Кнопка «Задать» открывает прицел в игре. Названия уже готовы: «Пати: кнопка открытия», «Пати: поле ника», «Пати: отправить приглашение», «Пати: иконка !», «Пати: кнопка Да».</p>
-      <label class="pa-delay">Горячая клавиша сборки:
-        <input class="input" data-party-hotkey readonly value="${escapeHtml(cfg.partyHotkey || '')}" placeholder="не задана" />
+      <p class="muted">Основное действие — «Собрать всю пати»: приглашаются свои участники и отмеченные группы ников. Кнопка «Задать» открывает прицел в игре. Названия уже готовы: «Пати: кнопка открытия», «Пати: поле ника», «Пати: отправить приглашение», «Пати: иконка !», «Пати: кнопка „Да“».</p>
+      <label class="pa-delay">Горячая клавиша сборки этой пати:
+        <input class="input" data-party-hotkey readonly value="${escapeHtml(cfg.partyHotkeys?.[party.id] || '')}" placeholder="не задана" />
         <button type="button" class="btn ghost small" data-pick-party-hotkey title="Назначить глобальную горячую клавишу для этой пати">⌨ Записать</button>
         <button type="button" class="btn ghost small" data-clear-party-hotkey>Убрать</button>
       </label>
@@ -137,11 +210,7 @@ export function openPartyAssemblyDialog(partyId) {
         <input type="checkbox" data-reopen />
         Окно пати закрывается при смене фокуса — открывать его заново перед каждым приглашением
       </label>
-      <label class="pa-consent">
-        <input type="checkbox" data-consent />
-        Проверил точки и ники, разрешаю клики и ввод текста в клиент. Понимаю, что игра может отреагировать иначе, а правила сервера могут запрещать автоматизацию.
-      </label>
-      <p class="pa-status" data-status role="status">Готово к запуску. Аварийная остановка — Ctrl+Alt+Pause.</p>
+      <p class="pa-status" data-status role="status">${escapeHtml(options.notice || 'Готово к запуску. Сборка начинается сразу по кнопке. Аварийная остановка — Ctrl+Alt+Pause.')}</p>
       <div class="pa-retry" data-retry hidden>
         <button type="button" class="btn secondary" data-retry-skipped>Пригласить пропущенных</button>
         <span class="muted" data-retry-note></span>
@@ -152,13 +221,44 @@ export function openPartyAssemblyDialog(partyId) {
     <button type="button" class="btn ghost" data-close>Закрыть</button>
     <button type="button" class="btn danger" data-stop disabled>Остановить</button>
     <button type="button" class="btn secondary" data-check>🔎 Проверить</button>
-    <button type="button" class="btn primary" data-run ${leader && others.length && points.length ? '' : 'disabled'}>Собрать пати</button>`;
+    <button type="button" class="btn primary" data-run ${leader ? '' : 'disabled'}>Собрать всю пати</button>`;
   ov.foot.querySelector('[data-close]').onclick = () => ov.close();
 
   const q = selector => ov.body.querySelector(selector);
   const status = q('[data-status]');
   const runBtn = ov.foot.querySelector('[data-run]');
   const stopBtn = ov.foot.querySelector('[data-stop]');
+  const preflight = q('[data-preflight]');
+  const groupsBox = q('[data-nick-groups]');
+  const groupsStatus = q('[data-groups-status]');
+  const leaderSelect = () => q('[data-leader-override]');
+
+  const selectedLeaderId = () => {
+    const override = String(leaderSelect()?.value || '');
+    if (override) return override;
+    return String(leader?.id || '');
+  };
+  const leaderWindowAvailable = () => {
+    const id = selectedLeaderId();
+    if (!id) return false;
+    return knownRunningCharacters().some(row => row.charId === id);
+  };
+  const syncRunAvailability = () => {
+    const chosen = readPoints();
+    const leaderOk = leaderWindowAvailable();
+    const runningNow = new Set(knownRunningCharacters().map(row => row.charId));
+    const hasOwnTargets = (state.characters || []).some(
+      char =>
+        String(char.id) !== String(selectedLeaderId()) &&
+        others.some(item => String(item.id) === String(char.id)) &&
+        runningNow.has(String(char.id))
+    );
+    const neededRoles = [...LEADER_ROLES, ...(hasOwnTargets ? MEMBER_ROLES : [])];
+    const pointsOk = neededRoles.every(role => !!chosen[role]);
+    const groupNicks = readGroups().flatMap(group => (group.enabled ? group.nicks : []));
+    const hasTargets = hasOwnTargets || others.length > 0 || groupNicks.length > 0;
+    runBtn.disabled = running || !leaderOk || !pointsOk || !hasTargets;
+  };
 
   // Калибровка прямо из окна сборки: название точки уже задано, пользователю остаётся
   // навести прицел в игре. Повторная калибровка того же названия обновляет точку, а не плодит дубль.
@@ -204,10 +304,60 @@ export function openPartyAssemblyDialog(partyId) {
         select.value = point.id;
       }
       status.textContent = `Точка «${point.name}» сохранена (${point.width}×${point.height}, DPI ${point.dpi}).`;
+      syncRunAvailability();
     } catch (error) {
       status.textContent = error?.message || 'Не удалось задать точку.';
     } finally {
       button.disabled = false;
+    }
+  });
+
+  // Обновление списка запущенных окон без закрытия окна сборки.
+  const refreshWindowsBox = () => {
+    const box = q('[data-running-box]');
+    if (!box) return;
+    const rowsNow = knownRunningCharacters();
+    const leaderId = String(leader?.id || '');
+    const leaderNow = rowsNow.some(row => row.charId === leaderId);
+    const current = leaderSelect()?.value || '';
+    box.innerHTML = leaderNow
+      ? ''
+      : `<div class="pa-warning" data-leader-warning>
+          ${leader ? 'Окно ПЛ не запущено. Можно выбрать ведущим любое запущенное окно (кто отправляет приглашения).' : 'В настройках пати не назначен ПЛ.'}
+          <div class="pa-leader-pick">
+            <select class="select" data-leader-override>
+              <option value="">Ведущее окно: ${leader ? 'окно ПЛ' : 'не выбрано'}</option>
+              ${rowsNow
+                .map(
+                  row =>
+                    `<option value="${escapeHtml(row.charId)}" ${row.charId === current ? 'selected' : ''}>${escapeHtml(row.nick)}${row.pid ? ` · PID ${row.pid}` : ''}</option>`
+                )
+                .join('')}
+            </select>
+            <button type="button" class="btn ghost small" data-refresh-windows>Обновить окна</button>
+          </div>
+          ${
+            rowsNow.length
+              ? `<p class="muted">Запущенные окна: ${rowsNow.map(row => escapeHtml(row.nick)).join(', ')}.</p>`
+              : '<p class="muted">Запущенных игровых окон не найдено. Запустите игру и нажмите «Обновить окна».</p>'
+          }
+        </div>`;
+    syncRunAvailability();
+  };
+  ov.body.addEventListener('click', async event => {
+    const refresh = event.target.closest('[data-refresh-windows]');
+    if (!refresh) return;
+    refresh.disabled = true;
+    try {
+      await refreshRunningWindows();
+    } finally {
+      refreshWindowsBox();
+    }
+  });
+  ov.body.addEventListener('change', event => {
+    if (event.target instanceof Element && event.target.matches('[data-leader-override]')) {
+      if (preflight) preflight.hidden = true;
+      syncRunAvailability();
     }
   });
 
@@ -218,10 +368,12 @@ export function openPartyAssemblyDialog(partyId) {
 
   const savePartyHotkey = async token => {
     const chord = typeof token === 'string' ? token.trim().toUpperCase() : '';
+    const nextHotkeys = { ...config().partyHotkeys };
+    if (chord) nextHotkeys[party.id] = chord;
+    else delete nextHotkeys[party.id];
     state.settings.gameMacros = normalizeGameMacros({
       ...config(),
-      partyHotkey: chord,
-      partyHotkeyPartyId: chord ? party.id : ''
+      partyHotkeys: nextHotkeys
     });
     await persist();
     try {
@@ -239,7 +391,7 @@ export function openPartyAssemblyDialog(partyId) {
     } else if (macros.hotkeyFailures.includes(chord)) {
       status.textContent = `Клавиша ${chord} занята другой программой или игрой. Выберите другую.`;
     } else {
-      status.textContent = `Горячая клавиша сборки: ${chord}. Она открывает это окно для пати «${party.name}».`;
+      status.textContent = `Горячая клавиша сборки этой пати: ${chord}. По ней пати собирается сразу.`;
     }
   };
   q('[data-pick-party-hotkey]').onclick = () =>
@@ -253,10 +405,76 @@ export function openPartyAssemblyDialog(partyId) {
     void savePartyHotkey('');
   };
 
+  // Группы ников: читаем из DOM, сохраняем глобально в настройках макросов.
+  const readGroups = () =>
+    normalizeNickGroups(
+      [...ov.body.querySelectorAll('[data-group-row]')].map((row, index) => ({
+        id: row.dataset.groupId || `group-${Date.now()}-${index}`,
+        name: row.querySelector('[data-group-name]')?.value || '',
+        enabled: row.querySelector('[data-group-enabled]')?.checked !== false,
+        nicks: String(row.querySelector('[data-group-nicks]')?.value || '')
+          .split(/[\n,;]+/)
+          .map(nick => nick.trim())
+          .filter(Boolean)
+      }))
+    );
+  const renderGroups = groups => {
+    if (!groupsBox) return;
+    groupsBox.innerHTML = groupsHtml(groups, []);
+  };
+  const saveGroups = async () => {
+    const groups = readGroups();
+    const previous = state.settings.gameMacros;
+    state.settings.gameMacros = normalizeGameMacros({ ...config(), nickGroups: groups });
+    try {
+      await persist();
+    } catch (error) {
+      state.settings.gameMacros = previous;
+      throw error;
+    }
+    renderGroups(state.settings.gameMacros.nickGroups);
+    if (groupsStatus)
+      groupsStatus.textContent = groups.length
+        ? `Сохранено групп: ${groups.length}, ников: ${groups.reduce((sum, group) => sum + group.nicks.length, 0)}.`
+        : 'Группы ников удалены.';
+    syncRunAvailability();
+    return groups;
+  };
+  if (groupsBox) {
+    groupsBox.addEventListener('click', event => {
+      const remove = event.target.closest('[data-group-remove]');
+      if (!remove) return;
+      remove.closest('[data-group-row]')?.remove();
+      syncRunAvailability();
+    });
+    groupsBox.addEventListener('input', () => syncRunAvailability());
+    groupsBox.addEventListener('change', () => syncRunAvailability());
+  }
+  const addGroupBtn = q('[data-group-add]');
+  if (addGroupBtn)
+    addGroupBtn.onclick = () => {
+      if (!groupsBox) return;
+      const holder = document.createElement('div');
+      holder.innerHTML = groupsHtml([{ id: '', name: '', enabled: true, nicks: [] }], []);
+      groupsBox.append(holder.firstElementChild);
+      groupsBox.querySelector('[data-group-row]:last-child [data-group-name]')?.focus();
+      syncRunAvailability();
+    };
+  const saveGroupsBtn = q('[data-groups-save]');
+  if (saveGroupsBtn)
+    saveGroupsBtn.onclick = () => {
+      void saveGroups()
+        .then(() => {
+          status.textContent = 'Группы ников сохранены.';
+        })
+        .catch(error => {
+          status.textContent = error?.message || 'Не удалось сохранить группы ников.';
+        });
+    };
+
   const readPoints = () =>
     Object.fromEntries(ROLES.map(role => [role.id, String(q(`[data-role="${role.id}"]`)?.value || '')]));
   const checkBtn = ov.foot.querySelector('[data-check]');
-  const preflight = q('[data-preflight]');
   const historyBox = q('[data-party-history]');
   const renderHistory = () => {
     if (!historyBox) return;
@@ -268,7 +486,9 @@ export function openPartyAssemblyDialog(partyId) {
               `<li><b>${entry.ok ? 'готово' : 'ошибка'}</b> · ${escapeHtml(
                 new Date(entry.at).toLocaleString('ru-RU')
               )} · ${escapeHtml(entry.partyName || '')}: приглашено ${Number(entry.invited) || 0}${
-                entry.skipped?.length ? `, пропущены ${escapeHtml(entry.skipped.join(', '))}` : ''
+                Number(entry.autoAccepted) ? `, автоприняли ${Number(entry.autoAccepted)}` : ''
+              }${
+                entry.skipped?.length ? `, без автоподтверждения ${escapeHtml(entry.skipped.join(', '))}` : ''
               }${entry.step ? ` · шаг: ${escapeHtml(entry.step)}` : ''}${entry.error ? ` · ${escapeHtml(entry.error)}` : ''}</li>`
           )
           .join('')}</ul>`
@@ -282,8 +502,8 @@ export function openPartyAssemblyDialog(partyId) {
     rows.push(`Окно ПЛ: <b>${info.leader ? escapeHtml(info.leader.nick) : 'не найдено'}</b>.`);
     rows.push(
       info.others.length
-        ? `Участники: <b>${info.others.length}</b> — ${info.others.map(member => escapeHtml(member.nick)).join(', ')}.`
-        : 'Участников с доступными окнами нет.'
+        ? `Участники с окнами: <b>${info.others.length}</b> — ${info.others.map(member => escapeHtml(member.nick)).join(', ')}.`
+        : 'Участников с доступными окнами нет — приглашения уйдут без автоподтверждения.'
     );
     if (info.skipped.length) {
       rows.push(
@@ -308,7 +528,7 @@ export function openPartyAssemblyDialog(partyId) {
       rows.push('<span class="pa-preflight-ok">Проверка пройдена: можно собирать пати.</span>');
     }
     preflight.innerHTML = `<ul>${rows.map(row => `<li>${row}</li>`).join('')}</ul>`;
-    runBtn.disabled = info.blocking.length > 0 || running;
+    syncRunAvailability();
   };
   // Любая смена точки делает старую проверку недействительной: она относилась к другому
   // набору координат. Возвращаем кнопку «Собрать» в исходное состояние, чтобы нельзя было
@@ -316,8 +536,7 @@ export function openPartyAssemblyDialog(partyId) {
   ov.body.addEventListener('change', event => {
     if (!(event.target instanceof Element) || !event.target.closest('[data-role]')) return;
     if (preflight) preflight.hidden = true;
-    const chosen = readPoints();
-    runBtn.disabled = running || !leader || !others.length || ROLES.some(role => !chosen[role.id]);
+    syncRunAvailability();
   });
   checkBtn.onclick = async () => {
     if (running || checkBtn.disabled) return;
@@ -325,7 +544,12 @@ export function openPartyAssemblyDialog(partyId) {
     if (preflight) preflight.hidden = true;
     status.textContent = 'Проверяем окна и точки…';
     try {
-      const info = await inspectPartyAssembly(party.id, { points: readPoints() });
+      const chosen = readPoints();
+      const leaderCharId = selectedLeaderId();
+      const info = await inspectPartyAssembly(party.id, {
+        points: chosen,
+        ...(leaderCharId ? { leaderCharId } : {})
+      });
       renderPreflight(info);
       status.textContent = info.blocking.length ? 'Проверка нашла блокирующие причины.' : 'Проверка пройдена.';
     } catch (error) {
@@ -345,7 +569,7 @@ export function openPartyAssemblyDialog(partyId) {
     retryBox.hidden = !retryIds.length || running;
     if (retryNote)
       retryNote.textContent = retryIds.length
-        ? `Пропущено ${retryIds.length}: можно запустить их окна и попробовать снова.`
+        ? `Без автоподтверждения ${retryIds.length}: можно запустить их окна и пригласить снова.`
         : '';
   };
 
@@ -353,10 +577,22 @@ export function openPartyAssemblyDialog(partyId) {
     if (running) return;
     let runSkipped = [];
     try {
-      if (!q('[data-consent]').checked) throw new Error('Подтвердите разрешение на клики и ввод текста.');
       const chosen = readPoints();
-      const missing = ROLES.filter(role => !chosen[role.id]);
-      if (missing.length) throw new Error(`Не выбраны точки: ${missing.map(role => role.label).join(', ')}.`);
+      const leaderCharId = selectedLeaderId();
+      if (!leaderCharId) throw new Error('Не выбрано ведущее окно: назначьте ПЛ или запустите игру.');
+      if (!leaderWindowAvailable())
+        throw new Error('Ведущее окно не запущено. Запустите игру или выберите запущенное окно в списке.');
+      const runningNow = new Set(knownRunningCharacters().map(row => row.charId));
+      const hasOwnTargets = others.some(item => runningNow.has(String(item.id)) && String(item.id) !== leaderCharId);
+      const neededRoles = [...LEADER_ROLES, ...(hasOwnTargets ? MEMBER_ROLES : [])];
+      const missingRoles = neededRoles.filter(role => !chosen[role]);
+      if (missingRoles.length)
+        throw new Error(
+          `Не выбраны точки: ${missingRoles.map(role => ROLES.find(item => item.id === role)?.label || role).join(', ')}.`
+        );
+      // Несохранённые правки групп применяем перед запуском, чтобы приглашённые ники
+      // совпадали с тем, что видно в окне.
+      await saveGroups();
       const delayMs = Number(q('[data-delay]').value) || 1200;
       const background = q('[data-background]').value === '1';
       const reopenParty = q('[data-reopen]').checked;
@@ -365,30 +601,33 @@ export function openPartyAssemblyDialog(partyId) {
       stopBtn.disabled = false;
       if (retryBox) retryBox.hidden = true;
       if (preflight) preflight.hidden = true;
-      ov.body.querySelectorAll('select,input').forEach(el => (el.disabled = true));
+      ov.body.querySelectorAll('select,input,button').forEach(el => {
+        if (el !== stopBtn) el.disabled = true;
+      });
       status.textContent = background
         ? 'Сборка идёт. Клики у получателей отправляются в фоне; окно ПЛ остаётся активным.'
-        : 'Сборка идёт. Не трогайте мышь и клавиатуру; окна будут переключаться.';
+        : 'Сборка идёт. Не трогайте мышь и клавиатуру; окна будут переключаться. Остановить можно здесь или в оверлее.';
       const result = await runPartyAssembly(party.id, {
         points: chosen,
         delayMs,
         background,
         reopenParty,
+        leaderCharId,
         ...(onlyCharIds?.length ? { onlyCharIds } : {})
       });
       runSkipped = result?.skipped || [];
-      status.textContent = `Готово: приглашено ${result?.invited ?? others.length} за ${(
-        (result?.elapsedMs ?? 0) / 1000
-      ).toFixed(1)} с.${
-        runSkipped.length ? ` Пропущены: ${runSkipped.map(item => item.nick).join(', ')}.` : ''
+      status.textContent = `Готово: приглашено ${result?.invited ?? 0}${
+        result?.autoAccepted ? `, автоприняли ${result.autoAccepted}` : ''
+      } за ${((result?.elapsedMs ?? 0) / 1000).toFixed(1)} с.${
+        runSkipped.length ? ` Без автоподтверждения: ${runSkipped.map(item => item.nick).join(', ')}.` : ''
       } Проверьте состав в игре.`;
     } catch (error) {
       status.textContent = error?.message || String(error);
     } finally {
       running = false;
-      runBtn.disabled = false;
       stopBtn.disabled = true;
-      ov.body.querySelectorAll('select,input').forEach(el => (el.disabled = false));
+      ov.body.querySelectorAll('select,input,button').forEach(el => (el.disabled = false));
+      syncRunAvailability();
       setRetry(runSkipped);
       renderHistory();
     }
@@ -398,4 +637,8 @@ export function openPartyAssemblyDialog(partyId) {
     retryBtn.onclick = () => {
       if (retryIds.length) void startRun([...retryIds]);
     };
+  syncRunAvailability();
+  if (options.focus === 'points') {
+    setTimeout(() => q('.pa-points')?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 0);
+  }
 }

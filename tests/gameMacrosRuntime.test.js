@@ -1983,3 +1983,94 @@ describe('проверка сборки пати', () => {
     expect(touchedPids.has(20)).toBe(false);
   });
 });
+
+describe('сборка всей пати и сохранённые группы ников', () => {
+  const points = [
+    { id: 'p1', name: 'Пати: кнопка открытия', uiScale: 'Ручная', x: 10, y: 10, width: 1920, height: 1080, dpi: 96 },
+    { id: 'p2', name: 'Пати: поле ника', uiScale: 'Ручная', x: 20, y: 20, width: 1920, height: 1080, dpi: 96 },
+    {
+      id: 'p3',
+      name: 'Пати: отправить приглашение',
+      uiScale: 'Ручная',
+      x: 30,
+      y: 30,
+      width: 1920,
+      height: 1080,
+      dpi: 96
+    },
+    { id: 'p4', name: 'Пати: иконка !', uiScale: 'Ручная', x: 40, y: 40, width: 1920, height: 1080, dpi: 96 },
+    { id: 'p5', name: 'Пати: кнопка Да', uiScale: 'Ручная', x: 50, y: 50, width: 1920, height: 1080, dpi: 96 }
+  ];
+  const pointIds = { party: 'p1', nick: 'p2', invite: 'p3', notify: 'p4', accept: 'p5' };
+
+  it('регистрирует отдельную горячую клавишу у каждой пати', async () => {
+    state.parties = [{ id: 'p', name: 'Пати' }];
+    state.settings.gameMacros.enabled = true;
+    state.settings.gameMacros.partyHotkeys = { p: 'CTRL+SHIFT+F9' };
+    await runtime.configure();
+    const bindings = invoke.mock.calls
+      .filter(([command]) => command === 'game_macro_bindings')
+      .map(([, args]) => args.bindings)
+      .find(list => list.some(item => item.id === 'party-assembly:p'));
+    expect(bindings).toContainEqual({ id: 'party-assembly:p', chord: 'CTRL+SHIFT+F9' });
+  });
+
+  it('приглашает сохранённые ники только приглашением, своих с окном — с подтверждением', async () => {
+    state.parties = [{ id: 'p', name: 'Пати' }];
+    state.characters = [
+      { id: 'a', nick: 'Alpha', class: 'Жрец', partyIds: ['p'] },
+      { id: 'b', nick: 'Beta', class: 'Воин', partyIds: ['p'] }
+    ];
+    state.settings.gameMacros.leaders = { p: 'a' };
+    state.settings.gameMacros.points = points;
+    state.settings.gameMacros.nickGroups = [
+      { id: 'g1', name: 'Друзья', enabled: true, nicks: ['Чужой', 'Alpha', 'Beta'] },
+      { id: 'g2', name: 'Выключена', enabled: false, nicks: ['НеЗвать'] }
+    ];
+    const beta = { ...client, pid: 20, hwnd: 200, startedAt: 2000, title: 'Beta — Воин' };
+    invoke.mockImplementation(async (command, args) => {
+      if (command === 'launcher_running_details') return [client, beta];
+      if (command === 'game_macro_action' && args.action === 'client-info')
+        return { width: 1920, height: 1080, dpi: 96 };
+      return null;
+    });
+    const result = await runtime.runPartyAssembly('p', { points: pointIds, delayMs: 300 });
+    expect(result.invited).toBe(2);
+    expect(result.autoAccepted).toBe(1);
+    expect(result.inviteOnly).toEqual(['Чужой']);
+    const texts = invoke.mock.calls
+      .filter(([command, args]) => command === 'game_macro_action' && args.action === 'text')
+      .map(([, args]) => args.text);
+    expect(texts).toEqual(['Beta', 'Чужой']);
+    const betaClicks = invoke.mock.calls.filter(
+      ([command, args]) => command === 'game_macro_action' && args?.target?.pid === 20 && args.action === 'click'
+    );
+    expect(betaClicks).toHaveLength(2);
+  });
+
+  it('своего участника без окна приглашает, но не пытается подтверждать', async () => {
+    state.parties = [{ id: 'p', name: 'Пати' }];
+    state.characters = [
+      { id: 'a', nick: 'Alpha', class: 'Жрец', partyIds: ['p'] },
+      { id: 'b', nick: 'Beta', class: 'Воин', partyIds: ['p'] }
+    ];
+    state.settings.gameMacros.leaders = { p: 'a' };
+    state.settings.gameMacros.points = points;
+    invoke.mockImplementation(async (command, args) => {
+      if (command === 'launcher_running_details') return [client];
+      if (command === 'game_macro_action' && args.action === 'client-info')
+        return { width: 1920, height: 1080, dpi: 96 };
+      return null;
+    });
+    const result = await runtime.runPartyAssembly('p', { points: pointIds, delayMs: 300 });
+    expect(result.invited).toBe(1);
+    expect(result.autoAccepted).toBe(0);
+    expect(result.skipped).toHaveLength(1);
+    expect(result.skipped[0]).toMatchObject({ id: 'b', nick: 'Beta' });
+    expect(result.skipped[0].reason).toContain('только приглашение');
+    const texts = invoke.mock.calls
+      .filter(([command, args]) => command === 'game_macro_action' && args.action === 'text')
+      .map(([, args]) => args.text);
+    expect(texts).toEqual(['Beta']);
+  });
+});

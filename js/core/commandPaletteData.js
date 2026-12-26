@@ -282,7 +282,7 @@ export function buildCommands(state, deps = {}) {
       if (PARTY_ASSEMBLY_ENABLED && state?.settings?.gameMacros?.leaders?.[p.id]) {
         push({
           id: `party-assemble-${p.id}`,
-          title: `🧩 Собрать пати: ${p.name}`,
+          title: `🧩 Собрать всю пати: ${p.name}`,
           group: 'Пати',
           keywords: ['пригласить', 'сборка', 'макрос', 'группа'],
           run: () => deps.run?.('assemble-party', p.id)

@@ -161,6 +161,7 @@ function partyCardHtml(name, members) {
   // Сборка пати нужна, только когда функция включена, назначен ПЛ и есть кого приглашать.
   const partyLeaderId = state.settings.gameMacros?.leaders?.[party?.id] || '';
   const canAssemble = PARTY_ASSEMBLY_ENABLED && !!party && !!partyLeaderId && activeMembers.length > 1;
+  const partyHotkey = (party && state.settings.gameMacros?.partyHotkeys?.[party.id]) || '';
 
   return `
         <article class="party-card-modern pt-card ${isExpanded ? 'is-expanded' : ''} ${isDraggable ? '' : 'is-none'}" data-party-name="${escapeHtml(name)}" style="${style}">
@@ -168,7 +169,7 @@ function partyCardHtml(name, members) {
                 <span class="pt-badge-icon" aria-hidden="true">${isDraggable ? escapeHtml(partyInitials(name)) : '∅'}</span>
                 <div class="pt-title">
                     <h3 title="${escapeHtml(name)}">${escapeHtml(name)}${state.settings.gameMacros?.leaders?.[party?.id] && activeMembers.some(c => c.id === state.settings.gameMacros.leaders[party.id]) ? ' <span title="В пати назначен ПЛ для управления окнами">👑</span>' : ''}</h3>
-                    <span class="pt-sub">${countLabel}${activeMembers.length ? ` · онлайн ${stats.onlineCount}` : ''}</span>
+                    <span class="pt-sub">${countLabel}${activeMembers.length ? ` · онлайн ${stats.onlineCount}` : ''}${partyHotkey ? ` · <kbd title="Горячая клавиша сборки пати">⌨ ${escapeHtml(partyHotkey)}</kbd>` : ''}</span>
                 </div>
                 <div class="pt-coins" title="Монеты считаются по основной пати персонажей">${stats.totalCoins > 0 ? `${formatCoins(stats.totalCoins)} <svg class="ic" aria-hidden="true"><use href="#i-coin"/></svg>` : ''}</div>
                 <span class="toggle-arrow pt-arrow" aria-hidden="true"></span>

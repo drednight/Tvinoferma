@@ -1193,6 +1193,9 @@
         <button type="button" class="chip" id="pause-macros">
           <span>⏸</span> Пауза<span class="state">выкл</span>
         </button>
+        <button type="button" class="chip" id="stop-macros" disabled title="Остановить текущую команду или сборку пати">
+          <span>⏹</span> Остановить
+        </button>
         <div class="repeat-controls">
           <button type="button" class="chip reconnect" id="reconnect-input" disabled>
             <span>↻</span> Переподключить ввод<span class="state">клик</span>
@@ -1296,10 +1299,10 @@
                     type="button"
                     class="btn ghost"
                     id="party-assemble"
-                    title="Собрать пати по откалиброванным точкам"
+                    title="Собрать всю выбранную пати по сохранённым точкам"
                     hidden
                   >
-                    🧩 Собрать
+                    🧩 Собрать всю пати
                   </button>
                   <button type="button" class="btn ghost" id="party-refresh">Обновить окна</button>
                   <div class="close-wrap">

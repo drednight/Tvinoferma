@@ -21,6 +21,13 @@ import { listen, emitTo } from '@tauri-apps/api/event';
 import { state } from '../../core/state.js';
 import { recordPartyAssemblyRun } from './partyAssemblyLog.js';
 import { PARTY_ASSEMBLY_ENABLED } from './features.js';
+import {
+  buildAssemblyInvites,
+  enabledNickGroupNicks,
+  nickKey,
+  partyAssemblyPlan,
+  savedPartyPointIds
+} from './partyPlan.js';
 import { charactersInPartyOrdered } from '../parties/membership.js';
 import { selectMembersById } from '../launcher/launchSelection.js';
 import {
@@ -288,10 +295,15 @@ async function applyConfig() {
     void broadcast();
     return;
   }
+  const partyBindings = PARTY_ASSEMBLY_ENABLED
+    ? Object.entries(c.partyHotkeys || {})
+        .filter(([partyId, chord]) => chord && (state.parties || []).some(party => party.id === partyId))
+        .map(([partyId, chord]) => ({ id: `party-assembly:${partyId}`, chord }))
+    : [];
   const bindings = c.enabled
     ? [
         { id: 'stop', chord: 'CTRL+ALT+PAUSE' },
-        ...(PARTY_ASSEMBLY_ENABLED && c.partyHotkey ? [{ id: 'party-assembly', chord: c.partyHotkey }] : []),
+        ...partyBindings,
         ...c.commands.filter(row => row.hotkey && commandReady(c, row)).map(row => ({ id: row.id, chord: row.hotkey }))
       ]
     : [];
@@ -719,6 +731,31 @@ async function partyPointFor(row, point) {
 }
 
 /**
+ * Строка окна для выбранного ведущего персонажа (ПЛ или заменяющего окна).
+ * Повторяет проверки resolveTargets: одно распознанное окно, без проблем с правами.
+ */
+function partyLeaderRow(rows, char) {
+  const candidates = rows.filter(row => row.known && String(row.charId) === String(char.id));
+  const matches = candidates.filter(
+    row => row.startedAt && row.hwnd && (row.elevated === false || (row.elevated === true && row.selfElevated === true))
+  );
+  if (matches.length === 1 && candidates.length === 1) return { ...matches[0], nick: char.nick, charId: char.id };
+  if (candidates.some(row => row.elevated === true))
+    throw new Error(
+      `Окно «${char.nick}» запущено от администратора, а Твиноферма — без этих прав. Запустите саму Твиноферму от администратора через стандартный запрос Windows.`
+    );
+  if (candidates.length > 1)
+    throw new Error(
+      `Найдено несколько окон «${char.nick}». Закройте лишнее окно или исправьте его название через «Названия и значки».`
+    );
+  if (candidates.length)
+    throw new Error(
+      `Не удалось проверить процесс окна «${char.nick}» (права, время запуска или дескриптор окна). Перезапустите клиент обычным способом.`
+    );
+  throw new Error(`Окно ПЛ «${char.nick}» не запущено.`);
+}
+
+/**
  * Сборка пати по откалиброванным точкам.
  *
  * Это не команда из редактора: у неё разный сценарий для ПЛ и для каждого участника,
@@ -738,7 +775,7 @@ export async function inspectPartyAssembly(partyId, setup = {}) {
   const c = config();
   const party = state.parties.find(item => item.id === partyId);
   if (!party) throw new Error('Пати не найдена.');
-  const leaderId = c.leaders[partyId];
+  const leaderId = String(setup.leaderCharId || c.leaders[partyId] || '');
   if (!leaderId) throw new Error('В настройках этой пати назначьте ПЛ.');
 
   const roleNames = {
@@ -750,17 +787,20 @@ export async function inspectPartyAssembly(partyId, setup = {}) {
   };
   const chosen = {};
   const blocking = [];
+  const chosenIds = setup.points || savedPartyPointIds(c);
   for (const [role, label] of Object.entries(roleNames)) {
-    const point = c.points.find(item => item.id === String(setup.points?.[role] || ''));
+    const point = c.points.find(item => item.id === String(chosenIds?.[role] || ''));
     if (!validPoint(point)) blocking.push(`Не выбрана точка: ${label}.`);
     else chosen[role] = point;
   }
 
-  const selected = { ...c, partyId };
+  const selected = { ...c, partyId, leaders: { ...c.leaders, [partyId]: leaderId } };
   const snapshotRows = await listMacroWindows();
+  const leaderChar = (state.characters || []).find(char => String(char.id) === String(leaderId)) || null;
   let leader = null;
   try {
-    leader = (await windowTargets({ action: 'leader', target: 'leader' }, selected, snapshotRows))[0];
+    if (!leaderChar) throw new Error('Персонаж ПЛ не найден.');
+    leader = partyLeaderRow(snapshotRows, leaderChar);
   } catch (error) {
     blocking.push(`Окно ПЛ: ${macroErrorText(error)}`);
   }
@@ -787,7 +827,11 @@ export async function inspectPartyAssembly(partyId, setup = {}) {
       skipped.push({ nick: char.nick, reason: macroErrorText(error) });
     }
   }
-  if (!others.length) blocking.push('В пати нет участников с доступными окнами, кроме ПЛ.');
+  const externalNicks = buildAssemblyInvites(
+    partyAssemblyPlan(state, partyId, selected),
+    enabledNickGroupNicks(c)
+  ).external;
+  if (!others.length && !externalNicks.length) blocking.push('В пати нет участников с доступными окнами, кроме ПЛ.');
 
   const checks = [];
   if (leader) {
@@ -815,7 +859,96 @@ export async function inspectPartyAssembly(partyId, setup = {}) {
     }
   }
 
-  return { party, leader, leaderId, others, skipped, chosen, checks, blocking };
+  return { party, leader, leaderId, others, skipped, chosen, checks, blocking, externalNicks };
+}
+
+/** Роли, без которых сборка невозможна: ведущее окно и получатель приглашения. */
+const PARTY_LEADER_ROLES = { party: 'кнопка пати', nick: 'поле ника', invite: 'кнопка приглашения' };
+const PARTY_MEMBER_ROLES = { notify: 'иконка приглашения', accept: 'кнопка «Да»' };
+
+/**
+ * Запуск сборки пати по сохранённым настройкам — для горячей клавиши и оверлея.
+ * Если не хватает точек или окна ПЛ не запущено, открывает окно сборки с предупреждением
+ * и списком запущенных окон, чтобы можно было выбрать ведущее окно.
+ */
+export async function startPartyAssembly(partyId, options = {}) {
+  const fail = async (reason, extra = {}) => {
+    notice = reason;
+    log(reason, 'Собрать пати', true);
+    await broadcast();
+    return { ok: false, reason, ...extra };
+  };
+  if (!PARTY_ASSEMBLY_ENABLED) return { ok: false, reason: 'Сборка пати отключена.' };
+  if (busy || paused || mirroring || mirrorPending || mirrorKeys || mirrorMouse)
+    return fail('Завершите текущую команду, снимите паузу и выключите повтор.');
+  const c = config();
+  const party = (state.parties || []).find(item => item.id === partyId);
+  if (!party) return fail('Пати не найдена.');
+  const leaderId = String(options.leaderCharId || c.leaders[partyId] || '');
+  const openDialog = async (message, focus = 'windows') => {
+    log(message, 'Собрать пати', false);
+    notice = message;
+    await broadcast();
+    await revealMainWindow();
+    const { openPartyAssemblyDialog } = await import('./partyAssembly.js');
+    openPartyAssemblyDialog(partyId, { notice: message, focus });
+    return { ok: false, reason: message, needsDialog: true };
+  };
+  if (!leaderId)
+    return openDialog('В настройках этой пати назначьте ПЛ: без ведущего окна сборка невозможна.', 'leader');
+  if (!(state.characters || []).some(char => String(char.id) === String(leaderId)))
+    return openDialog('ПЛ не найден среди персонажей. Назначьте его заново в настройках пати.', 'leader');
+  const chosenIds = options.points || savedPartyPointIds(c);
+  const missingLeader = Object.entries(PARTY_LEADER_ROLES).filter(role => {
+    const point = c.points.find(item => item.id === String(chosenIds?.[role[0]] || ''));
+    return !validPoint(point);
+  });
+  if (missingLeader.length)
+    return openDialog(
+      `Не откалиброваны точки сборки: ${missingLeader.map(role => role[1]).join(', ')}. Задайте их в окне сборки.`,
+      'points'
+    );
+
+  let snapshotRows;
+  try {
+    snapshotRows = await listMacroWindows();
+  } catch (error) {
+    return fail(`Не удалось проверить окна игры: ${macroErrorText(error)}`);
+  }
+  const leaderRow = snapshotRows.find(row => row.known && String(row.charId) === String(leaderId));
+  if (
+    !leaderRow ||
+    !leaderRow.startedAt ||
+    !leaderRow.hwnd ||
+    !(leaderRow.elevated === false || (leaderRow.elevated === true && leaderRow.selfElevated === true))
+  ) {
+    const running = snapshotRows
+      .filter(row => row.known && row.startedAt && row.hwnd)
+      .map(row => ({ charId: String(row.charId), nick: row.nick || '', pid: row.pid }));
+    const reason =
+      leaderRow?.elevated === true
+        ? 'Окно ПЛ запущено от администратора, а Твиноферма — без этих прав.'
+        : `Окно ПЛ (${state.characters.find(char => char.id === leaderId)?.nick || 'не найден'}) не запущено.`;
+    const opened = await openDialog(`${reason} Запустите окно или выберите ведущее окно из запущенных.`, 'windows');
+    return { ...opened, reason, windows: running };
+  }
+
+  try {
+    const result = await runPartyAssembly(partyId, {
+      points: chosenIds,
+      ...(options.delayMs ? { delayMs: options.delayMs } : {}),
+      ...(options.background ? { background: true } : {}),
+      ...(options.reopenParty ? { reopenParty: true } : {}),
+      ...(options.leaderCharId ? { leaderCharId: options.leaderCharId } : {})
+    });
+    return { ok: true, ...result };
+  } catch (error) {
+    const reason = macroErrorText(error);
+    notice = reason;
+    log(reason, 'Собрать пати', false);
+    await broadcast();
+    return { ok: false, reason, error: reason };
+  }
 }
 
 export async function runPartyAssembly(partyId, setup = {}) {
@@ -824,67 +957,86 @@ export async function runPartyAssembly(partyId, setup = {}) {
   const c = config();
   const party = state.parties.find(p => p.id === partyId);
   if (!party) throw new Error('Пати не найдена.');
-  const leaderId = c.leaders[partyId];
+  const leaderId = String(setup.leaderCharId || c.leaders[partyId] || '');
   if (!leaderId) throw new Error('В настройках этой пати назначьте ПЛ.');
-  if (!partyMembers(state, partyId).some(char => char.id === leaderId))
-    throw new Error('ПЛ не входит в состав пати. Назначьте его заново в настройках пати.');
+  const leaderChar = (state.characters || []).find(char => String(char.id) === String(leaderId));
+  if (!leaderChar)
+    throw new Error(
+      'ПЛ не найден среди персонажей. Назначьте его заново в настройках пати или выберите запущенное окно.'
+    );
 
-  const roleNames = {
-    party: 'кнопка пати',
-    nick: 'поле ника',
-    invite: 'кнопка приглашения',
-    notify: 'иконка приглашения',
-    accept: 'кнопка «Да»'
-  };
-  const points = {};
-  for (const [role, label] of Object.entries(roleNames)) {
-    const id = String(setup.points?.[role] || '');
-    const point = c.points.find(p => p.id === id);
-    if (!validPoint(point)) throw new Error(`Не выбрана точка: ${label}.`);
-    points[role] = point;
-  }
-  const delayMs = Math.max(300, Math.min(5000, Math.round(Number(setup.delayMs) || 1200)));
-  const memberClick = setup.background ? 'click-background' : 'click';
-
-  const selected = { ...c, partyId };
-  const snapshotRows = await listMacroWindows();
-  const leader = (await windowTargets({ action: 'leader', target: 'leader' }, selected, snapshotRows))[0];
-  if (!leader) throw new Error('Окно ПЛ не распознано.');
+  const selected = { ...c, partyId, leaders: { ...c.leaders, [partyId]: leaderId } };
+  const plan = partyAssemblyPlan(state, partyId, selected);
+  const invites = buildAssemblyInvites(plan, enabledNickGroupNicks(c));
   const excluded = new Set(c.excludedCommandCharacters || []);
   const only = Array.isArray(setup.onlyCharIds) ? new Set(setup.onlyCharIds.map(String)) : null;
-  const others = [];
+  const snapshotRows = await listMacroWindows();
+  const leader = partyLeaderRow(snapshotRows, leaderChar);
+
+  // Свои персонажи с запущенным окном получают приглашение и автоматическое подтверждение.
+  // Свои без окна и внешние ники из сохранённых групп — только приглашение.
+  const ownInvites = invites.own.filter(item => !excluded.has(item.charId) && (!only || only.has(item.charId)));
+  const externalInvites = only ? [] : invites.external;
+  const ownWithWindow = [];
+  const inviteOnly = [];
   const skipped = [];
-  for (const char of partyMembers(state, partyId)) {
-    if (char.id === leader.charId || excluded.has(char.id)) continue;
-    if (only && !only.has(String(char.id))) continue;
+  for (const item of ownInvites) {
+    if (String(item.charId) === String(leaderId)) continue;
+    const char = state.characters.find(row => String(row.id) === item.charId);
+    if (!char) continue;
     try {
       const [row] = await windowTargets(
         { action: 'others', target: 'subset', charIds: [char.id] },
         selected,
         snapshotRows
       );
-      if (row) others.push(row);
-      else skipped.push({ id: char.id, nick: char.nick, reason: 'окно не найдено' });
+      if (row) ownWithWindow.push({ ...item, row });
+      else {
+        inviteOnly.push({ ...item, reason: 'окно не найдено' });
+        skipped.push({ id: char.id, nick: item.nick, reason: 'окно не найдено — только приглашение' });
+      }
     } catch (error) {
-      skipped.push({ id: char.id, nick: char.nick, reason: macroErrorText(error) });
+      const reason = macroErrorText(error);
+      inviteOnly.push({ ...item, reason });
+      skipped.push({ id: char.id, nick: item.nick, reason: `${reason} — только приглашение` });
     }
   }
-  if (!others.length) {
+  for (const item of externalInvites) {
+    if (nickKey(item.nick) === nickKey(leader.nick || '')) continue;
+    inviteOnly.push({ ...item, reason: 'сохранённая группа' });
+  }
+  if (!ownWithWindow.length && !inviteOnly.length) {
     const why = skipped.length ? ` Пропущены: ${skipped.map(item => item.nick).join(', ')}.` : '';
     throw new Error(
       only
         ? `У пропущенных участников всё ещё нет доступных окон.${why}`
-        : `В пати нет участников с доступными окнами, кроме ПЛ.${why}`
+        : `В пати нет участников для приглашения.${why}`
     );
   }
+
+  const points = {};
+  const pointIds = setup.points || savedPartyPointIds(c);
+  const roleNames = { ...PARTY_LEADER_ROLES, ...(ownWithWindow.length ? PARTY_MEMBER_ROLES : {}) };
+  for (const [role, label] of Object.entries(roleNames)) {
+    const point = c.points.find(p => p.id === String(pointIds?.[role] || ''));
+    if (!validPoint(point)) throw new Error(`Не выбрана точка: ${label}.`);
+    points[role] = point;
+  }
+  const delayMs = Math.max(300, Math.min(5000, Math.round(Number(setup.delayMs) || 1200)));
+  const memberClick = setup.background ? 'click-background' : 'click';
+  const progress = text => {
+    notice = text;
+    void broadcast();
+  };
 
   const stopRevisionBefore = stopRevision;
   const startedAt = performance.now();
   let invited = 0;
+  let autoAccepted = 0;
   let currentStep = 'подготовка окон';
   busy = true;
   cancelled = false;
-  notice = '';
+  notice = `Сборка пати «${party.name}»…`;
   activeCommandName = 'Собрать пати';
   executionState = 'running';
   startExecutionTrace({ id: 'party-assembly', name: 'Собрать пати', action: 'party-assembly' }, c);
@@ -904,19 +1056,21 @@ export async function runPartyAssembly(partyId, setup = {}) {
       throw new Error('Ctrl+Alt+Pause занята: аварийная остановка не зарегистрирована. Ввод не отправлен.');
     registered = false;
     suspended = true;
-    log(`Сборка пати «${party.name}»: ПЛ ${leader.nick || leader.pid}, участников ${others.length}.`);
+    log(
+      `Сборка пати «${party.name}»: ПЛ ${leader.nick || leader.pid}, с окном ${ownWithWindow.length}, только приглашение ${inviteOnly.length}.`
+    );
     if (skipped.length)
-      log(`Пропущены без доступного окна: ${skipped.map(item => `${item.nick} (${item.reason})`).join(', ')}.`);
+      log(`Без автоподтверждения: ${skipped.map(item => `${item.nick} (${item.reason})`).join(', ')}.`);
     const leaderPoints = {
       party: await partyPointFor(leader, points.party),
       nick: await partyPointFor(leader, points.nick),
       invite: await partyPointFor(leader, points.invite)
     };
     const memberPoints = new Map();
-    for (const member of others) {
-      memberPoints.set(member.pid, {
-        notify: await partyPointFor(member, points.notify),
-        accept: await partyPointFor(member, points.accept)
+    for (const item of ownWithWindow) {
+      memberPoints.set(item.row.pid, {
+        notify: await partyPointFor(item.row, points.notify),
+        accept: await partyPointFor(item.row, points.accept)
       });
     }
 
@@ -924,10 +1078,7 @@ export async function runPartyAssembly(partyId, setup = {}) {
     await act(leader, 'click', { point: leaderPoints.party });
     await wait(delayMs);
 
-    for (const member of others) {
-      await checkpoint();
-      currentStep = `приглашение ${member.nick || member.pid}`;
-      log(`Приглашение: ${member.nick || member.pid}.`);
+    const inviteNick = async nick => {
       await act(leader, 'focus');
       // Некоторые клиенты закрывают окно пати при потере фокуса. Тогда перед каждым
       // приглашением его нужно открыть заново; если окно остаётся — этот режим не включают.
@@ -937,10 +1088,21 @@ export async function runPartyAssembly(partyId, setup = {}) {
       }
       await act(leader, 'click', { point: leaderPoints.nick });
       await act(leader, 'key', { key: 'CTRL+A' });
-      await act(leader, 'text', { text: String(member.nick || '') });
+      await act(leader, 'text', { text: String(nick || '') });
       await wait(delayMs);
       await act(leader, 'click', { point: leaderPoints.invite });
       await wait(delayMs);
+    };
+
+    for (const item of ownWithWindow) {
+      const member = item.row;
+      await checkpoint();
+      currentStep = `приглашение ${member.nick || member.pid}`;
+      progress(
+        `Сборка пати: приглашение ${member.nick || member.pid} (${invited + 1}/${ownWithWindow.length + inviteOnly.length})…`
+      );
+      log(`Приглашение: ${member.nick || member.pid}.`);
+      await inviteNick(member.nick);
 
       const target = memberPoints.get(member.pid);
       currentStep = `открытие приглашения у ${member.nick || member.pid}`;
@@ -954,24 +1116,34 @@ export async function runPartyAssembly(partyId, setup = {}) {
       await act(member, memberClick, { point: target.accept });
       await wait(delayMs);
       invited += 1;
+      autoAccepted += 1;
+    }
+    for (const item of inviteOnly) {
+      await checkpoint();
+      currentStep = `приглашение ${item.nick}`;
+      progress(`Сборка пати: приглашение ${item.nick} (${invited + 1}/${ownWithWindow.length + inviteOnly.length})…`);
+      log(`Приглашение без автоподтверждения: ${item.nick} (${item.reason}).`);
+      await inviteNick(item.nick);
+      invited += 1;
     }
     await checkpoint();
     await act(leader, 'focus').catch(() => {});
     const elapsedMs = Math.round(performance.now() - startedAt);
     executionState = 'finished';
-    notice = `Пати «${party.name}»: приглашено ${invited} за ${(elapsedMs / 1000).toFixed(1)} с.${
-      skipped.length ? ` Пропущены: ${skipped.map(item => item.nick).join(', ')}.` : ''
-    }`;
+    notice = `Пати «${party.name}»: приглашено ${invited} (автоприняли ${autoAccepted}) за ${(elapsedMs / 1000).toFixed(1)} с.${
+      skipped.length ? ` Без автоподтверждения: ${skipped.map(item => item.nick).join(', ')}.` : ''
+    } Проверьте состав в игре.`;
     recordPartyAssemblyRun({
       ok: true,
       partyId,
       partyName: party.name,
       leader: leader.nick || String(leader.pid),
       invited,
+      autoAccepted,
       skipped: skipped.map(item => item.nick),
       elapsedMs
     });
-    return { invited, skipped, elapsedMs };
+    return { invited, autoAccepted, skipped, inviteOnly: inviteOnly.map(item => item.nick), elapsedMs };
   } catch (error) {
     const stopped = cancelled || stopRevision !== stopRevisionBefore;
     executionState = stopped ? 'stopped' : 'failed';
@@ -984,9 +1156,10 @@ export async function runPartyAssembly(partyId, setup = {}) {
       partyName: party.name,
       leader: leader?.nick || '',
       invited,
+      autoAccepted,
       skipped: skipped.map(item => item.nick),
       step: currentStep,
-      error: macroErrorText(error)
+      error: stopped ? 'остановлено пользователем' : macroErrorText(error)
     });
     // eslint-disable-next-line preserve-caught-error
     throw new Error(notice);
@@ -1965,17 +2138,13 @@ export async function initGameMacros() {
   await listen('game-macro-hotkey', event => {
     const id = String(event.payload);
     if (id === 'stop') stop();
-    else if (id === 'party-assembly' && PARTY_ASSEMBLY_ENABLED) {
-      const partyId = config().partyHotkeyPartyId || config().partyId;
+    else if (id.startsWith('party-assembly:') && PARTY_ASSEMBLY_ENABLED) {
+      const partyId = id.slice('party-assembly:'.length);
       if (!partyId) {
         log('Горячая клавиша сборки пати: сначала выберите пати в настройках макросов.');
         return;
       }
-      void revealMainWindow().then(() =>
-        import('./partyAssembly.js')
-          .then(module => module.openPartyAssemblyDialog(partyId))
-          .catch(() => log('Не удалось открыть сборку пати.'))
-      );
+      void startPartyAssembly(partyId, { source: 'hotkey' });
     } else if (config().enabled && registered) void run(id, true);
   });
   await listen('game-overlay-preferences', async event => {
@@ -2001,6 +2170,10 @@ export async function initGameMacros() {
     void setHotkeysEnabled(event.payload?.enabled).catch(() => log('Не удалось изменить сочетания клавиш из оверлея.'));
   });
   await listen('game-overlay-pause', () => togglePause());
+  await listen('game-overlay-stop', () => {
+    stop();
+    log('Остановка запрошена из оверлея.', 'Собрать пати', true);
+  });
   await listen('game-overlay-reconnect', () => {
     void reconnectInput().catch(error => log(macroErrorText(error)));
   });
@@ -2865,9 +3038,13 @@ export async function overlayPartyAction(request) {
       await broadcast();
       return;
     }
-    await revealMainWindow();
-    const { openPartyAssemblyDialog } = await import('./partyAssembly.js');
-    openPartyAssemblyDialog(partyId);
+    overlayWindowNotice = 'Сборка пати запущена…';
+    await broadcast();
+    const result = await startPartyAssembly(partyId, { source: 'overlay' });
+    overlayWindowNotice = result.ok
+      ? `Сборка завершена: приглашено ${result.invited ?? 0}.`
+      : result.reason || 'Сборка не выполнена.';
+    await broadcast();
     return;
   }
   if (!['party-refresh', 'party-launch', 'party-close-all', 'party-redecorate'].includes(request?.action)) return;

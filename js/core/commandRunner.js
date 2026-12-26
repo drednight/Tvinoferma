@@ -125,8 +125,9 @@ export function createCommandRunner({ switchTab }) {
             toast('Пати не найдена', 'error');
             return;
           }
-          const { openPartyAssemblyDialog } = await import('../modules/gameMacros/partyAssembly.js');
-          openPartyAssemblyDialog(party.id);
+          const { startPartyAssembly } = await import('../modules/gameMacros/runtime.js');
+          const result = await startPartyAssembly(party.id, { source: 'command' });
+          if (!result.ok && !result.needsDialog) toast(result.reason || 'Сборка не выполнена', 'warning');
           return;
         }
         case 'close-party': {

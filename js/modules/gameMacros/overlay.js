@@ -69,6 +69,14 @@ async function init() {
     emitTo('main', 'game-overlay-pause').catch(() => {
       document.getElementById('status').textContent = 'Не удалось изменить паузу.';
     });
+  const stopButton = document.getElementById('stop-macros');
+  if (stopButton)
+    stopButton.onclick = () => {
+      stopButton.disabled = true;
+      emitTo('main', 'game-overlay-stop').catch(() => {
+        document.getElementById('status').textContent = 'Не удалось отправить остановку.';
+      });
+    };
   const reconnectButton = document.getElementById('reconnect-input');
   reconnectButton.onclick = async () => {
     reconnectButton.disabled = true;
@@ -194,6 +202,7 @@ async function init() {
       name: 'паузу',
       enabled: !!data.paused
     });
+    if (stopButton) stopButton.disabled = !data.busy;
     reconnectButton.disabled = !!data.busy || !!data.mirrorPending;
     updateRepeatButton(keyboardToggle, 'keyboard', data);
     keyboardToggle.disabled = keyboardDisabled();
@@ -671,6 +680,10 @@ async function init() {
       closeInlinePicker();
       void sendOverlayPartyLaunch(partyId, memberIds);
     };
+  const setAssembleDisabled = disabled => {
+    const button = document.getElementById('party-assemble');
+    if (button) button.disabled = disabled;
+  };
   const partyRequest = async (action, options = {}) => {
     if (partyBusy) return;
     partyBusy = true;
@@ -678,6 +691,7 @@ async function init() {
     if (partyPick) partyPick.disabled = true;
     document.getElementById('party-refresh').disabled = true;
     document.getElementById('party-close-all').disabled = true;
+    setAssembleDisabled(true);
     try {
       await invoke('game_macro_navigate', {
         action,
@@ -691,6 +705,7 @@ async function init() {
       document.getElementById('party-close-all').disabled = false;
       document.getElementById('party-launch').disabled = !document.getElementById('party-select').value;
       if (partyPick) partyPick.disabled = !partyPickAvailable();
+      setAssembleDisabled(!document.getElementById('party-select').value);
     } finally {
       partyBusy = false;
     }
@@ -699,6 +714,7 @@ async function init() {
     const selectedId = document.getElementById('party-select').value;
     document.getElementById('party-launch').disabled = partyBusy || !selectedId;
     if (partyPick) partyPick.disabled = partyBusy || !partyPickAvailable();
+    setAssembleDisabled(partyBusy || !selectedId);
   };
   document.getElementById('party-select').onchange = () => {
     closeInlinePicker();
