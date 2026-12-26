@@ -37,6 +37,7 @@ const LOCAL = [
   'lastLoginCheck',
   'lastLoginReason',
   'statsSets',
+  'wardenStatsDay',
   'skyExp',
   'skyDailyExp'
 ];

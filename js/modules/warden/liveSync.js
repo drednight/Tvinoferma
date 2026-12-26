@@ -7,8 +7,9 @@
 
 import { state } from '../../core/state.js';
 import { persist } from '../../core/storage.js';
+import { mskDate } from '../../core/msk.js';
 import { launchedOwners, rememberLaunched, renameLaunchedCharacter } from '../launcher/launchedWindows.js';
-import { rememberStatsBefore } from '../characters/statsHistory.js';
+import { hasStatsSnapshotOnDay, meaningfulStatsChange, rememberStatsBefore } from '../characters/statsHistory.js';
 import { skyFromRealmLevel } from '../characters/skyProgress.js';
 import { wardenEnabled, wardenSyncOptions } from './state.js';
 import * as warden from './client.js';
@@ -68,6 +69,11 @@ const validGameNick = value => {
 let sessionOwners = {};
 let cachedSummary = null;
 const summaryListeners = new Set();
+// Предложения сменить ник: Warden не переименовывает карточку сам, если включена
+// смена ника. Выбор делает пользователь на странице Warden (одна запись на карточку).
+const pendingNickChoices = new Map();
+// Отказ запоминаем для пары «ник карточки → ник из игры», чтобы не спрашивать снова.
+const declinedNickChoices = new Map();
 let pollTimer = null;
 let polling = false;
 let wasRunning = false;
@@ -142,6 +148,80 @@ async function rerenderCharacters() {
   }
 }
 
+/** Текущие предложения Warden по нику (копии, чтобы интерфейс не менял внутреннюю карту). */
+export function wardenNickChoices() {
+  const alive = new Map(
+    allCharacters()
+      .filter(Boolean)
+      .map(c => [String(c.id), c])
+  );
+  for (const [id, choice] of pendingNickChoices) {
+    const character = alive.get(id);
+    if (!character || character.nick !== choice.oldNick) pendingNickChoices.delete(id);
+  }
+  return [...pendingNickChoices.values()].map(choice => ({ ...choice }));
+}
+
+/** Сбросить предложения и отказы Warden по нику (например, при выключении опции). */
+export function clearWardenNickChoices() {
+  pendingNickChoices.clear();
+  declinedNickChoices.clear();
+}
+
+/**
+ * Применить выбор пользователя по предложенному нику.
+ * @param {string} characterId id карточки, для которой показано предложение
+ * @param {boolean} accept true — поменять ник, false — оставить как есть
+ */
+export async function resolveWardenNickChoice(characterId, accept) {
+  const id = String(characterId || '');
+  const choice = pendingNickChoices.get(id);
+  if (!choice) return { changed: false, error: 'missing' };
+  const character = allCharacters().find(c => c && String(c.id) === id);
+  if (!character || character.nick !== choice.oldNick) {
+    pendingNickChoices.delete(id);
+    return { changed: false, error: 'stale' };
+  }
+  if (!accept) {
+    pendingNickChoices.delete(id);
+    declinedNickChoices.set(id, `${choice.oldNick}\u0000${choice.nextNick}`);
+    return { changed: false, declined: true };
+  }
+  if (!validGameNick(choice.nextNick)) {
+    pendingNickChoices.delete(id);
+    return { changed: false, error: 'invalid_nick' };
+  }
+  const oldId = String(character.id);
+  character.nick = choice.nextNick;
+  character.updatedAt = new Date().toISOString();
+  let renameResult = { changed: false };
+  try {
+    const { syncIdWithNick } = await import('../characters/identity.js');
+    renameResult = await syncIdWithNick(character);
+    if (renameResult.error) console.warn('[WARDEN] nick sync:', renameResult.error);
+  } catch (error) {
+    console.warn('[WARDEN] nick sync failed:', error);
+  }
+  if (renameResult.changed) {
+    renameLaunchedCharacter(oldId, character.id);
+    if (choice.pid && !launchedOwners()[String(choice.pid)]) rememberLaunched(choice.pid, character.id);
+    for (const [pid, charId] of Object.entries(sessionOwners)) {
+      if (charId === oldId) sessionOwners[pid] = character.id;
+    }
+  }
+  pendingNickChoices.delete(id);
+  pendingNickChoices.delete(String(character.id));
+  declinedNickChoices.delete(oldId);
+  declinedNickChoices.delete(String(character.id));
+  try {
+    await persist();
+    await rerenderCharacters();
+  } catch (error) {
+    console.warn('[WARDEN] save nick update failed:', error);
+  }
+  return { changed: true, id: character.id, nick: character.nick, renamedId: renameResult.changed === true };
+}
+
 async function applyWardenSummaryInner(summary, options = {}) {
   if (!options.force && !wardenEnabled()) return { changed: false, renamed: 0 };
   mergeOwners();
@@ -154,8 +234,9 @@ async function applyWardenSummaryInner(summary, options = {}) {
 
   const matched = matchWardenCharacters(summary);
   const now = new Date().toISOString();
+  const today = mskDate(now);
   let changed = false;
-  const renames = [];
+  if (!syncNick) pendingNickChoices.clear();
 
   for (const row of matched) {
     const character = row.appCharacter;
@@ -179,9 +260,14 @@ async function applyWardenSummaryInner(summary, options = {}) {
     }
     if (syncStats && row.stats && typeof row.stats === 'object') {
       const { previous, next, changed: statsChanged } = mergeStatValues(character.stats, row.stats);
-      if (statsChanged) {
+      // Записанные Warden характеристики меняются не чаще одного раза в московские сутки.
+      // Дневной вариант сравнения добавляется только при заметном изменении и не дублируется.
+      if (statsChanged && character.wardenStatsDay !== today) {
         character.stats = next;
-        rememberStatsBefore(character, previous, now);
+        character.wardenStatsDay = today;
+        if (meaningfulStatsChange(previous, next) && !hasStatsSnapshotOnDay(character, today)) {
+          rememberStatsBefore(character, previous, now);
+        }
         character.updatedAt = now;
         changed = true;
       }
@@ -251,34 +337,36 @@ async function applyWardenSummaryInner(summary, options = {}) {
     }
     if (syncNick && validGameNick(row.character)) {
       const nextNick = String(row.character).trim();
+      const id = String(character.id || '');
       if (nextNick && character.nick !== nextNick) {
-        const oldId = String(character.id || '');
-        character.nick = nextNick;
-        character.updatedAt = now;
-        changed = true;
-        renames.push({ character, oldId, pid: row.pid != null ? Number(row.pid) : null });
+        const oldNick = character.nick;
+        const declinedKey = `${oldNick}\u0000${nextNick}`;
+        if (declinedNickChoices.get(id) === declinedKey) {
+          pendingNickChoices.delete(id);
+        } else {
+          pendingNickChoices.set(id, {
+            characterId: id,
+            oldNick,
+            nextNick,
+            pid: row.pid != null && Number.isFinite(Number(row.pid)) ? Number(row.pid) : null,
+            matchedBy: row.matchedBy || '',
+            seenAt: now
+          });
+        }
+      } else if (nextNick === character.nick) {
+        pendingNickChoices.delete(id);
       }
     }
   }
 
-  if (renames.length) {
-    try {
-      const { syncIdWithNick } = await import('../characters/identity.js');
-      for (const item of renames) {
-        const res = await syncIdWithNick(item.character);
-        if (res.changed) {
-          renameLaunchedCharacter(item.oldId, item.character.id);
-          if (item.pid && !launchedOwners()[String(item.pid)]) rememberLaunched(item.pid, item.character.id);
-          for (const [pid, charId] of Object.entries(sessionOwners)) {
-            if (charId === item.oldId) sessionOwners[pid] = item.character.id;
-          }
-        } else if (res.error) {
-          console.warn('[WARDEN] nick sync:', res.error);
-        }
-      }
-    } catch (error) {
-      console.warn('[WARDEN] nick sync failed:', error);
-    }
+  const alive = new Map(
+    allCharacters()
+      .filter(Boolean)
+      .map(c => [String(c.id), c])
+  );
+  for (const [id, choice] of pendingNickChoices) {
+    const character = alive.get(id);
+    if (!character || character.nick !== choice.oldNick) pendingNickChoices.delete(id);
   }
 
   if (changed) {
@@ -286,10 +374,15 @@ async function applyWardenSummaryInner(summary, options = {}) {
       await persist();
       await rerenderCharacters();
     } catch (error) {
-      console.warn('[WARDEN] save pass/nick update failed:', error);
+      console.warn('[WARDEN] save pass/stats update failed:', error);
     }
   }
-  return { changed, renamed: renames.length, rows: matched };
+  return {
+    changed,
+    renamed: 0,
+    nickChoices: pendingNickChoices.size,
+    rows: matched
+  };
 }
 
 /** Применить сводку к персонажам (вызовы выполняются по очереди). */
@@ -312,6 +405,7 @@ export function clearWardenSummary() {
     characters: []
   };
   lastRecordingName = null;
+  clearWardenNickChoices();
   publishSummary(empty);
   return empty;
 }
@@ -353,8 +447,8 @@ async function liveTick() {
       mergeOwners();
       const summary = await warden.wardenSummary(lastRecordingName).catch(() => null);
       if (summary) {
-        publishSummary(summary);
         await applyWardenSummary(summary);
+        publishSummary(summary);
       }
       return;
     }
@@ -365,8 +459,8 @@ async function liveTick() {
       const summary = await warden.wardenSummary(name).catch(() => null);
       lastRecordingName = null;
       if (summary) {
-        publishSummary(summary);
         await applyWardenSummary(summary);
+        publishSummary(summary);
       }
     }
     stopPollTimer();
@@ -387,7 +481,7 @@ export async function syncWardenNow(name = null) {
   const target = name || lastRecordingName || null;
   const summary = await warden.wardenSummary(target).catch(() => null);
   if (!summary) return null;
-  publishSummary(summary);
   await applyWardenSummary(summary);
+  publishSummary(summary);
   return summary;
 }

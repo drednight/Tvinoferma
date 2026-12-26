@@ -10,6 +10,8 @@
 // Снимков немного — 10 последних: за это время уже видно и рост, и просадку, а файл
 // не растёт от каждого сохранения формы.
 
+import { mskDate } from '../../core/msk.js';
+
 /** Сколько последних снимков держим. */
 export const STATS_HISTORY_LIMIT = 10;
 
@@ -38,6 +40,32 @@ export function statsHistory(char) {
       at: entry.at || null,
       stats: Object.fromEntries(Object.entries(entry.stats).map(([key, value]) => [key, num(value)]))
     }));
+}
+
+/**
+ * Есть ли в истории снимок за указанный московский день (`ГГГГ-ММ-ДД`).
+ * Нужен, чтобы Warden не добавлял второй вариант того же дня для сравнения.
+ */
+export function hasStatsSnapshotOnDay(char, day) {
+  if (!day) return false;
+  return statsHistory(char).some(entry => entry.at && mskDate(entry.at) === day);
+}
+
+/**
+ * Заметное ли изменение характеристик: для дневного варианта сравнения Warden
+ * незначительными считаются колебания не больше 2% и не больше одной единицы.
+ */
+export function meaningfulStatsChange(before, after) {
+  const keys = new Set([...Object.keys(before || {}), ...Object.keys(after || {})]);
+  for (const key of keys) {
+    const from = num(before?.[key]);
+    const to = num(after?.[key]);
+    const delta = Math.abs(to - from);
+    if (!delta) continue;
+    const scale = Math.max(Math.abs(from), Math.abs(to));
+    if (delta > Math.max(1, scale / 50)) return true;
+  }
+  return false;
 }
 
 /**

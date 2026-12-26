@@ -68,6 +68,7 @@ export function createEmptyCharacter() {
     stats: { ...DEFAULT_STATS },
     statsHistory: [],
     statsSets: { pa: null, pz: null },
+    wardenStatsDay: null,
     isLoggedIn: false,
     lastLoginCheck: null,
     lastLoginReason: null,

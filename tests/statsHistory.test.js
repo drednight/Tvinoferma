@@ -9,7 +9,9 @@ import {
   statsSnapshot,
   statsDiff,
   statsChangeLog,
-  statsHistory
+  statsHistory,
+  meaningfulStatsChange,
+  hasStatsSnapshotOnDay
 } from '../js/modules/characters/statsHistory.js';
 import { normalizeState } from '../js/core/state.js';
 
@@ -68,6 +70,23 @@ describe('история характеристик', () => {
     expect(statsHistory(charWith(stats(), ['строка', null, { stats: stats({ hp: 1 }) }])).length).toBe(1);
   });
 
+  it('дневной снимок Warden: незначительные колебания не считаются заметным изменением', () => {
+    expect(meaningfulStatsChange({ hp: 100000 }, { hp: 100000 })).toBe(false);
+    expect(meaningfulStatsChange({ hp: 100000 }, { hp: 100001 })).toBe(false);
+    expect(meaningfulStatsChange({ hp: 100000 }, { hp: 102000 })).toBe(false);
+    expect(meaningfulStatsChange({ hp: 100000 }, { hp: 103000 })).toBe(true);
+    expect(meaningfulStatsChange({ critChance: 79 }, { critChance: 80 })).toBe(false);
+    expect(meaningfulStatsChange({ pa: 554, pz: 413 }, { pa: 700, pz: 413 })).toBe(true);
+    expect(hasStatsSnapshotOnDay(charWith(stats()), '2026-10-01')).toBe(false);
+    // 22:30 UTC — это уже следующие московские сутки (UTC+3).
+    expect(
+      hasStatsSnapshotOnDay(charWith(stats(), [{ at: '2026-10-01T22:30:00Z', stats: stats() }]), '2026-10-02')
+    ).toBe(true);
+    expect(
+      hasStatsSnapshotOnDay(charWith(stats(), [{ at: '2026-10-01T22:30:00Z', stats: stats() }]), '2026-10-01')
+    ).toBe(false);
+  });
+
   it('список изменений собирается по датам: что и на сколько', () => {
     // Два изменения подряд: сначала просели 20 здоровья и выросла сила на 2, потом вернулось 15 здоровья
     const char = charWith(stats({ hp: 95, strength: 12 }), [
@@ -111,6 +130,17 @@ describe('история характеристик', () => {
       ]
     });
     expect(statsComparison(char, 99)).toBeNull();
+  });
+
+  it('день обновления характеристик Warden хранится локально и не ломается от мусора', () => {
+    const s = normalizeState({
+      characters: [
+        { id: 'c1', wardenStatsDay: '2026-10-03' },
+        { id: 'c2', wardenStatsDay: 'мусор' }
+      ]
+    });
+    expect(s.characters[0].wardenStatsDay).toBe('2026-10-03');
+    expect(s.characters[1].wardenStatsDay).toBeNull();
   });
 
   it('история переживает перезапуск: нормализация настроек её сохраняет', () => {

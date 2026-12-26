@@ -49,6 +49,30 @@
   margin: 0;
 }
 
+.warden-nick-choices {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--accent, #3f7fd8);
+  border-radius: var(--radius-sm, 6px);
+}
+
+.warden-nick-choices h5,
+.warden-nick-choices p {
+  margin: 0;
+}
+
+.warden-nick-choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border, #d8ddd8);
+}
+
 .warden-card {
   padding: 12px 14px;
   border: 1px solid var(--border, #d8ddd8);

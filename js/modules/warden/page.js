@@ -20,7 +20,10 @@ import {
   syncWardenNow,
   applyWardenSummary,
   clearWardenSummary,
-  matchWardenCharacters
+  matchWardenCharacters,
+  wardenNickChoices,
+  resolveWardenNickChoice,
+  clearWardenNickChoices
 } from './liveSync.js';
 import * as warden from './client.js';
 import { skyFromRealmLevel } from '../characters/skyProgress.js';
@@ -108,6 +111,31 @@ function realmHtml(realm) {
   return `<span title="Уровень неба ${level}">${escapeHtml(sky?.name || '')}${sky?.level ? ` (ур. ${sky.level})` : ''}${escapeHtml(exp)}</span>`;
 }
 
+function nickDiffers(c) {
+  if (!c.appCharacter) return false;
+  const gameNick = String(c.character ?? '').trim();
+  if (!gameNick || /^#\d+$/.test(gameNick) || gameNick === c.appCharacter.nick) return false;
+  return wardenSyncOptions().syncNick;
+}
+
+function nickChoicesHtml(sync) {
+  if (!sync?.syncNick) return '';
+  const choices = wardenNickChoices();
+  if (!choices.length) return '';
+  return `<div class="warden-nick-choices" data-w-nick-choices>
+    <h5>Ник в игре отличается от карточки</h5>
+    <p class="muted">На одном аккаунте может быть несколько персонажей. Выберите, поменять ли ник карточки на ник из игры.</p>
+    ${choices
+      .map(
+        c => `<div class="warden-nick-choice" data-w-nick-choice="${escapeHtml(c.characterId)}">
+          <div>Карточка: <b>${escapeHtml(c.oldNick || '—')}</b> → в игре: <b>${escapeHtml(c.nextNick)}</b>${c.pid != null ? ` <span class="muted">· PID ${escapeHtml(String(c.pid))}</span>` : ''}</div>
+          <div class="row gap"><button type="button" class="btn primary" data-w-nick-accept="${escapeHtml(c.characterId)}">Поменять ник</button><button type="button" class="btn ghost" data-w-nick-decline="${escapeHtml(c.characterId)}">Оставить ник</button></div>
+        </div>`
+      )
+      .join('')}
+  </div>`;
+}
+
 function charactersHtml(summary) {
   const rows = matchWardenCharacters(summary);
   if (!rows.length) return '<p class="muted">Персонажи и проходки ещё не расшифрованы.</p>';
@@ -121,9 +149,7 @@ function charactersHtml(summary) {
           <td class="muted">${c.pid != null ? escapeHtml(String(c.pid)) : '—'}</td>
           <td>${
             c.appCharacter
-              ? `<b>${escapeHtml(c.appCharacter.nick)}</b> <span class="muted">${escapeHtml(String(c.appCharacter.id))}${
-                  c.matchedBy === 'pid' ? ' · по PID' : ' · по нику'
-                }</span>`
+              ? `<b>${escapeHtml(c.appCharacter.nick)}</b> <span class="muted">${escapeHtml(String(c.appCharacter.id))}${c.matchedBy === 'pid' ? ' · по PID' : ' · по нику'}</span>${nickDiffers(c) ? ' · <span class="tf-warn">ник отличается — выберите выше</span>' : ''}`
               : '<span class="muted">не найден</span>'
           }</td>
           <td style="text-align:center">${c.has_inventory ? Number(c.weapon ?? 0) : '—'}</td>
@@ -158,7 +184,7 @@ function guideHtml() {
       <ol class="warden-guide-list">
         <li>Включите Warden в <b>«Настройки → Данные и безопасность → 🛡 Warden»</b>. Там же можно добавить его на основную панель меню или открыть из «Инструментов».</li>
         <li>Запустите игру и нажмите <b>«Начать запись»</b> либо включите автозапись при запуске персонажа или пати. Для захвата нужны права администратора.</li>
-        <li>Во время записи Warden расшифровывает игровой трафик на лету и обновляет у сопоставленных персонажей проходки, характеристики, небо и (по желанию) ник.</li>
+        <li>Во время записи Warden расшифровывает игровой трафик на лету и обновляет у сопоставленных персонажей проходки, характеристики, небо и (по желанию) предлагает сменить ник на игровой.</li>
         <li>Остановите запись. Она автоматически упакуется в один <code>.zip</code> с pcap, ключами и краткой сводкой; для обычной записи дублирующие расшифрованные потоки не хранятся, чтобы экономить место, а для продолженной — сохраняются вместе с маркером продолжения.</li>
         <li>После ручной остановки новый старт без перезахода в игру продолжает расшифровку с того же места. Кнопка <b>«Новый сегмент»</b> закрывает текущий сегмент в архив и сразу начинает следующий без разрыва захвата. Для продолженных записей в архив дополнительно кладутся расшифрованные потоки и маркер, чтобы их можно было разобрать заново без рукопожатия.</li>
         <li>Кнопка <b>«Открыть папку записей»</b> показывает архивы в проводнике. Записи остаются только на этом компьютере.</li>
@@ -300,9 +326,10 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
             <label class="warden-check"><input type="checkbox" data-w-sync-passes ${sync.syncPasses ? 'checked' : ''}/> Обновлять проходки персонажам по записи</label>
             <label class="warden-check"><input type="checkbox" data-w-sync-stats ${sync.syncStats ? 'checked' : ''}/> Обновлять характеристики персонажам по записи</label>
             <label class="warden-check"><input type="checkbox" data-w-sync-sky ${sync.syncSky ? 'checked' : ''}/> Обновлять небо и уровень неба по записи</label>
-            <label class="warden-check"><input type="checkbox" data-w-sync-nick ${sync.syncNick ? 'checked' : ''}/> Менять ник на точный ник из игры</label>
-            <p class="muted">Обновляются только персонажи, которых удалось сопоставить: по PID запущенного клиента, иначе по точному нику. Проходки и характеристики сохраняются по мере поступления пакетов и перед остановкой записи.</p>
+            <label class="warden-check"><input type="checkbox" data-w-sync-nick ${sync.syncNick ? 'checked' : ''}/> Предлагать менять ник на точный ник из игры</label>
+            <p class="muted">Обновляются только персонажи, которых удалось сопоставить: по PID запущенного клиента, иначе по точному нику. Проходки и характеристики сохраняются по мере поступления пакетов и перед остановкой записи. Характеристики обновляются не чаще раза в московские сутки; вариант дня для сравнения добавляется только при заметном изменении (больше 2%). Ник Warden сам не меняет — при расхождении появится выбор «Поменять ник» или «Оставить ник».</p>
           </div>
+          ${nickChoicesHtml(sync)}
           ${summaryRowsHtml()}
         </section>`);
     }
@@ -357,7 +384,8 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
       const sum = await warden.wardenSummary().catch(() => summary);
       if (!alive() || mine !== seq) return;
       summary = sum;
-      void applyWardenSummary(sum).catch(() => {});
+      await applyWardenSummary(sum).catch(() => {});
+      if (!alive() || mine !== seq) return;
     } catch (error) {
       if (!alive()) return;
       setNote(errorText(error));
@@ -426,7 +454,11 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
       const enabled = t.checked;
       void act(event, async () => {
         await setWardenSyncOptions({ syncNick: enabled });
-        setNote(enabled ? 'Смена ника по игре включена.' : 'Смена ника по игре выключена.', 'ok');
+        if (!enabled) clearWardenNickChoices();
+        setNote(
+          enabled ? 'Предложения сменить ник по игре включены.' : 'Предложения сменить ник по игре выключены.',
+          'ok'
+        );
         if (enabled) await applyWardenSummary(summary, { syncNick: true });
         render();
       });
@@ -435,10 +467,34 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
 
   wrapper.addEventListener('click', event => {
     const target = event.target.closest?.(
-      '[data-w-relaunch-admin],[data-w-capture-start],[data-w-capture-rotate],[data-w-capture-stop],[data-w-summary-reset],[data-w-refresh],[data-w-open-folder],[data-w-hide]'
+      '[data-w-relaunch-admin],[data-w-capture-start],[data-w-capture-rotate],[data-w-capture-stop],[data-w-summary-reset],[data-w-refresh],[data-w-open-folder],[data-w-hide],[data-w-nick-accept],[data-w-nick-decline]'
     );
     if (!target) return;
     event.preventDefault();
+    if (target.dataset.wNickAccept !== undefined) {
+      const id = target.dataset.wNickAccept;
+      void act(event, async () => {
+        const result = await resolveWardenNickChoice(id, true);
+        if (result?.changed) {
+          setNote(`Ник карточки изменён на «${result.nick}».`, 'ok');
+        } else if (result?.error === 'stale') {
+          setNote('Карточка уже изменилась — выбор устарел.', 'warn');
+        } else {
+          setNote('Не удалось изменить ник по этому предложению.', 'warn');
+        }
+        render();
+      });
+      return;
+    }
+    if (target.dataset.wNickDecline !== undefined) {
+      const id = target.dataset.wNickDecline;
+      void act(event, async () => {
+        await resolveWardenNickChoice(id, false);
+        setNote('Ник оставлен без изменений.', 'ok');
+        render();
+      });
+      return;
+    }
     if (target.dataset.wOpenFolder !== undefined) {
       void act(event, async () => {
         const root = await warden.wardenOpenRecordings();

@@ -38,6 +38,11 @@ export function normalizeSkyExp(input) {
   return Number.isFinite(value) ? Math.max(0, Math.trunc(value)) : null;
 }
 
+/** День последнего обновления характеристик Warden (`ГГГГ-ММ-ДД` по Москве, локально). */
+export function normalizeWardenStatsDay(input) {
+  return typeof input === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(input) ? input : null;
+}
+
 /**
  * История характеристик: список снимков `{ at, stats }`.
  * Чужой мусор в state.json отсекаем, число снимков ограничиваем — иначе файл
@@ -184,6 +189,7 @@ export function normalizeCharacter(input = {}) {
     // Без неё в профиле не показать «было → стало», а после перезапуска история просто пропала бы
     statsHistory: normalizeStatsHistory(input.statsHistory),
     statsSets: normalizeStatsSets(input.statsSets),
+    wardenStatsDay: normalizeWardenStatsDay(input.wardenStatsDay),
     skyExp: normalizeSkyExp(input.skyExp),
     skyDailyExp: normalizeSkyExp(input.skyDailyExp),
     tags: normalizeTags(input.tags),

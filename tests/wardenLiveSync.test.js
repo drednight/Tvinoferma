@@ -1,5 +1,5 @@
 // Живая синхронизация Warden с карточками персонажей: PID, проходки, ник.
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ persist: vi.fn(async () => {}) }));
 vi.mock('../js/core/storage.js', () => ({
@@ -12,10 +12,18 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => null) }));
 
 import { state } from '../js/core/state.js';
 import { rememberLaunched, launchedOwners } from '../js/modules/launcher/launchedWindows.js';
-import { applyWardenSummary, matchWardenCharacters } from '../js/modules/warden/liveSync.js';
+import {
+  applyWardenSummary,
+  clearWardenNickChoices,
+  matchWardenCharacters,
+  resolveWardenNickChoice,
+  wardenNickChoices
+} from '../js/modules/warden/liveSync.js';
 
 beforeEach(() => {
+  vi.useRealTimers();
   window.localStorage.clear();
+  clearWardenNickChoices();
   mocks.persist.mockClear();
   state.settings.warden = {
     enabled: true,
@@ -42,6 +50,9 @@ beforeEach(() => {
     }
   ];
   state.archivedCharacters = [];
+});
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe('Warden: обновление проходок по записи', () => {
@@ -89,25 +100,124 @@ describe('Warden: обновление проходок по записи', () =
     expect(mocks.persist).not.toHaveBeenCalled();
   });
 
-  it('меняет ник и id только при включённой галочке и переносит привязку PID', async () => {
+  it('при включённой смене ника не переименовывает карточку, а предлагает выбор', async () => {
     rememberLaunched(101, 'first');
     state.settings.warden.syncNick = true;
+    state.settings.warden.syncPasses = false;
+    state.settings.warden.syncStats = false;
+    state.settings.warden.syncSky = false;
     await applyWardenSummary({
       characters: [
         {
           character_id: 1,
           character: 'ТочныйНик',
           pid: 101,
-          has_inventory: true,
-          weapon: 1,
-          relic: 1,
-          armor: 1
+          has_inventory: false
         }
       ]
     });
+    expect(state.characters[0].nick).toBe('Первый');
+    expect(state.characters[0].id).toBe('first');
+    expect(wardenNickChoices()).toEqual([
+      expect.objectContaining({
+        characterId: 'first',
+        oldNick: 'Первый',
+        nextNick: 'ТочныйНик',
+        pid: 101
+      })
+    ]);
+    expect(mocks.persist).not.toHaveBeenCalled();
+
+    const result = await resolveWardenNickChoice('first', true);
+    expect(result).toMatchObject({ changed: true, nick: 'ТочныйНик' });
     expect(state.characters[0].nick).toBe('ТочныйНик');
     expect(state.characters[0].id).toBe('TochnyyNik');
     expect(launchedOwners()['101']).toBe('TochnyyNik');
+    expect(wardenNickChoices()).toEqual([]);
+    expect(mocks.persist).toHaveBeenCalled();
+  });
+
+  it('отказ оставить ник не меняет карточку и не предлагает ту же пару снова', async () => {
+    rememberLaunched(101, 'first');
+    state.settings.warden.syncNick = true;
+    state.settings.warden.syncPasses = false;
+    state.settings.warden.syncStats = false;
+    state.settings.warden.syncSky = false;
+    const summary = {
+      characters: [{ character_id: 1, character: 'ТочныйНик', pid: 101, has_inventory: false }]
+    };
+    await applyWardenSummary(summary);
+    expect(wardenNickChoices()).toHaveLength(1);
+    const result = await resolveWardenNickChoice('first', false);
+    expect(result).toMatchObject({ changed: false, declined: true });
+    expect(state.characters[0].nick).toBe('Первый');
+    expect(state.characters[0].id).toBe('first');
+    expect(wardenNickChoices()).toEqual([]);
+
+    await applyWardenSummary(summary);
+    expect(wardenNickChoices()).toEqual([]);
+
+    await applyWardenSummary({
+      characters: [{ character_id: 1, character: 'ДругойНик', pid: 101, has_inventory: false }]
+    });
+    expect(wardenNickChoices()).toEqual([expect.objectContaining({ characterId: 'first', nextNick: 'ДругойНик' })]);
+  });
+
+  it('не предлагает смену ника, когда галочка выключена', async () => {
+    rememberLaunched(101, 'first');
+    await applyWardenSummary({
+      characters: [{ character_id: 1, character: 'ТочныйНик', pid: 101, has_inventory: false }]
+    });
+    expect(wardenNickChoices()).toEqual([]);
+    expect(state.characters[0].nick).toBe('Первый');
+  });
+
+  it('обновляет записанные характеристики не чаще раза в сутки и не дублирует день сравнения', async () => {
+    state.settings.warden.syncPasses = false;
+    state.settings.warden.syncSky = false;
+    state.settings.warden.syncNick = false;
+    rememberLaunched(101, 'first');
+    const summary = stats => ({
+      characters: [{ character_id: 1, character: 'Первый', pid: 101, has_inventory: false, stats }]
+    });
+
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-10-01T10:00:00Z')); // 13:00 по Москве
+    await applyWardenSummary(summary({ hp: 100000, mp: 5000, physAttack: 100000 }));
+    expect(state.characters[0].stats).toMatchObject({ hp: 100000, mp: 5000, physAttack: 100000 });
+    expect(state.characters[0].statsHistory).toHaveLength(1);
+    expect(state.characters[0].wardenStatsDay).toBe('2026-10-01');
+    mocks.persist.mockClear();
+
+    // В тот же день повторная запись характеристики не меняет и день не дублирует.
+    await applyWardenSummary(summary({ hp: 150000, mp: 6000, physAttack: 120000 }));
+    expect(state.characters[0].stats).toMatchObject({ hp: 100000, mp: 5000, physAttack: 100000 });
+    expect(state.characters[0].statsHistory).toHaveLength(1);
+    expect(mocks.persist).not.toHaveBeenCalled();
+
+    // На следующий день небольшое изменение обновляет текущие значения, но не добавляет вариант дня.
+    vi.setSystemTime(new Date('2026-10-02T10:00:00Z'));
+    await applyWardenSummary(summary({ hp: 100100, mp: 5000, physAttack: 100000 }));
+    expect(state.characters[0].stats.hp).toBe(100100);
+    expect(state.characters[0].statsHistory).toHaveLength(1);
+    expect(state.characters[0].wardenStatsDay).toBe('2026-10-02');
+
+    // Заметное изменение добавляет один вариант дня и хранит прежние значения.
+    vi.setSystemTime(new Date('2026-10-03T10:00:00Z'));
+    await applyWardenSummary(summary({ hp: 150000, mp: 5000, physAttack: 100000 }));
+    expect(state.characters[0].stats.hp).toBe(150000);
+    expect(state.characters[0].statsHistory).toHaveLength(2);
+    expect(state.characters[0].statsHistory[0].stats.hp).toBe(100100);
+    expect(state.characters[0].wardenStatsDay).toBe('2026-10-03');
+
+    // Совпадающие значения не расходуют день: позже в тот же день изменение ещё применится.
+    vi.setSystemTime(new Date('2026-10-04T10:00:00Z'));
+    await applyWardenSummary(summary({ hp: 150000, mp: 5000, physAttack: 100000 }));
+    expect(state.characters[0].wardenStatsDay).toBe('2026-10-03');
+    await applyWardenSummary(summary({ hp: 160000, mp: 5000, physAttack: 100000 }));
+    expect(state.characters[0].stats.hp).toBe(160000);
+    expect(state.characters[0].wardenStatsDay).toBe('2026-10-04');
+    expect(state.characters[0].statsHistory).toHaveLength(3);
   });
 
   it('сохраняет характеристики и уровень персонажа, не затирая неизвестные поля', async () => {
