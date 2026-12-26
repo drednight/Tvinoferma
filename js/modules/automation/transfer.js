@@ -17,6 +17,7 @@ import { openOverlay } from '../marathons/overlay.js';
 import {
   serverList,
   charsOnServer,
+  resolveRecipient,
   planTransfer,
   statusInfo,
   rowLabel,
@@ -51,7 +52,7 @@ const setsLabel = n =>
   `${n} ${n % 100 >= 11 && n % 100 <= 14 ? 'наборов' : n % 10 === 1 ? 'набор' : n % 10 >= 2 && n % 10 <= 4 ? 'набора' : 'наборов'}`;
 const byNick = (a, b) => String(a.nick).localeCompare(String(b.nick), 'ru');
 const when = iso => new Date(iso).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' });
-const charLine = c => `${charTitle(c)} (${c.cls || '?'}, ур. ${c.level})`;
+const charLine = c => `${charTitle(c)} (${c.cls || '?'}, ур. ${c.level})${c.account ? ` · ${c.account}` : ''}`;
 
 /** Резервная копия данных перед первой передачей за сессию приложения. */
 let backedUp = false;
@@ -207,7 +208,9 @@ export function openTransferDialog({ ids = [] } = {}) {
     if (!sid) return '<select class="input tr-recipient" disabled><option>сначала выберите сервер</option></select>';
     const list = charsOnServer(r, sid);
     const pick = picksOf()[c.id]?.[sid] || '';
-    const first = list.length === 1 ? `Авто: ${charLine(list[0])}` : '— не выбран: не передавать —';
+    const auto = resolveRecipient(r, sid, pick, c);
+    const autoChar = auto.ok && auto.auto ? auto.char : list.length === 1 ? list[0] : null;
+    const first = autoChar ? `Авто: ${charLine(autoChar)}` : '— не выбран: не передавать —';
     return `<select class="input tr-recipient" data-pick="${escapeHtml(c.id)}">
       <option value="">${escapeHtml(first)}</option>
       ${list.map(ch => `<option value="${escapeHtml(ch.key)}" ${pick === ch.key ? 'selected' : ''}>${escapeHtml(charLine(ch))}</option>`).join('')}
@@ -469,7 +472,7 @@ export function openTransferDialog({ ids = [] } = {}) {
                 const choices = itemChoices.get(p.char.id);
                 const groups = groupTransferItems(items);
                 groupsByChar.set(p.char.id, groups);
-                return `<section data-transfer-section><div class="tr-character-heading"><h4>${classIconHtml(p.char)} ${escapeHtml(p.char.nick)}</h4><button type="button" class="btn ghost small" data-char-max title="Выбрать максимальное число наборов в видимых строках этого персонажа">Максимум видимых</button></div>${p.run ? `<p>→ ${escapeHtml(p.serverName)} → ${escapeHtml(charLine(p.recipient))}${p.auto ? ' (единственный на сервере)' : ''}</p>` : skipLine(p)}${p.run ? limitedHtml(p.skipped) : ''}${waitingHtml(waiting)}
+                return `<section data-transfer-section><div class="tr-character-heading"><h4>${classIconHtml(p.char)} ${escapeHtml(p.char.nick)}</h4><button type="button" class="btn ghost small" data-char-max title="Выбрать максимальное число наборов в видимых строках этого персонажа">Максимум видимых</button></div>${p.run ? `<p>→ ${escapeHtml(p.serverName)} → ${escapeHtml(charLine(p.recipient))}${p.auto ? ' (выбран автоматически)' : ''}</p>` : skipLine(p)}${p.run ? limitedHtml(p.skipped) : ''}${waitingHtml(waiting)}
                   ${
                     groups.length
                       ? `<div class="promo-scroll"><table class="promo-table tr-item-groups tr-item-grid ${groups.length >= 9 ? 'is-many' : groups.length >= 4 ? 'is-medium' : 'is-few'}"><thead><tr><th>Предмет</th><th>Доступно</th><th>Передать наборов</th></tr></thead><tbody>${groups

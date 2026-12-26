@@ -62,7 +62,7 @@ describe('promo.js: страница ввода (inspect, только чтен�
     expect(run(hiddenBtn).error).toBe('pending');
   });
 
-  it('две кнопки в форме → button_ambiguous; выбор аккаунта → needs_choice', () => {
+  it('две кнопки в форме → button_ambiguous; выбор аккаунта без подсказок → needs_choice', () => {
     const two = editDom(fixture('site-pin-code.html'), d =>
       d.querySelector('form').insertAdjacentHTML('beforeend', '<input type="submit" value="Активировать">')
     );
@@ -71,6 +71,32 @@ describe('promo.js: страница ввода (inspect, только чтен�
       d.querySelector('form').insertAdjacentHTML('beforeend', '<select><option>1</option><option>2</option></select>')
     );
     expect(run(choice)).toEqual({ data: null, error: 'needs_choice' });
+  });
+
+  it('выбор игрового аккаунта: сам выбирает подходящий вариант по подсказкам карточки', () => {
+    const selectPage = editDom(fixture('site-pin-code.html'), d => {
+      d.querySelector('form').insertAdjacentHTML(
+        'beforeend',
+        '<select name="game_account"><option value="">— выберите —</option><option value="u_11111111">u_11111111</option><option value="u_22222222">u_22222222</option></select>'
+      );
+    });
+    const r = run(selectPage, 'inspect', { accountHints: ['49635696', 'WheeIman', 'u_22222222'] });
+    expect(r.error).toBeNull();
+    expect(r.data.state).toBe('ready');
+    expect(document.querySelector('select[name="game_account"]').value).toBe('u_22222222');
+
+    const noMatch = run(selectPage, 'inspect', { accountHints: ['99999999'] });
+    expect(noMatch).toEqual({ data: null, error: 'needs_choice' });
+
+    const byName = editDom(fixture('site-pin-code.html'), d => {
+      d.querySelector('form').insertAdjacentHTML(
+        'beforeend',
+        '<select name="game_account"><option value="1">WheeIman</option><option value="2">hotdevilcom</option></select>'
+      );
+    });
+    const selected = run(byName, 'inspect', { accountHints: ['49635696', 'WheeIman'] });
+    expect(selected.data.state).toBe('ready');
+    expect(document.querySelector('select[name="game_account"]').value).toBe('1');
   });
 
   it('нет входа → not_logged_in; «Проверка безопасности» → challenge', () => {

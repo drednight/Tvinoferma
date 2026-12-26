@@ -52,8 +52,60 @@
     for (var i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
     return String(h >>> 0);
   }
-  function choiceNeeded(form) {
-    return TF.qa('promo.choice', form).some(function (sel) { return !hidden(sel) && sel.options && sel.options.length > 1; });
+  function fireSelect(sel) {
+    if (window.jQuery) window.jQuery(sel).trigger('change');
+    sel.dispatchEvent(new Event('input', { bubbles: true }));
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  function choiceSelects(form) {
+    return TF.qa('promo.choice', form).filter(function (sel) {
+      return !hidden(sel) && sel.options && sel.options.length > 1;
+    });
+  }
+  function optionScore(opt, hints) {
+    var value = squash(opt.value).toLowerCase();
+    var text = squash(opt.textContent || opt.label || '').toLowerCase();
+    if (!value || opt.disabled) return 0;
+    var score = 0;
+    for (var i = 0; i < hints.length; i++) {
+      var hint = squash(hints[i]).toLowerCase();
+      if (hint.length < 2) continue;
+      if (value === hint || text === hint) { score = Math.max(score, 4); continue; }
+      var digits = hint.replace(/^u_/, '');
+      if (/^\d{4,}$/.test(digits)) {
+        var re = new RegExp('(^|\\D)' + digits + '(\\D|$)');
+        if (re.test(value) || re.test(text)) { score = Math.max(score, 3); continue; }
+      }
+      var u = 'u_' + hint;
+      if (value === u || text === u) { score = Math.max(score, 4); continue; }
+      if (text.indexOf(hint) !== -1 || value.indexOf(hint) !== -1) score = Math.max(score, 1);
+    }
+    return score;
+  }
+  // Выбор игрового аккаунта на форме. Возвращает 'none' (выбора нет), 'ok' (выбрано/не требуется)
+  // или 'needs_choice' (выбор есть, но подходящий вариант не определён однозначно).
+  function settleChoice(form, cfg) {
+    var selects = choiceSelects(form);
+    if (!selects.length) return 'none';
+    if (selects.length > 1) return 'needs_choice';
+    var hints = Array.isArray(cfg.accountHints) ? cfg.accountHints.map(squash).filter(function (x) { return x.length >= 2; }) : [];
+    if (!hints.length) return 'needs_choice';
+    var sel = selects[0];
+    var best = 0;
+    var matches = [];
+    Array.prototype.forEach.call(sel.options, function (opt) {
+      var score = optionScore(opt, hints);
+      if (!score) return;
+      if (score > best) { best = score; matches = [opt]; }
+      else if (score === best) matches.push(opt);
+    });
+    if (!matches.length || matches.length !== 1) return 'needs_choice';
+    if (sel.value !== matches[0].value) {
+      sel.value = matches[0].value;
+      if (sel.value !== matches[0].value) return 'needs_choice';
+      fireSelect(sel);
+    }
+    return squash(sel.value) ? 'ok' : 'needs_choice';
   }
   // Сообщение об ошибке на странице (`.m_error`) → код ошибки или null, если сообщения нет
   function pageError() {
@@ -116,7 +168,7 @@
       return;
     }
     if (buttons.length > 1) { report(buttons.length, 'button_ambiguous'); return; }
-    if (choiceNeeded(found.form)) { report(null, 'needs_choice'); return; }
+    if (settleChoice(found.form, cfg) === 'needs_choice') { report(null, 'needs_choice'); return; }
 
     // Код должен быть подставлен самим адресом /pin/<код>; сами мы в поле ничего не вводим
     var filled = squash(found.input.value).toLowerCase() === String(cfg.code || '').toLowerCase();

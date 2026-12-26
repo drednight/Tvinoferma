@@ -237,7 +237,7 @@ export function openGameCentersModal(opts = {}) {
             ? `<label class="gcm-gameacc">
           <span class="gcm-gameacc-copy">
             <span class="gcm-gameacc-title">Игровой аккаунт для запуска</span>
-            <small>Выберите персонажа, которого Твиноферма выберет при запуске. Не выбрано — выберете вручную в GameCenter.</small>
+            <small>Выберите персонажа, которого Твиноферма выберет при запуске, а также на сайте при вводе промокодов и переводе подарков. Не выбрано — выберете вручную в GameCenter.</small>
           </span>
           <select class="select" data-act="game-acc" aria-label="Игровой аккаунт в окне выбора">
             <option value=""${current && accounts.some(a => a.id === current.id) ? '' : ' selected'}>Выбрать вручную при запуске</option>
@@ -365,7 +365,7 @@ export function openGameCentersModal(opts = {}) {
     </section>
     <section class="gcm-sec">
       <h4>3. Персонажи <small id="gcm-summary" class="muted"></small></h4>
-      <p class="muted">К каждому персонажу можно прикрепить несколько GameCenter. «🔑 Запомнить вход» привязывает к выбранному GameCenter аккаунт, под которым вы в нём сейчас вошли: сначала войдите в нужный аккаунт в самом GameCenter. Список «Игровой аккаунт» берётся только для входа, сохранённого у этой привязки, и показывается, если у него несколько игровых персонажей; при запуске Твиноферма выберет нужного в окне GameCenter.</p>
+      <p class="muted">К каждому персонажу можно прикрепить несколько GameCenter. «🔑 Запомнить вход» привязывает к выбранному GameCenter аккаунт, под которым вы в нём сейчас вошли: сначала войдите в нужный аккаунт в самом GameCenter. Список «Игровой аккаунт» берётся только для входа, сохранённого у этой привязки, и показывается, если у него несколько игровых персонажей; при запуске Твиноферма выберет нужного в окне GameCenter, а также подставит его на сайте в промокодах и переводе подарков.</p>
       <div class="gcm-filters">
         <input id="gcm-filter" class="input" type="search" placeholder="Найти по нику или классу…" aria-label="Найти персонажа" />
         <select id="gcm-party" class="select" aria-label="Фильтр по пати">${partyOptionsHtml()}</select>

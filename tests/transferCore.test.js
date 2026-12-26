@@ -204,6 +204,48 @@ describe('список серверов и получатель', () => {
     expect(resolveRecipient(null, '3', '')).toEqual({ ok: false, status: 'no_roster' });
   });
 
+  it('resolveRecipient: сам находит персонажа по ID в игре, нику или игровому аккаунту', () => {
+    const r = normalizeRoster(scan(), NOW);
+    // ключ сайта — <аккаунт>_<сервер>_<ID персонажа>
+    expect(resolveRecipient(r, '3', '', { id: 'a', nick: 'Другой', gameCharacterId: 2 })).toMatchObject({
+      ok: true,
+      auto: true,
+      char: { key: K(3, 2), name: '#Тест' }
+    });
+    expect(resolveRecipient(r, '3', '', { id: 'a', nick: '#тест' })).toMatchObject({
+      ok: true,
+      auto: true,
+      char: { key: K(3, 2), name: '#Тест' }
+    });
+    // одинаковый ник на двух аккаунтах: различаем по игровому аккаунту из GameCenter
+    const roster2 = normalizeRoster(
+      {
+        siteId: '77',
+        accountName: 'u_77',
+        shards: [
+          {
+            id: '3',
+            name: 'Фенрир',
+            chars: [
+              { key: '100_3_10', account: 'u_100', name: 'Твин', cls: 'Маг', level: 100 },
+              { key: '200_3_11', account: 'u_200', name: 'Твин', cls: 'Маг', level: 100 }
+            ]
+          }
+        ],
+        items: []
+      },
+      NOW
+    );
+    expect(
+      resolveRecipient(roster2, '3', '', {
+        id: 'a',
+        nick: 'Твин',
+        launch: { gcGameAccount: { id: '200', name: 'WheeIman' } }
+      })
+    ).toMatchObject({ ok: true, auto: true, char: { key: '200_3_11' } });
+    expect(roster2.shards[0].chars[1].account).toBe('u_200');
+  });
+
   it('planTransfer: браузеры одного аккаунта сайта передают один раз; пропуски с причинами', () => {
     const rosters = {
       a: normalizeRoster(scan(), NOW),

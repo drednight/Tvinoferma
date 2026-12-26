@@ -430,7 +430,7 @@ describe('форма', () => {
     });
     $('#tr-plan-btn').click();
     await vi.waitFor(() => expect($('.tr-preview-dialog .tf-dialog-body').textContent).not.toContain('Читаю сайт…'));
-    expect($('.tr-preview-dialog .tf-dialog-body').textContent).toContain('единственный на сервере');
+    expect($('.tr-preview-dialog .tf-dialog-body').textContent).toContain('выбран автоматически');
     expect($('[data-act="dry"]').disabled).toBe(true);
   });
 

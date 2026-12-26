@@ -1,4 +1,5 @@
 import { siteItemImage } from './siteItemIcon.js';
+import { gameAccountIds } from './accountHints.js';
 // js/modules/automation/transferCore.js
 // Передача предметов с сайта в игру (Issue #26): чистая логика без интерфейса — список серверов, выбор получателя,
 // статусы, сверка ответа сайта («История передачи») с тем, что отправили.
@@ -83,6 +84,7 @@ export function normalizeRoster(data, now = new Date()) {
         .filter(c => c && RECIPIENT_RE.test(String(c.key))) // ник может быть пустым: на сайте такой персонаж показан как «(Класс, уровень:N)»
         .map(c => ({
           key: String(c.key),
+          ...(squash(c.account) ? { account: squash(c.account).slice(0, 60) } : {}),
           name: squash(c.name).slice(0, 60),
           cls: squash(c.cls).slice(0, 30),
           level: Number(c.level) || 0
@@ -173,15 +175,36 @@ export const charsOnServer = (roster, shardId) =>
 
 /**
  * Кому передавать у одного браузера на выбранном сервере.
- * Выбран получатель — ему; не выбран, но на сервере один персонаж — ему; несколько и никто не выбран — не передаём.
- * @returns {{ ok: true, char: object, auto: boolean } | { ok: false, status: 'no_roster'|'no_server'|'no_recipient' }}
+ * Выбран получатель — ему; иначе ищем однозначное совпадение с карточкой персонажа
+ * приложения (ID персонажа в игре, затем точный ник и игровой аккаунт GameCenter);
+ * если на сервере один персонаж — ему; несколько и никто не определён — не передаём.
+ * @returns {{ ok: true, char: object, auto: boolean } | { ok: false, status: 'no_roster'|'no_server'|'no_recipient', stale?: boolean }}
  */
-export function resolveRecipient(roster, shardId, pickKey) {
+export function resolveRecipient(roster, shardId, pickKey, target = null) {
   if (!roster) return { ok: false, status: 'no_roster' };
   const list = charsOnServer(roster, shardId);
   if (!list.length) return { ok: false, status: 'no_server' };
   const picked = pickKey && list.find(c => c.key === pickKey);
   if (picked) return { ok: true, char: picked, auto: false };
+  if (target) {
+    const gameId = squash(target.gameCharacterId);
+    if (gameId) {
+      const byGameId = list.filter(c => String(c.key).split('_').pop() === gameId);
+      if (byGameId.length === 1) return { ok: true, char: byGameId[0], auto: true };
+    }
+    const nick = squash(target.nick).toLowerCase();
+    if (nick) {
+      const byNick = list.filter(c => squash(c.name).toLowerCase() === nick);
+      if (byNick.length === 1) return { ok: true, char: byNick[0], auto: true };
+      if (byNick.length > 1) {
+        const accounts = new Set(gameAccountIds(target));
+        if (accounts.size) {
+          const byAccount = byNick.filter(c => accounts.has(String(c.key).split('_')[0]));
+          if (byAccount.length === 1) return { ok: true, char: byAccount[0], auto: true };
+        }
+      }
+    }
+  }
   if (list.length === 1) return { ok: true, char: list[0], auto: true };
   // Выбор сохранён, но такого персонажа на сайте больше нет (удалён, перенесён): просим выбрать заново
   return pickKey ? { ok: false, status: 'no_recipient', stale: true } : { ok: false, status: 'no_recipient' };
@@ -329,7 +352,7 @@ export function planTransfer(
     if (known && !roster.pending.items.length && !lockedWaiting.length)
       return { ...base, run: false, status: 'nothing_to_transfer', waiting: [] };
     if (roster && !sid) return { ...base, run: false, status: 'no_server_chosen', waiting: lockedWaiting };
-    const rec = resolveRecipient(roster, sid, picks?.[char.id]?.[sid]);
+    const rec = resolveRecipient(roster, sid, picks?.[char.id]?.[sid], char);
     if (!rec.ok)
       return {
         ...base,

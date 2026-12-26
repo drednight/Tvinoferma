@@ -222,4 +222,23 @@ describe('runPromoBatch: пропуск, повторы, стоп', () => {
     expect(onRow.mock.calls.map(c => c[1])).toEqual([1, 2, 3, 4]);
     expect(onRow.mock.calls[0][2]).toBe(4);
   });
+
+  it('передаёт подсказки игрового аккаунта из карточки персонажа', async () => {
+    const invokeFn = vi.fn(async (_, a) => ok(a.charId));
+    await runPromoBatch(
+      base({
+        chars: [
+          {
+            id: 'c0',
+            nick: 'Твин',
+            launch: { gcGameAccount: { id: '49635696', name: 'WheeIman' } }
+          }
+        ],
+        invokeFn
+      })
+    );
+    expect(invokeFn.mock.calls[0][1].accountHints).toEqual(
+      expect.arrayContaining(['49635696', 'u_49635696', 'WheeIman'])
+    );
+  });
 });

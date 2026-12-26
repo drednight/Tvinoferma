@@ -10,6 +10,7 @@
 
 import { runQueue, sleep, browserSlots } from '../sync/queue.js';
 import { rowFromPayload, plainRow, canAutoRetry, isTransient, isOk, isInvalid, codeKey } from './promoCore.js';
+import { gameAccountHints } from './accountHints.js';
 
 /** Пауза между кодами одного персонажа, мс: от и до (случайная). */
 export const CODE_PAUSE_MS = [1000, 2000];
@@ -74,12 +75,15 @@ export async function runPromoBatch({
       );
       let payload, error;
       try {
-        payload = await invokeFn('activate_promo', {
+        const args = {
           charId: char.id,
           code,
           dryRun,
           timeoutSeconds: Math.min(25 + 15 * a, 60)
-        });
+        };
+        const accountHints = gameAccountHints(char);
+        if (accountHints.length) args.accountHints = accountHints;
+        payload = await invokeFn('activate_promo', args);
       } catch (e) {
         error = e;
       }

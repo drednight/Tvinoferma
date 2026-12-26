@@ -134,9 +134,33 @@ fn payload(
     })
 }
 
+/// Подсказки игрового аккаунта из карточки персонажа: только короткие строки без
+/// управляющих символов, без повторов. Они уходят в скрипт только для выбора
+/// подходящего пункта в списке аккаунтов на странице сайта.
+fn clean_account_hints(list: Option<Vec<String>>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for raw in list.unwrap_or_default().into_iter().take(50) {
+        let text: String = raw.chars().filter(|c| !c.is_control()).take(120).collect();
+        let text = text.trim().to_string();
+        if text.is_empty() || out.iter().any(|v| v.eq_ignore_ascii_case(&text)) {
+            continue;
+        }
+        out.push(text);
+        if out.len() >= 20 {
+            break;
+        }
+    }
+    out
+}
+
 /// Скрипт страницы для одного режима: `window.__TF_PIN = {...}` + `promo.js`.
-fn pin_script(mode: &str, code: &str, baseline: &str) -> String {
-    let cfg = json!({ "mode": mode, "code": code, "baseline": baseline });
+fn pin_script(mode: &str, code: &str, baseline: &str, account_hints: &[String]) -> String {
+    let cfg = json!({
+        "mode": mode,
+        "code": code,
+        "baseline": baseline,
+        "accountHints": account_hints,
+    });
     format!("window.__TF_PIN = {};\n{}", cfg, SCRIPT)
 }
 
@@ -150,8 +174,10 @@ pub async fn activate_promo(
     code: String,
     dry_run: Option<bool>,
     timeout_seconds: Option<u64>,
+    account_hints: Option<Vec<String>>,
 ) -> Result<Value, String> {
     let dry = dry_run.unwrap_or(false);
+    let hints = clean_account_hints(account_hints);
     if !is_valid_char_id(&char_id) {
         return Ok(payload(
             &char_id,
@@ -196,7 +222,7 @@ pub async fn activate_promo(
     // 1. Осмотр страницы (только чтение)
     let inspect = eval_and_wait(
         task.window(),
-        &pin_script("inspect", &code, ""),
+        &pin_script("inspect", &code, "", &hints),
         PREFIX,
         timeout,
         &scope,
@@ -241,7 +267,7 @@ pub async fn activate_promo(
     tf_log(&app, &scope, "step", format!("Нажимаю «{}»", label));
     if crate::parsers::eval_scoped(
         task.window(),
-        &with_common(&pin_script("click", &code, "")),
+        &with_common(&pin_script("click", &code, "", &hints)),
         &scope,
     )
     .is_err()
@@ -269,7 +295,7 @@ pub async fn activate_promo(
     // 3. Ответ сайта (только чтение)
     let result = eval_and_wait(
         task.window(),
-        &pin_script("result", &code, &sig),
+        &pin_script("result", &code, &sig, &hints),
         PREFIX,
         timeout,
         &scope,
@@ -413,9 +439,34 @@ mod tests {
 
     #[test]
     fn script_gets_mode_and_escaped_code() {
-        let s = pin_script("click", "AB-12_x", "");
+        let hints = vec!["u_2068489648".to_string()];
+        let s = pin_script("click", "AB-12_x", "", &hints);
         assert!(s.starts_with("window.__TF_PIN = {"));
         assert!(s.contains("\"mode\":\"click\""));
+        assert!(s.contains("\"accountHints\":[\"u_2068489648\"]"));
         assert!(s.contains("TF_PIN_V1_"));
+    }
+
+    #[test]
+    fn account_hints_are_cleaned_and_limited() {
+        let long = "a".repeat(120);
+        let raw = Some(vec![
+            "  u_123  ".into(),
+            "u_123".into(),
+            "bad\nvalue".into(),
+            String::new(),
+            "a".repeat(500),
+            "WheeIman".into(),
+        ]);
+        assert_eq!(
+            clean_account_hints(raw),
+            vec![
+                "u_123".to_string(),
+                "badvalue".to_string(),
+                long,
+                "WheeIman".to_string()
+            ]
+        );
+        assert!(clean_account_hints(None).is_empty());
     }
 }
