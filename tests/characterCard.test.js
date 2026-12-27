@@ -154,6 +154,26 @@ describe('карточка персонажа: состав', () => {
     expect(passes[0].getAttribute('title')).toBe('Оружие: 12');
   });
 
+  it('золото и серебро — отдельной строкой над подвалом, без истории и даты', () => {
+    expect(card.querySelector('.card-wallet')).toBeNull();
+    const withMoney = full();
+    withMoney.gameGold = 2_000_000_000;
+    withMoney.gameSilver = 2_000_000_000;
+    withMoney.gameMoneyUpdatedAt = '2026-12-28T10:00:00.000Z';
+    withMoney.gameMoneyHistory = [{ deltaGold: 2_000_000_000, deltaSilver: 0, gold: 2_000_000_000, silver: 0 }];
+    state.characters = [withMoney];
+    renderCharacters();
+    const moneyCard = document.querySelector('.character-card');
+    const wallet = moneyCard.querySelector('.card-wallet');
+    expect(wallet).not.toBeNull();
+    expect(wallet.textContent).toContain('Золото');
+    expect(wallet.textContent).toContain('Серебро');
+    expect(wallet.textContent).toContain('2\u00a0000\u00a0000\u00a0000');
+    expect(wallet.textContent).not.toContain('История');
+    expect(wallet.textContent).not.toContain('Обновлено');
+    expect(wallet.nextElementSibling?.classList.contains('card-footer')).toBe(true);
+  });
+
   it('кнопки: игра, сайт, архив — и клик по карточке ведёт в профиль', () => {
     expect(card.querySelector('.card-actions .play')).not.toBeNull();
     expect(card.querySelector('.card-actions [aria-label="Открыть сайт"]')).not.toBeNull();

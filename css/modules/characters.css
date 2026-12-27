@@ -309,6 +309,34 @@
   opacity: 1;
 }
 
+/* Кошелёк над подвалом: строка не участвует в раскладке подвала, поэтому длинные суммы
+   не сдвигают проходки и кнопки действий. */
+.card-wallet {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 14px;
+  padding: 6px 12px 6px 14px;
+  border-top: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.02);
+  font-size: 0.7rem;
+  color: var(--muted);
+}
+.card-wallet span {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  white-space: nowrap;
+}
+.card-wallet b {
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.card-wallet-gold {
+  color: var(--gold) !important;
+}
+
 /* --- Подвал ---
    Проходки и кнопки всегда в одну строку. Раньше здесь стоял `flex-wrap: wrap`, и когда карточка
    становилась чуть уже (полноэкранный режим: при `--content-max` влезает больше колонок, и колонка

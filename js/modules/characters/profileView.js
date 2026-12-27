@@ -7,7 +7,7 @@ import { persist } from '../../core/storage.js';
 import { escapeHtml } from '../../core/utils.js';
 import { maskText, streamerMode, displayNick } from '../../core/privacy.js';
 import { formatCoins, needsCoinRecheck } from '../../core/coins.js';
-import { formatGameMoney, formatGameMoneyDelta, normalizeGameMoneyHistory } from '../../core/gameMoney.js';
+import { formatGameMoney } from '../../core/gameMoney.js';
 import { mskStamp } from '../../core/msk.js';
 import {
   freshnessOf,
@@ -818,46 +818,18 @@ function coinBlockHtml(char) {
     ${needsCoinRecheck(char) ? '<small data-coin-warn style="display:block; margin-top:4px; color:#f7768e; max-width:200px;" title="Раньше баланс с запятой (28,5) мог записаться как 285. Откройте «🔄 Проверить» → «Перепроверить баланс»: значение будет прочитано с сайта заново.">⚠ Баланс записан до исправления — перепроверьте</small>' : ''}`;
 }
 
-/** Внутриигровые золото (юани) и серебро и история их изменений (из записи Warden). */
+/** Внутриигровые золото (юани) и серебро (из записи Warden): только текущие суммы. */
 function gameMoneyPanelHtml(char) {
-  const history = normalizeGameMoneyHistory(char.gameMoneyHistory);
-  const tracked = char.gameMoneyUpdatedAt != null || history.length > 0;
-  const when = value => {
-    const d = value ? new Date(value) : null;
-    return d && !isNaN(d.getTime()) ? mskStamp(d) : 'Неизвестно';
-  };
-  const last = char.gameMoneyUpdatedAt ? when(char.gameMoneyUpdatedAt) : 'ещё не обновлялось';
-  const rows = history
-    .map(entry => {
-      const changes = [];
-      if (entry.deltaGold)
-        changes.push(
-          `Золото <b class="${entry.deltaGold > 0 ? 'money-up' : 'money-down'}">${formatGameMoneyDelta(entry.deltaGold)}</b>`
-        );
-      if (entry.deltaSilver)
-        changes.push(
-          `Серебро <b class="${entry.deltaSilver > 0 ? 'money-up' : 'money-down'}">${formatGameMoneyDelta(entry.deltaSilver)}</b>`
-        );
-      return `<div class="pf-money-history-row">
-        <span class="pf-money-history-time">${escapeHtml(when(entry.date))}</span>
-        <span class="pf-money-history-change">${changes.join(' · ')}</span>
-        <span class="pf-money-history-after muted">стало: ${formatGameMoney(entry.gold)} / ${formatGameMoney(entry.silver)}</span>
-      </div>`;
-    })
-    .join('');
+  const tracked =
+    char.gameMoneyUpdatedAt != null ||
+    Number(char.gameGold) > 0 ||
+    Number(char.gameSilver) > 0 ||
+    (Array.isArray(char.gameMoneyHistory) && char.gameMoneyHistory.length > 0);
   return `
     <div class="pf-money-values">
       <div><small>Золото (юани)</small><strong>${tracked ? formatGameMoney(char.gameGold) : '—'}</strong></div>
       <div><small>Серебро</small><strong>${tracked ? formatGameMoney(char.gameSilver) : '—'}</strong></div>
-    </div>
-    <small class="muted pf-money-updated">Обновлено: ${escapeHtml(last)} · из записи Warden</small>
-    <details class="pf-money-history">
-      <summary>История изменений (${history.length})</summary>
-      <div class="pf-money-history-list">${
-        rows ||
-        '<div class="pf-money-history-empty muted">Изменений пока не было — история появится, когда суммы поменяются.</div>'
-      }</div>
-    </details>`;
+    </div>`;
 }
 
 /** Одна строка «↳ доп. пати: N» под основной; список, в каких ещё пати состоит персонаж, раскрывается по клику. */

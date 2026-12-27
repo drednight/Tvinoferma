@@ -5,6 +5,7 @@ import { withPreservedScroll } from '../../core/scrollPreservation.js';
 import { persist } from '../../core/storage.js';
 import { escapeHtml } from '../../core/utils.js';
 import { formatCoins, needsCoinRecheck } from '../../core/coins.js';
+import { formatGameMoney } from '../../core/gameMoney.js';
 import { toast, showModal, closeModal, confirmModal, openActionMenu } from '../../core/ui.js';
 import { renderParties } from '../parties/index.js';
 
@@ -796,6 +797,17 @@ function generateCardHTML(char, { archived = false } = {}) {
     const imgPath = pt.img;
     return `<span class="pass-item" title="${pt.label}: ${count}"><img class="pass-icon-img" src="${imgPath}" alt="${pt.label}" /><span>${count}</span></span>`;
   }).join('');
+  const gameMoneyTracked =
+    char.gameMoneyUpdatedAt != null ||
+    Number(char.gameGold) > 0 ||
+    Number(char.gameSilver) > 0 ||
+    (Array.isArray(char.gameMoneyHistory) && char.gameMoneyHistory.length > 0);
+  const gameMoneyHtml = gameMoneyTracked
+    ? `<div class="card-wallet" title="Золото и серебро из инвентаря (Warden)">
+         <span>🪙 Золото <b class="card-wallet-gold">${formatGameMoney(char.gameGold)}</b></span>
+         <span>💰 Серебро <b class="card-wallet-silver">${formatGameMoney(char.gameSilver)}</b></span>
+       </div>`
+    : '';
 
   // Предупреждение о балансе: видно сразу на карточке, а не только в профиле
   const coinWarn = needsCoinRecheck(char)
@@ -916,6 +928,8 @@ function generateCardHTML(char, { archived = false } = {}) {
               </div>
            </div>
         </div>
+
+        ${gameMoneyHtml}
 
         <footer class="card-footer">
            <!-- Левая часть: Проходки -->
