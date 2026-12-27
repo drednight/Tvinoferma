@@ -26,6 +26,8 @@ pub struct GemSnapshot {
     pub weapon: Option<u64>,
     pub relic: Option<u64>,
     pub armor: Option<u64>,
+    pub gold: Option<u64>,
+    pub silver: Option<u64>,
     pub stats: Option<SelfStats>,
     pub stats_sets: Option<StatsSets>,
     pub realm: Option<RealmInfo>,
@@ -203,6 +205,7 @@ pub fn scan_dir(dir: &Path) -> Vec<GemSnapshot> {
         };
         let entries = containers::extract(&data, &packets);
         let (has_inventory, counts) = gem_counts(&entries);
+        let money = containers::money(&data, &packets);
         let (stats, stats_sets) = super::stats::extract_full(&data, &packets);
         let realm = super::realm::extract(&data, &packets, observer);
         let snap = GemSnapshot {
@@ -215,6 +218,8 @@ pub fn scan_dir(dir: &Path) -> Vec<GemSnapshot> {
             weapon: counts[0],
             relic: counts[1],
             armor: counts[2],
+            gold: money.map(|(gold, _)| gold),
+            silver: money.map(|(_, silver)| silver),
             stats,
             stats_sets,
             realm,
@@ -232,6 +237,10 @@ pub fn scan_dir(dir: &Path) -> Vec<GemSnapshot> {
                     if snap.realm.is_some() {
                         old.realm = snap.realm;
                     }
+                    if old.gold.is_none() && snap.gold.is_some() {
+                        old.gold = snap.gold;
+                        old.silver = snap.silver;
+                    }
                     continue;
                 }
                 let mut next = snap;
@@ -243,6 +252,10 @@ pub fn scan_dir(dir: &Path) -> Vec<GemSnapshot> {
                 }
                 if next.realm.is_none() {
                     next.realm = old.realm.take();
+                }
+                if next.gold.is_none() {
+                    next.gold = old.gold.take();
+                    next.silver = old.silver.take();
                 }
                 *old = next;
             }

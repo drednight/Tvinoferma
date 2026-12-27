@@ -27,6 +27,7 @@ import {
 } from './liveSync.js';
 import * as warden from './client.js';
 import { skyFromRealmLevel } from '../characters/skyProgress.js';
+import { formatGameMoney } from '../../core/gameMoney.js';
 
 const ERROR_TEXT = {
   warden_disabled: 'Warden недоступен в этой сборке.',
@@ -147,7 +148,7 @@ function charactersHtml(summary) {
   const rows = matchWardenCharacters(summary);
   if (!rows.length) return '<p class="muted">Персонажи и проходки ещё не расшифрованы.</p>';
   return `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px">
-    <thead><tr><th style="text-align:left">Ник в игре</th><th>ID</th><th>PID</th><th style="text-align:left">Персонаж Твинофермы</th><th>Оружие</th><th>Реликвия</th><th>Доспех</th><th style="text-align:left">Небо</th><th style="text-align:left">Характеристики</th><th style="text-align:left">Примечание</th></tr></thead>
+    <thead><tr><th style="text-align:left">Ник в игре</th><th>ID</th><th>PID</th><th style="text-align:left">Персонаж Твинофермы</th><th>Оружие</th><th>Реликвия</th><th>Доспех</th><th>Золото</th><th>Серебро</th><th style="text-align:left">Небо</th><th style="text-align:left">Характеристики</th><th style="text-align:left">Примечание</th></tr></thead>
     <tbody>${rows
       .map(
         c => `<tr>
@@ -162,6 +163,8 @@ function charactersHtml(summary) {
           <td style="text-align:center">${c.has_inventory ? Number(c.weapon ?? 0) : '—'}</td>
           <td style="text-align:center">${c.has_inventory ? Number(c.relic ?? 0) : '—'}</td>
           <td style="text-align:center">${c.has_inventory ? Number(c.armor ?? 0) : '—'}</td>
+          <td style="text-align:right;font-variant-numeric:tabular-nums">${c.gold != null ? escapeHtml(formatGameMoney(c.gold)) : '—'}</td>
+          <td style="text-align:right;font-variant-numeric:tabular-nums">${c.silver != null ? escapeHtml(formatGameMoney(c.silver)) : '—'}</td>
           <td>${realmHtml(c.realm)}</td>
           <td>${statsHtml(c.stats)}</td>
           <td class="muted">${c.has_inventory ? escapeHtml(c.session || '') : 'инвентарь не открывался'}</td>

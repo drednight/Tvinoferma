@@ -388,3 +388,36 @@ describe('Warden: обновление проходок по записи', () =
     expect(mocks.persist).not.toHaveBeenCalled();
   });
 });
+
+describe('Warden: золото и серебро из инвентаря', () => {
+  it('сохраняет баланс в карточку и ведёт историю только при изменении', async () => {
+    const summary = {
+      characters: [
+        {
+          character_id: 2,
+          character: 'Второй',
+          pid: null,
+          has_inventory: true,
+          gold: 0,
+          silver: 1478000423
+        }
+      ]
+    };
+    await applyWardenSummary(summary);
+    expect(state.characters[1].gameGold).toBe(0);
+    expect(state.characters[1].gameSilver).toBe(1478000423);
+    expect(state.characters[1].gameMoneyHistory).toHaveLength(1);
+    expect(mocks.persist).toHaveBeenCalled();
+    mocks.persist.mockClear();
+    await applyWardenSummary(summary);
+    expect(state.characters[1].gameMoneyHistory).toHaveLength(1);
+    expect(mocks.persist).not.toHaveBeenCalled();
+    await applyWardenSummary({
+      characters: [{ ...summary.characters[0], gold: 3, silver: 1477954423 }]
+    });
+    expect(state.characters[1].gameGold).toBe(3);
+    expect(state.characters[1].gameSilver).toBe(1477954423);
+    expect(state.characters[1].gameMoneyHistory).toHaveLength(2);
+    expect(state.characters[1].gameMoneyHistory[0]).toMatchObject({ deltaGold: 3, deltaSilver: -46000 });
+  });
+});

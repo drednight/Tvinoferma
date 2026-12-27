@@ -89,6 +89,8 @@ describe('Warden закрыт до включения пользователем
               weapon: 1,
               relic: 2,
               armor: 3,
+              gold: 0,
+              silver: 1479222424,
               realm: { level: 15, exp: 100 },
               stats: {
                 level: 100,
@@ -112,6 +114,7 @@ describe('Warden закрыт до включения пользователем
     expect(root.textContent).toContain('Остановить');
     expect(root.textContent).toContain('Новый сегмент');
     expect(root.textContent).toContain('Тестовый');
+    expect(root.textContent).toContain('1\u00a0479\u00a0222\u00a0424');
   });
 
   it('кнопки записи видны сразу, даже если сводка ещё читается', async () => {

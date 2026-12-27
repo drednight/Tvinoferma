@@ -292,6 +292,44 @@ pub fn extract(s2c: &[u8], packets: &[Pkt]) -> Vec<Entry> {
     latest.into_values().collect()
 }
 
+/// Деньги персонажа из команды `82` (`0x52`): `(золото, серебро)`.
+/// Тело пакета внутри опкода `34`:
+/// `[u16 cmd = 82][u32 золото][u32 неизвестное поле ≈ 1e9][u64 серебро]`.
+/// Встречается при входе в мир и при изменении кошелька; берём последнее значение.
+pub fn money(s2c: &[u8], packets: &[Pkt]) -> Option<(u64, u64)> {
+    let mut sorted: Vec<&Pkt> = packets.iter().filter(|p| p.opcode == 34).collect();
+    sorted.sort_by_key(|p| p.offset);
+    let mut last = None;
+    for p in sorted {
+        let Some(body) = s2c.get(p.body..p.body + p.len) else {
+            continue;
+        };
+        let Some((plen, q)) = read_cu(body, 0) else {
+            continue;
+        };
+        if plen < 18 || q.checked_add(plen).map(|e| e > body.len()).unwrap_or(true) {
+            continue;
+        }
+        let payload = &body[q..q + plen];
+        if u16::from_le_bytes([payload[0], payload[1]]) != 82 {
+            continue;
+        }
+        let gold = u32::from_le_bytes([payload[2], payload[3], payload[4], payload[5]]) as u64;
+        let silver = u64::from_le_bytes([
+            payload[10],
+            payload[11],
+            payload[12],
+            payload[13],
+            payload[14],
+            payload[15],
+            payload[16],
+            payload[17],
+        ]);
+        last = Some((gold, silver));
+    }
+    last
+}
+
 /// Названия предметов из справочника `Данные\справочники\elements_id_имена.csv`.
 /// Если справочника нет (например, в тестах), колонка названия остаётся пустой.
 pub fn catalog_names() -> &'static HashMap<u32, String> {
@@ -597,6 +635,22 @@ mod tests {
         assert_eq!(tables[0].name, "склад_ресурсов");
         assert_eq!(tables[0].rows.len(), 1);
         assert_eq!(tables[0].rows[0].cells[3].text, "7");
+    }
+
+    #[test]
+    fn money_reads_last_wallet_update() {
+        let mut s2c = Vec::new();
+        let mut first = vec![0x52, 0x00];
+        first.extend(0u32.to_le_bytes());
+        first.extend(1_000_000_000u32.to_le_bytes());
+        first.extend(1_478_000_423u64.to_le_bytes());
+        let mut second = vec![0x52, 0x00];
+        second.extend(15u32.to_le_bytes());
+        second.extend(1_000_000_000u32.to_le_bytes());
+        second.extend(1_477_954_423u64.to_le_bytes());
+        let p1 = packet(&mut s2c, &first);
+        let p2 = packet(&mut s2c, &second);
+        assert_eq!(money(&s2c, &[p1, p2]), Some((15, 1_477_954_423)));
     }
 
     #[test]

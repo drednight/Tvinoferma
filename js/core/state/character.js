@@ -9,6 +9,7 @@
 import { STATS_HISTORY_LIMIT } from '../../modules/characters/statsHistory.js';
 import { DEFAULT_STATS } from '../../modules/characters/stateManager.js';
 import { roundCoins, normalizeCoinHistory } from '../coins.js';
+import { normalizeGameMoney, normalizeGameMoneyHistory } from '../gameMoney.js';
 import { normalizePartyIds, resolveMainPartyId } from '../../modules/parties/membership.js';
 import { normalizeClassName } from '../constants.js';
 import { preserveSyncId } from './syncIdentity.js';
@@ -207,6 +208,11 @@ export function normalizeCharacter(input = {}) {
     ancientCoins: roundCoins(Number(input.ancientCoins) || 0),
     lastCoinUpdate: input.lastCoinUpdate || null,
     coinsParserV: Number(input.coinsParserV) || 0, // версия разбора баланса (см. needsCoinRecheck)
+    // Внутриигровые золото (юани) и серебро из инвентаря (Warden); история хранится в карточке.
+    gameGold: normalizeGameMoney(input.gameGold),
+    gameSilver: normalizeGameMoney(input.gameSilver),
+    gameMoneyUpdatedAt: input.gameMoneyUpdatedAt || null,
+    gameMoneyHistory: normalizeGameMoneyHistory(input.gameMoneyHistory),
 
     // --- Данные синхронизации с pwonline.ru (раньше терялись при перезапуске) ---
     isLoggedIn: input.isLoggedIn === true,

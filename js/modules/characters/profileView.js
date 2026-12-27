@@ -7,6 +7,7 @@ import { persist } from '../../core/storage.js';
 import { escapeHtml } from '../../core/utils.js';
 import { maskText, streamerMode, displayNick } from '../../core/privacy.js';
 import { formatCoins, needsCoinRecheck } from '../../core/coins.js';
+import { formatGameMoney, formatGameMoneyDelta, normalizeGameMoneyHistory } from '../../core/gameMoney.js';
 import { mskStamp } from '../../core/msk.js';
 import {
   freshnessOf,
@@ -345,6 +346,11 @@ export function openCharacterProfile(char, { onClose = () => {} } = {}) {
                 <div class="pf-pass"><img src="assets/icons/dungeons/pass-armor.webp" alt="" /><strong>${passes.armor || 0}</strong><small>Доспех</small></div>
                 <div class="pf-pass"><img src="assets/icons/dungeons/pass-relic.webp" alt="" /><strong>${passes.relic || 0}</strong><small>Реликвия</small></div>
               </div>
+            </div>
+
+            <div class="pf-panel" id="profile-game-money-panel">
+              <div class="pf-panel-title">Золото и серебро в игре</div>
+              ${gameMoneyPanelHtml(char)}
             </div>
 
             <div class="pf-panel">
@@ -810,6 +816,48 @@ function coinBlockHtml(char) {
     <small class="muted" style="display:block; margin-bottom:4px;">Древних монет</small>
     ${last}
     ${needsCoinRecheck(char) ? '<small data-coin-warn style="display:block; margin-top:4px; color:#f7768e; max-width:200px;" title="Раньше баланс с запятой (28,5) мог записаться как 285. Откройте «🔄 Проверить» → «Перепроверить баланс»: значение будет прочитано с сайта заново.">⚠ Баланс записан до исправления — перепроверьте</small>' : ''}`;
+}
+
+/** Внутриигровые золото (юани) и серебро и история их изменений (из записи Warden). */
+function gameMoneyPanelHtml(char) {
+  const history = normalizeGameMoneyHistory(char.gameMoneyHistory);
+  const tracked = char.gameMoneyUpdatedAt != null || history.length > 0;
+  const when = value => {
+    const d = value ? new Date(value) : null;
+    return d && !isNaN(d.getTime()) ? mskStamp(d) : 'Неизвестно';
+  };
+  const last = char.gameMoneyUpdatedAt ? when(char.gameMoneyUpdatedAt) : 'ещё не обновлялось';
+  const rows = history
+    .map(entry => {
+      const changes = [];
+      if (entry.deltaGold)
+        changes.push(
+          `Золото <b class="${entry.deltaGold > 0 ? 'money-up' : 'money-down'}">${formatGameMoneyDelta(entry.deltaGold)}</b>`
+        );
+      if (entry.deltaSilver)
+        changes.push(
+          `Серебро <b class="${entry.deltaSilver > 0 ? 'money-up' : 'money-down'}">${formatGameMoneyDelta(entry.deltaSilver)}</b>`
+        );
+      return `<div class="pf-money-history-row">
+        <span class="pf-money-history-time">${escapeHtml(when(entry.date))}</span>
+        <span class="pf-money-history-change">${changes.join(' · ')}</span>
+        <span class="pf-money-history-after muted">стало: ${formatGameMoney(entry.gold)} / ${formatGameMoney(entry.silver)}</span>
+      </div>`;
+    })
+    .join('');
+  return `
+    <div class="pf-money-values">
+      <div><small>Золото (юани)</small><strong>${tracked ? formatGameMoney(char.gameGold) : '—'}</strong></div>
+      <div><small>Серебро</small><strong>${tracked ? formatGameMoney(char.gameSilver) : '—'}</strong></div>
+    </div>
+    <small class="muted pf-money-updated">Обновлено: ${escapeHtml(last)} · из записи Warden</small>
+    <details class="pf-money-history">
+      <summary>История изменений (${history.length})</summary>
+      <div class="pf-money-history-list">${
+        rows ||
+        '<div class="pf-money-history-empty muted">Изменений пока не было — история появится, когда суммы поменяются.</div>'
+      }</div>
+    </details>`;
 }
 
 /** Одна строка «↳ доп. пати: N» под основной; список, в каких ещё пати состоит персонаж, раскрывается по клику. */

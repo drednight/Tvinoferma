@@ -8,6 +8,7 @@
 import { state, normalizeGameCharacterId } from '../../core/state.js';
 import { persist } from '../../core/storage.js';
 import { mskDate } from '../../core/msk.js';
+import { applyGameMoney } from '../../core/gameMoney.js';
 import { launchedOwners, rememberLaunched, renameLaunchedCharacter } from '../launcher/launchedWindows.js';
 import { hasStatsSnapshotOnDay, meaningfulStatsChange, rememberStatsBefore } from '../characters/statsHistory.js';
 import { skyFromRealmLevel } from '../characters/skyProgress.js';
@@ -258,6 +259,18 @@ async function applyWardenSummaryInner(summary, options = {}) {
       character.gameCharacterId = gameId;
       character.updatedAt = now;
       changed = true;
+    }
+    // Золото (юани) и серебро из инвентаря по записи Warden; история пишется в карточку.
+    if (row.gold != null && row.silver != null) {
+      const money = applyGameMoney(
+        character,
+        { gold: Number(row.gold), silver: Number(row.silver) },
+        { now, note: 'Warden: инвентарь' }
+      );
+      if (money.changed) {
+        character.updatedAt = now;
+        changed = true;
+      }
     }
     if (syncPasses && row.has_inventory && row.weapon != null && row.relic != null && row.armor != null) {
       const next = {
