@@ -162,6 +162,31 @@ function partyCardHtml(name, members) {
   const partyLeaderId = state.settings.gameMacros?.leaders?.[party?.id] || '';
   const canAssemble = PARTY_ASSEMBLY_ENABLED && !!party && !!partyLeaderId && activeMembers.length > 1;
   const partyHotkey = (party && state.settings.gameMacros?.partyHotkeys?.[party.id]) || '';
+  // Живой состав группы из игры (Warden): показываем последний подтверждённый состав
+  // того персонажа пати, у которого он есть; ПЛ приоритетнее остальных.
+  const teamHolder =
+    activeMembers
+      .filter(member => member.gameTeam && Array.isArray(member.gameTeam.members))
+      .sort((a, b) => {
+        const aLeader = a.id === partyLeaderId ? 1 : 0;
+        const bLeader = b.id === partyLeaderId ? 1 : 0;
+        if (aLeader !== bLeader) return bLeader - aLeader;
+        return String(b.gameTeam.updatedAt || '').localeCompare(String(a.gameTeam.updatedAt || ''));
+      })[0] || null;
+  const liveTeam = teamHolder?.gameTeam || null;
+  const liveTeamLabels = liveTeam
+    ? liveTeam.members.map(member => {
+        const nick = member.nick || `#${member.id}`;
+        return member.id === liveTeam.leaderId ? `★ ${nick}` : nick;
+      })
+    : [];
+  const liveTeamHtml = liveTeam
+    ? `<div class="pt-live-team" title="Состав группы в игре по записи Warden"><span>🎮 В игре:</span> ${
+        liveTeamLabels.length
+          ? `<b>${escapeHtml(liveTeamLabels.join(', '))}</b>`
+          : '<span class="muted">не в пати</span>'
+      }</div>`
+    : '';
 
   return `
         <article class="party-card-modern pt-card ${isExpanded ? 'is-expanded' : ''} ${isDraggable ? '' : 'is-none'}" data-party-name="${escapeHtml(name)}" style="${style}">
@@ -178,6 +203,7 @@ function partyCardHtml(name, members) {
                 ${members.length ? avatarStackHtml(members) : '<span class="muted pt-empty-note">Пока никого</span>'}
                 <div class="pt-online" title="Онлайн: ${stats.onlineCount} из ${activeMembers.length} активных"><span style="width:${onlinePct}%"></span></div>
             </div>
+            ${liveTeamHtml}
             <div class="pt-actions">
                 <button class="pt-btn pt-btn-launch launch-party-action-btn" type="button" data-party-name="${escapeHtml(name)}" ${activeMembers.length ? '' : 'disabled'}
                         title="${launchReady ? 'Запустить всю пати по очереди: уже запущенные окна пропускаются (GameCenter выбирается по большинству участников)' : activeMembers.length ? `Готовы к запуску: ${launchReady} из ${activeMembers.length}. Остальным нужен GameCenter и запомненный вход — проблемные окна будут пропущены, причина в журнале` : 'В пати нет активных персонажей'}">

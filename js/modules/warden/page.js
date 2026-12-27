@@ -144,11 +144,30 @@ function nickChoicesHtml(sync) {
   </div>`;
 }
 
+function teamHtml(character) {
+  const team = character?.team;
+  if (!team || !Array.isArray(team.members)) return '<span class="muted">—</span>';
+  if (!team.members.length) return '<span class="muted">не в пати</span>';
+  const leaderId = team.leader_id ?? team.leaderId;
+  const names = new Map(
+    (state.characters || [])
+      .filter(char => Number.isFinite(Number(char.gameCharacterId)))
+      .map(char => [Number(char.gameCharacterId), char.nick])
+  );
+  return [...team.members]
+    .sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0))
+    .map(member => {
+      const label = names.get(Number(member.id)) || `#${member.id}`;
+      return `${Number(member.id) === Number(leaderId) ? '★ ' : ''}${escapeHtml(label)}`;
+    })
+    .join(', ');
+}
+
 function charactersHtml(summary) {
   const rows = matchWardenCharacters(summary);
   if (!rows.length) return '<p class="muted">Персонажи и проходки ещё не расшифрованы.</p>';
   return `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px">
-    <thead><tr><th style="text-align:left">Ник в игре</th><th>ID</th><th>PID</th><th style="text-align:left">Персонаж Твинофермы</th><th>Оружие</th><th>Реликвия</th><th>Доспех</th><th>Золото</th><th>Серебро</th><th style="text-align:left">Небо</th><th style="text-align:left">Характеристики</th><th style="text-align:left">Примечание</th></tr></thead>
+    <thead><tr><th style="text-align:left">Ник в игре</th><th>ID</th><th>PID</th><th style="text-align:left">Персонаж Твинофермы</th><th>Оружие</th><th>Реликвия</th><th>Доспех</th><th>Золото</th><th>Серебро</th><th style="text-align:left">Группа в игре</th><th style="text-align:left">Небо</th><th style="text-align:left">Характеристики</th><th style="text-align:left">Примечание</th></tr></thead>
     <tbody>${rows
       .map(
         c => `<tr>
@@ -165,6 +184,7 @@ function charactersHtml(summary) {
           <td style="text-align:center">${c.has_inventory ? Number(c.armor ?? 0) : '—'}</td>
           <td style="text-align:right;font-variant-numeric:tabular-nums">${c.gold != null ? escapeHtml(formatGameMoney(c.gold)) : '—'}</td>
           <td style="text-align:right;font-variant-numeric:tabular-nums">${c.silver != null ? escapeHtml(formatGameMoney(c.silver)) : '—'}</td>
+          <td>${teamHtml(c)}</td>
           <td>${realmHtml(c.realm)}</td>
           <td>${statsHtml(c.stats)}</td>
           <td class="muted">${c.has_inventory ? escapeHtml(c.session || '') : 'инвентарь не открывался'}</td>

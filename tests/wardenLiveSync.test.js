@@ -421,3 +421,31 @@ describe('Warden: золото и серебро из инвентаря', () =>
     expect(state.characters[1].gameMoneyHistory[0]).toMatchObject({ deltaGold: 3, deltaSilver: -46000 });
   });
 });
+
+describe('Warden: живой состав группы', () => {
+  it('сохраняет состав в карточку и подставляет имена своих персонажей', async () => {
+    state.characters[0].gameCharacterId = 101;
+    state.characters[1].gameCharacterId = 202;
+    await applyWardenSummary({
+      characters: [
+        {
+          character_id: 202,
+          character: 'Второй',
+          pid: null,
+          team: {
+            leader_id: 202,
+            members: [
+              { id: 202, order: 0 },
+              { id: 101, order: 1 }
+            ]
+          }
+        }
+      ]
+    });
+    const team = state.characters[1].gameTeam;
+    expect(team).toBeTruthy();
+    expect(team.leaderId).toBe(202);
+    expect(team.members.map(member => member.nick)).toEqual(['Второй', 'Первый']);
+    expect(team.members[1].appCharacterId).toBe('first');
+  });
+});

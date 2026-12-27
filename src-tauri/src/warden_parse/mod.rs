@@ -15,6 +15,7 @@ pub mod gems;
 pub mod realm;
 pub mod stats;
 pub mod tables;
+pub mod team;
 
 use std::io::{BufReader, Read};
 use std::path::Path;

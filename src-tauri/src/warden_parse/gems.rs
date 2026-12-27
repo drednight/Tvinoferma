@@ -10,6 +10,7 @@ use super::containers;
 use super::frame::{self, PacketTimes};
 use super::realm::RealmInfo;
 use super::stats::{SelfStats, StatsSets};
+use super::team::TeamSnapshot;
 
 pub const GEM_WEAPON: u32 = 50410;
 pub const GEM_RELIC: u32 = 54687;
@@ -28,6 +29,7 @@ pub struct GemSnapshot {
     pub armor: Option<u64>,
     pub gold: Option<u64>,
     pub silver: Option<u64>,
+    pub team: Option<TeamSnapshot>,
     pub stats: Option<SelfStats>,
     pub stats_sets: Option<StatsSets>,
     pub realm: Option<RealmInfo>,
@@ -206,6 +208,7 @@ pub fn scan_dir(dir: &Path) -> Vec<GemSnapshot> {
         let entries = containers::extract(&data, &packets);
         let (has_inventory, counts) = gem_counts(&entries);
         let money = containers::money(&data, &packets);
+        let team = super::team::extract(&data, &packets);
         let (stats, stats_sets) = super::stats::extract_full(&data, &packets);
         let realm = super::realm::extract(&data, &packets, observer);
         let snap = GemSnapshot {
@@ -220,6 +223,7 @@ pub fn scan_dir(dir: &Path) -> Vec<GemSnapshot> {
             armor: counts[2],
             gold: money.map(|(gold, _)| gold),
             silver: money.map(|(_, silver)| silver),
+            team,
             stats,
             stats_sets,
             realm,
@@ -241,6 +245,9 @@ pub fn scan_dir(dir: &Path) -> Vec<GemSnapshot> {
                         old.gold = snap.gold;
                         old.silver = snap.silver;
                     }
+                    if old.team.is_none() && snap.team.is_some() {
+                        old.team = snap.team;
+                    }
                     continue;
                 }
                 let mut next = snap;
@@ -256,6 +263,9 @@ pub fn scan_dir(dir: &Path) -> Vec<GemSnapshot> {
                 if next.gold.is_none() {
                     next.gold = old.gold.take();
                     next.silver = old.silver.take();
+                }
+                if next.team.is_none() {
+                    next.team = old.team.take();
                 }
                 *old = next;
             }

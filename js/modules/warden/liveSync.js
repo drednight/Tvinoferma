@@ -9,6 +9,7 @@ import { state, normalizeGameCharacterId } from '../../core/state.js';
 import { persist } from '../../core/storage.js';
 import { mskDate } from '../../core/msk.js';
 import { applyGameMoney } from '../../core/gameMoney.js';
+import { buildGameTeam } from '../../core/gameTeam.js';
 import { launchedOwners, rememberLaunched, renameLaunchedCharacter } from '../launcher/launchedWindows.js';
 import { hasStatsSnapshotOnDay, meaningfulStatsChange, rememberStatsBefore } from '../characters/statsHistory.js';
 import { skyFromRealmLevel } from '../characters/skyProgress.js';
@@ -270,6 +271,28 @@ async function applyWardenSummaryInner(summary, options = {}) {
       if (money.changed) {
         character.updatedAt = now;
         changed = true;
+      }
+    }
+    // Живой состав группы/рейда из Warden (команда 639): храним последний подтверждённый состав.
+    if (row.team && typeof row.team === 'object') {
+      const nextTeam = buildGameTeam(row.team, allCharacters(), now);
+      if (nextTeam) {
+        const prev = character.gameTeam;
+        const signature = team =>
+          JSON.stringify({
+            leaderId: team?.leaderId ?? null,
+            members: (team?.members || []).map(member => [
+              member.id,
+              member.order,
+              member.nick || '',
+              member.appCharacterId || null
+            ])
+          });
+        if (signature(prev) !== signature(nextTeam)) {
+          character.gameTeam = nextTeam;
+          character.updatedAt = now;
+          changed = true;
+        }
       }
     }
     if (syncPasses && row.has_inventory && row.weapon != null && row.relic != null && row.armor != null) {

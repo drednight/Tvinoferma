@@ -28,6 +28,8 @@ import {
   partyAssemblyPlan,
   savedPartyPointIds
 } from './partyPlan.js';
+import { layoutFileFor, layoutPartyPoint } from './partyLayout.js';
+import { teamHasMember } from '../../core/gameTeam.js';
 import { charactersInPartyOrdered } from '../parties/membership.js';
 import { selectMembersById } from '../launcher/launchSelection.js';
 import {
@@ -730,6 +732,109 @@ async function partyPointFor(row, point) {
   return variant;
 }
 
+async function readCharacterLayout(character, cache = null) {
+  const path = layoutFileFor(character, state.settings);
+  if (!path) return null;
+  if (cache?.has(path)) return cache.get(path);
+  let layout;
+  try {
+    layout = await native('layout_read', {
+      path,
+      systemSettings: String(state.settings?.launcher?.layoutSystemSettings || '').trim() || null
+    });
+  } catch {
+    layout = null;
+  }
+  cache?.set(path, layout);
+  return layout;
+}
+
+/**
+ * Точка роли: сначала сохранённая калибровка (с вариантом под геометрию окна),
+ * затем раскладка игры Layout/<id>.ini, из которой координаты считаются автоматически.
+ */
+async function partyRolePoint(role, row, character, fallbackPoint, layoutCache) {
+  if (validPoint(fallbackPoint)) {
+    try {
+      return await partyPointFor(row, fallbackPoint);
+    } catch (error) {
+      if (!layoutFileFor(character, state.settings)) throw error;
+      const geometry = await act(row, 'client-info').catch(() => null);
+      const auto = layoutPartyPoint(role, await readCharacterLayout(character, layoutCache), geometry);
+      if (auto) return auto;
+      throw error;
+    }
+  }
+  if (!layoutFileFor(character, state.settings)) {
+    throw new Error(
+      `Не выбрана точка: ${PARTY_ROLE_LABELS[role] || role}. Задайте её в окне сборки или настройте Layout.`
+    );
+  }
+  const geometry = await act(row, 'client-info').catch(() => null);
+  if (!geometry) throw new Error(`Не удалось прочитать размер окна «${row.nick || row.pid}».`);
+  const auto = layoutPartyPoint(role, await readCharacterLayout(character, layoutCache), geometry);
+  if (auto) return auto;
+  throw new Error(
+    `Не выбрана точка: ${PARTY_ROLE_LABELS[role] || role}. Задайте её в окне сборки или настройте Layout.`
+  );
+}
+
+const PARTY_ROLE_LABELS = {
+  party: 'кнопка пати',
+  nick: 'поле ника',
+  invite: 'кнопка приглашения',
+  notify: 'иконка приглашения',
+  accept: 'кнопка «Да»'
+};
+
+function teamMemberMatches(team, character, nick = '') {
+  const gameId = Number(character?.gameCharacterId);
+  return teamHasMember(team, {
+    ...(Number.isFinite(gameId) && gameId > 0 ? { id: gameId } : {}),
+    nick: nick || character?.nick || '',
+    ...(character?.id ? { appCharacterId: character.id } : {})
+  });
+}
+
+/** Свежий состав группы из активной записи Warden (или null, если Warden не пишет). */
+async function readWardenTeam(leaderCharacter) {
+  try {
+    const { wardenEnabled } = await import('../warden/state.js');
+    if (!wardenEnabled()) return null;
+    const { wardenCaptureStatus } = await import('../warden/client.js');
+    const status = await wardenCaptureStatus().catch(() => null);
+    if (!status?.running) return null;
+    const { syncWardenNow } = await import('../warden/liveSync.js');
+    await syncWardenNow().catch(() => null);
+    return leaderCharacter?.gameTeam || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Дождаться подтверждения приглашения по составу группы Warden.
+ * Свой персонаж ищется по игровому ID/нику, внешний — по нику или появлению нового ID.
+ */
+async function waitWardenConfirmation(leaderCharacter, { character = null, nick = '', beforeIds = null }, timeoutMs) {
+  const deadline = performance.now() + Math.max(600, timeoutMs);
+  const { syncWardenNow } = await import('../warden/liveSync.js');
+  while (performance.now() <= deadline) {
+    await checkpoint();
+    await syncWardenNow().catch(() => null);
+    const team = leaderCharacter?.gameTeam || null;
+    if (team && Array.isArray(team.members)) {
+      if (teamMemberMatches(team, character, nick)) return { confirmed: true, team };
+      if (beforeIds) {
+        const ids = new Set(team.members.map(member => Number(member.id)));
+        if ([...ids].some(id => !beforeIds.has(id))) return { confirmed: true, team };
+      }
+    }
+    await wait(400);
+  }
+  return { confirmed: false, team: leaderCharacter?.gameTeam || null };
+}
+
 /**
  * Строка окна для выбранного ведущего персонажа (ПЛ или заменяющего окна).
  * Повторяет проверки resolveTargets: одно распознанное окно, без проблем с правами.
@@ -778,20 +883,13 @@ export async function inspectPartyAssembly(partyId, setup = {}) {
   const leaderId = String(setup.leaderCharId || c.leaders[partyId] || '');
   if (!leaderId) throw new Error('В настройках этой пати назначьте ПЛ.');
 
-  const roleNames = {
-    party: 'кнопка пати',
-    nick: 'поле ника',
-    invite: 'кнопка приглашения',
-    notify: 'иконка приглашения',
-    accept: 'кнопка «Да»'
-  };
+  const roleNames = PARTY_ROLE_LABELS;
   const chosen = {};
   const blocking = [];
   const chosenIds = setup.points || savedPartyPointIds(c);
-  for (const [role, label] of Object.entries(roleNames)) {
+  for (const role of Object.keys(roleNames)) {
     const point = c.points.find(item => item.id === String(chosenIds?.[role] || ''));
-    if (!validPoint(point)) blocking.push(`Не выбрана точка: ${label}.`);
-    else chosen[role] = point;
+    if (validPoint(point)) chosen[role] = point;
   }
 
   const selected = { ...c, partyId, leaders: { ...c.leaders, [partyId]: leaderId } };
@@ -834,37 +932,28 @@ export async function inspectPartyAssembly(partyId, setup = {}) {
   if (!others.length && !externalNicks.length) blocking.push('В пати нет участников с доступными окнами, кроме ПЛ.');
 
   const checks = [];
-  if (leader) {
-    for (const role of ['party', 'nick', 'invite']) {
-      if (!chosen[role]) continue;
-      try {
-        checks.push({ role, ok: true, point: await partyPointFor(leader, chosen[role]), nick: leader.nick });
-      } catch (error) {
-        const reason = macroErrorText(error);
-        checks.push({ role, ok: false, error: reason, nick: leader.nick });
-        blocking.push(`${roleNames[role]}: ${reason}`);
-      }
+  const layoutCache = new Map();
+  const checkRole = async (role, row, char, nickLabel) => {
+    try {
+      const point = await partyRolePoint(role, row, char, chosen[role], layoutCache);
+      checks.push({ role, ok: true, point, nick: nickLabel });
+    } catch (error) {
+      const reason = macroErrorText(error);
+      checks.push({ role, ok: false, error: reason, nick: nickLabel });
+      blocking.push(`${nickLabel} · ${roleNames[role]}: ${reason}`);
     }
+  };
+  if (leader && leaderChar) {
+    for (const role of ['party', 'nick', 'invite']) await checkRole(role, leader, leaderChar, leader.nick);
   }
   for (const member of others) {
-    for (const role of ['notify', 'accept']) {
-      if (!chosen[role]) continue;
-      try {
-        checks.push({ role, ok: true, point: await partyPointFor(member, chosen[role]), nick: member.nick });
-      } catch (error) {
-        const reason = macroErrorText(error);
-        checks.push({ role, ok: false, error: reason, nick: member.nick });
-        blocking.push(`${member.nick} · ${roleNames[role]}: ${reason}`);
-      }
-    }
+    const memberChar = (state.characters || []).find(char => String(char.id) === String(member.charId)) || null;
+    if (chosen.notify) await checkRole('notify', member, memberChar, member.nick);
+    await checkRole('accept', member, memberChar, member.nick);
   }
 
   return { party, leader, leaderId, others, skipped, chosen, checks, blocking, externalNicks };
 }
-
-/** Роли, без которых сборка невозможна: ведущее окно и получатель приглашения. */
-const PARTY_LEADER_ROLES = { party: 'кнопка пати', nick: 'поле ника', invite: 'кнопка приглашения' };
-const PARTY_MEMBER_ROLES = { notify: 'иконка приглашения', accept: 'кнопка «Да»' };
 
 /**
  * Запуск сборки пати по сохранённым настройкам — для горячей клавиши и оверлея.
@@ -898,17 +987,6 @@ export async function startPartyAssembly(partyId, options = {}) {
     return openDialog('В настройках этой пати назначьте ПЛ: без ведущего окна сборка невозможна.', 'leader');
   if (!(state.characters || []).some(char => String(char.id) === String(leaderId)))
     return openDialog('ПЛ не найден среди персонажей. Назначьте его заново в настройках пати.', 'leader');
-  const chosenIds = options.points || savedPartyPointIds(c);
-  const missingLeader = Object.entries(PARTY_LEADER_ROLES).filter(role => {
-    const point = c.points.find(item => item.id === String(chosenIds?.[role[0]] || ''));
-    return !validPoint(point);
-  });
-  if (missingLeader.length)
-    return openDialog(
-      `Не откалиброваны точки сборки: ${missingLeader.map(role => role[1]).join(', ')}. Задайте их в окне сборки.`,
-      'points'
-    );
-
   let snapshotRows;
   try {
     snapshotRows = await listMacroWindows();
@@ -933,6 +1011,7 @@ export async function startPartyAssembly(partyId, options = {}) {
     return { ...opened, reason, windows: running };
   }
 
+  const chosenIds = options.points || savedPartyPointIds(c);
   try {
     const result = await runPartyAssembly(partyId, {
       points: chosenIds,
@@ -944,6 +1023,8 @@ export async function startPartyAssembly(partyId, options = {}) {
     return { ok: true, ...result };
   } catch (error) {
     const reason = macroErrorText(error);
+    if (reason.includes('Не выбрана точка'))
+      return openDialog(`${reason} Задайте точки в окне сборки или настройте Layout.`, 'points');
     notice = reason;
     log(reason, 'Собрать пати', false);
     await broadcast();
@@ -1014,13 +1095,60 @@ export async function runPartyAssembly(partyId, setup = {}) {
     );
   }
 
-  const points = {};
   const pointIds = setup.points || savedPartyPointIds(c);
-  const roleNames = { ...PARTY_LEADER_ROLES, ...(ownWithWindow.length ? PARTY_MEMBER_ROLES : {}) };
-  for (const [role, label] of Object.entries(roleNames)) {
-    const point = c.points.find(p => p.id === String(pointIds?.[role] || ''));
-    if (!validPoint(point)) throw new Error(`Не выбрана точка: ${label}.`);
-    points[role] = point;
+  const chosenPoint = role => c.points.find(point => point.id === String(pointIds?.[role] || ''));
+  // Живой состав группы из Warden: уже подтверждённых участников не приглашаем повторно,
+  // а после каждого приглашения ждём подтверждения появления участника в группе.
+  let liveTeam = await readWardenTeam(leaderChar);
+  const wardenTeamActive = !!liveTeam;
+  const alreadyInParty = [];
+  if (liveTeam) {
+    const keepOwn = [];
+    for (const item of ownWithWindow) {
+      const char = state.characters.find(row => String(row.id) === String(item.charId)) || null;
+      if (teamMemberMatches(liveTeam, char, item.nick)) alreadyInParty.push({ id: char?.id || '', nick: item.nick });
+      else keepOwn.push(item);
+    }
+    ownWithWindow.splice(0, ownWithWindow.length, ...keepOwn);
+    const keepOnly = [];
+    for (const item of inviteOnly) {
+      const char = item.charId ? state.characters.find(row => String(row.id) === String(item.charId)) : null;
+      if (teamMemberMatches(liveTeam, char, item.nick)) alreadyInParty.push({ id: char?.id || '', nick: item.nick });
+      else keepOnly.push(item);
+    }
+    inviteOnly.splice(0, inviteOnly.length, ...keepOnly);
+    if (alreadyInParty.length) {
+      const keys = new Set(alreadyInParty.map(item => nickKey(item.nick)));
+      for (let i = skipped.length - 1; i >= 0; i--) {
+        if (keys.has(nickKey(skipped[i].nick))) skipped.splice(i, 1);
+      }
+    }
+  }
+  if (!ownWithWindow.length && !inviteOnly.length) {
+    const names = alreadyInParty.map(item => item.nick);
+    if (!names.length) {
+      const why = skipped.length ? ` Пропущены: ${skipped.map(item => item.nick).join(', ')}.` : '';
+      throw new Error(
+        only
+          ? `У пропущенных участников всё ещё нет доступных окон.${why}`
+          : `В пати нет участников для приглашения.${why}`
+      );
+    }
+    const reason = `Пати «${party.name}» уже собрана: Warden подтверждает состав (${names.join(', ')}).`;
+    notice = reason;
+    log(reason, 'Собрать пати', true);
+    recordPartyAssemblyRun({
+      ok: true,
+      partyId,
+      partyName: party.name,
+      leader: leader.nick || String(leader.pid),
+      invited: 0,
+      autoAccepted: 0,
+      confirmed: 0,
+      skipped: skipped.map(item => item.nick),
+      elapsedMs: 0
+    });
+    return { invited: 0, autoAccepted: 0, confirmed: 0, skipped, inviteOnly: [], alreadyInParty: names, elapsedMs: 0 };
   }
   const delayMs = Math.max(300, Math.min(5000, Math.round(Number(setup.delayMs) || 1200)));
   const memberClick = setup.background ? 'click-background' : 'click';
@@ -1033,6 +1161,8 @@ export async function runPartyAssembly(partyId, setup = {}) {
   const startedAt = performance.now();
   let invited = 0;
   let autoAccepted = 0;
+  let confirmed = 0;
+  const unconfirmed = [];
   let currentStep = 'подготовка окон';
   busy = true;
   cancelled = false;
@@ -1061,17 +1191,26 @@ export async function runPartyAssembly(partyId, setup = {}) {
     );
     if (skipped.length)
       log(`Без автоподтверждения: ${skipped.map(item => `${item.nick} (${item.reason})`).join(', ')}.`);
+    const layoutCache = new Map();
+    if (alreadyInParty.length) log(`Уже в пати (по Warden): ${alreadyInParty.map(item => item.nick).join(', ')}.`);
     const leaderPoints = {
-      party: await partyPointFor(leader, points.party),
-      nick: await partyPointFor(leader, points.nick),
-      invite: await partyPointFor(leader, points.invite)
+      party: await partyRolePoint('party', leader, leaderChar, chosenPoint('party'), layoutCache),
+      nick: await partyRolePoint('nick', leader, leaderChar, chosenPoint('nick'), layoutCache),
+      invite: await partyRolePoint('invite', leader, leaderChar, chosenPoint('invite'), layoutCache)
     };
     const memberPoints = new Map();
     for (const item of ownWithWindow) {
-      memberPoints.set(item.row.pid, {
-        notify: await partyPointFor(item.row, points.notify),
-        accept: await partyPointFor(item.row, points.accept)
-      });
+      const memberChar = (state.characters || []).find(char => String(char.id) === String(item.charId)) || null;
+      const accept = await partyRolePoint('accept', item.row, memberChar, chosenPoint('accept'), layoutCache);
+      let notify = null;
+      if (validPoint(chosenPoint('notify'))) {
+        try {
+          notify = await partyRolePoint('notify', item.row, memberChar, chosenPoint('notify'), layoutCache);
+        } catch {
+          notify = null;
+        }
+      }
+      memberPoints.set(item.row.pid, { notify, accept });
     }
 
     await act(leader, 'focus');
@@ -1096,6 +1235,8 @@ export async function runPartyAssembly(partyId, setup = {}) {
 
     for (const item of ownWithWindow) {
       const member = item.row;
+      const memberChar = (state.characters || []).find(char => String(char.id) === String(item.charId)) || null;
+      const beforeIds = liveTeam ? new Set((liveTeam.members || []).map(row => Number(row.id))) : null;
       await checkpoint();
       currentStep = `приглашение ${member.nick || member.pid}`;
       progress(
@@ -1105,34 +1246,78 @@ export async function runPartyAssembly(partyId, setup = {}) {
       await inviteNick(member.nick);
 
       const target = memberPoints.get(member.pid);
-      currentStep = `открытие приглашения у ${member.nick || member.pid}`;
-      if (!setup.background) {
+      if (target.notify) {
+        currentStep = `открытие приглашения у ${member.nick || member.pid}`;
+        if (!setup.background) {
+          await act(member, 'focus');
+          await wait(delayMs);
+        }
+        await act(member, memberClick, { point: target.notify });
+        await wait(delayMs);
+      }
+      currentStep = `подтверждение у ${member.nick || member.pid}`;
+      if (!setup.background && !target.notify) {
         await act(member, 'focus');
         await wait(delayMs);
       }
-      await act(member, memberClick, { point: target.notify });
-      await wait(delayMs);
-      currentStep = `подтверждение у ${member.nick || member.pid}`;
       await act(member, memberClick, { point: target.accept });
       await wait(delayMs);
       invited += 1;
       autoAccepted += 1;
+      if (wardenTeamActive) {
+        currentStep = `подтверждение в пати ${member.nick || member.pid}`;
+        const check = await waitWardenConfirmation(
+          leaderChar,
+          { character: memberChar, nick: member.nick, beforeIds },
+          Math.max(1500, delayMs * 2)
+        );
+        if (leaderChar.gameTeam) liveTeam = leaderChar.gameTeam;
+        if (check.confirmed) {
+          confirmed += 1;
+          log(`Warden подтвердил: ${member.nick || member.pid} в пати.`);
+        } else {
+          unconfirmed.push(member.nick || String(member.pid));
+          log(`Warden не подтвердил вступление: ${member.nick || member.pid}.`);
+        }
+      }
     }
     for (const item of inviteOnly) {
+      const memberChar = item.charId
+        ? (state.characters || []).find(char => String(char.id) === String(item.charId)) || null
+        : null;
+      const beforeIds = liveTeam ? new Set((liveTeam.members || []).map(row => Number(row.id))) : null;
       await checkpoint();
       currentStep = `приглашение ${item.nick}`;
       progress(`Сборка пати: приглашение ${item.nick} (${invited + 1}/${ownWithWindow.length + inviteOnly.length})…`);
       log(`Приглашение без автоподтверждения: ${item.nick} (${item.reason}).`);
       await inviteNick(item.nick);
       invited += 1;
+      if (wardenTeamActive) {
+        currentStep = `подтверждение в пати ${item.nick}`;
+        const check = await waitWardenConfirmation(
+          leaderChar,
+          { character: memberChar, nick: item.nick, beforeIds },
+          Math.max(1500, delayMs * 2)
+        );
+        if (leaderChar.gameTeam) liveTeam = leaderChar.gameTeam;
+        if (check.confirmed) {
+          confirmed += 1;
+          log(`Warden подтвердил: ${item.nick} в пати.`);
+        } else {
+          unconfirmed.push(item.nick);
+          log(`Warden не подтвердил вступление: ${item.nick}.`);
+        }
+      }
     }
     await checkpoint();
     await act(leader, 'focus').catch(() => {});
     const elapsedMs = Math.round(performance.now() - startedAt);
     executionState = 'finished';
     notice = `Пати «${party.name}»: приглашено ${invited} (автоприняли ${autoAccepted}) за ${(elapsedMs / 1000).toFixed(1)} с.${
-      skipped.length ? ` Без автоподтверждения: ${skipped.map(item => item.nick).join(', ')}.` : ''
-    } Проверьте состав в игре.`;
+      wardenTeamActive ? ` Warden подтвердил ${confirmed} из ${invited}.` : ''
+    }${unconfirmed.length ? ` Не подтверждены Warden: ${unconfirmed.join(', ')}.` : ''}${
+      alreadyInParty.length ? ` Уже были в пати: ${alreadyInParty.map(item => item.nick).join(', ')}.` : ''
+    }${skipped.length ? ` Без автоподтверждения: ${skipped.map(item => item.nick).join(', ')}.` : ''} Проверьте состав в игре.`;
     recordPartyAssemblyRun({
       ok: true,
       partyId,
@@ -1140,10 +1325,21 @@ export async function runPartyAssembly(partyId, setup = {}) {
       leader: leader.nick || String(leader.pid),
       invited,
       autoAccepted,
+      confirmed,
+      alreadyInParty: alreadyInParty.map(item => item.nick),
       skipped: skipped.map(item => item.nick),
       elapsedMs
     });
-    return { invited, autoAccepted, skipped, inviteOnly: inviteOnly.map(item => item.nick), elapsedMs };
+    return {
+      invited,
+      autoAccepted,
+      confirmed,
+      unconfirmed,
+      alreadyInParty: alreadyInParty.map(item => item.nick),
+      skipped,
+      inviteOnly: inviteOnly.map(item => item.nick),
+      elapsedMs
+    };
   } catch (error) {
     const stopped = cancelled || stopRevision !== stopRevisionBefore;
     executionState = stopped ? 'stopped' : 'failed';

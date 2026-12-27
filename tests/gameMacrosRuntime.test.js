@@ -2074,3 +2074,41 @@ describe('сборка всей пати и сохранённые группы 
     expect(texts).toEqual(['Beta']);
   });
 });
+
+describe('сборка пати по точкам из Layout и живому составу Warden', () => {
+  it('считает точки из раскладки и собирает пати без ручной калибровки', async () => {
+    state.parties = [{ id: 'p', name: 'Пати' }];
+    state.characters = [
+      { id: 'a', nick: 'Alpha', class: 'Жрец', partyIds: ['p'], gameCharacterId: 1001 },
+      { id: 'b', nick: 'Beta', class: 'Воин', partyIds: ['p'], gameCharacterId: 1002 }
+    ];
+    state.settings.gameMacros.leaders = { p: 'a' };
+    state.settings.gameMacros.points = [];
+    state.settings.launcher = { ...(state.settings.launcher || {}), layoutDir: 'C:\\Layout' };
+    const beta = { ...client, pid: 20, hwnd: 200, startedAt: 2000, title: 'Beta — Воин' };
+    const layout = {
+      entries: [
+        { name: 'Win_Main2', x: 89.257813, y: 93.285713 },
+        { name: 'Win_ArrangeTeam', x: 80.742188, y: 51.142857 },
+        { name: 'Tmpl_Msgbox', x: 44.140625, y: 46.357143 }
+      ]
+    };
+    invoke.mockImplementation(async (command, args) => {
+      if (command === 'launcher_running_details') return [client, beta];
+      if (command === 'game_macro_action' && args.action === 'client-info')
+        return { width: 2560, height: 1400, dpi: 96 };
+      if (command === 'layout_read') return layout;
+      return null;
+    });
+    const result = await runtime.runPartyAssembly('p', { delayMs: 300 });
+    expect(result.invited).toBe(1);
+    expect(result.autoAccepted).toBe(1);
+    const clicks = invoke.mock.calls.filter(
+      ([command, args]) => command === 'game_macro_action' && args.action === 'click'
+    );
+    expect(clicks.some(([, args]) => args.point?.x === 2381 && args.point?.y === 1327)).toBe(true);
+    expect(clicks.some(([, args]) => args.target?.pid === 20 && args.point?.x === 1280 && args.point?.y === 726)).toBe(
+      true
+    );
+  });
+});

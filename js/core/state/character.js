@@ -10,6 +10,7 @@ import { STATS_HISTORY_LIMIT } from '../../modules/characters/statsHistory.js';
 import { DEFAULT_STATS } from '../../modules/characters/stateManager.js';
 import { roundCoins, normalizeCoinHistory } from '../coins.js';
 import { normalizeGameMoney, normalizeGameMoneyHistory } from '../gameMoney.js';
+import { normalizeGameTeam } from '../gameTeam.js';
 import { normalizePartyIds, resolveMainPartyId } from '../../modules/parties/membership.js';
 import { normalizeClassName } from '../constants.js';
 import { preserveSyncId } from './syncIdentity.js';
@@ -213,6 +214,7 @@ export function normalizeCharacter(input = {}) {
     gameSilver: normalizeGameMoney(input.gameSilver),
     gameMoneyUpdatedAt: input.gameMoneyUpdatedAt || null,
     gameMoneyHistory: normalizeGameMoneyHistory(input.gameMoneyHistory),
+    gameTeam: normalizeGameTeam(input.gameTeam),
 
     // --- Данные синхронизации с pwonline.ru (раньше терялись при перезапуске) ---
     isLoggedIn: input.isLoggedIn === true,
