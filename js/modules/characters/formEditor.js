@@ -117,6 +117,12 @@ export function openCharacterForm(char = null) {
               <div class="field cf-field"><label>Уровень</label><input class="input" type="number" name="level" value="${currentChar.level}" min="1" /></div>
               <div class="field cf-field"><label>Основная пати</label><select class="select" name="mainParty" id="char-main-party">${mainOptions}</select></div>
             </div>
+            <div class="field cf-field">
+              <label class="cf-hint-label">Игровой ID персонажа <small class="muted">(числовой ID для Layout&lt;ID&gt;.ini; можно оставить пустым)</small></label>
+              <input class="input" type="text" inputmode="numeric" name="game-character-id" value="${escapeHtml(
+                currentChar.gameCharacterId ? String(currentChar.gameCharacterId) : ''
+              )}" placeholder="Например: 2069946672" />
+            </div>
           </div>
 
           <div class="pf-panel">
@@ -397,6 +403,7 @@ export function openCharacterForm(char = null) {
           ...currentChar,
           nick: nick,
           class: getSafeStr('class'),
+          gameCharacterId: getSafeStr('game-character-id') || null,
           partyIds: partyIdsNext,
           mainPartyId: mainPartyNext,
           level: parseInt(formData.get('level'), 10) || 1,

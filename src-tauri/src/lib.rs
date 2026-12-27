@@ -78,6 +78,7 @@ mod input_arbiter;
 mod input_receiver;
 mod instance;
 mod launcher;
+mod layout_editor;
 mod layout_sync;
 mod marathons;
 mod notify;
@@ -88,6 +89,7 @@ mod profile;
 mod shortcut;
 mod site_auto_login;
 mod stats_ocr;
+mod system_settings;
 mod tray;
 mod vault;
 mod warden;
@@ -414,9 +416,22 @@ pub fn run() {
             // Layout: образец раскладки поверх остальных файлов папки
             commands::layout::layout_pick_folder,
             commands::layout::layout_pick_file,
+            commands::layout::layout_pick_systemsettings,
             commands::layout::layout_scan,
             commands::layout::layout_apply,
+            commands::layout::layout_create_missing,
             commands::layout::layout_unlock,
+            // редактор раскладки: чтение/запись .ini и размеры окон из interfaces.pck
+            commands::layout::layout_read,
+            commands::layout::layout_write,
+            commands::layout::layout_ui_sizes,
+            // отдельное окно настроек systemsettings.ini
+            commands::layout::systemsettings_read,
+            commands::layout::systemsettings_write,
+            commands::layout::systemsettings_snapshot,
+            commands::layout::systemsettings_presets_list,
+            commands::layout::systemsettings_preset_save,
+            commands::layout::systemsettings_preset_delete,
             launcher::launcher_start,
             launcher::launcher_running_clients,
             launcher::launcher_close_clients,

@@ -19,6 +19,7 @@ import { normalizePendingPollVotes } from '../../modules/guild/pollVoteQueue.js'
 import { normalizeGuildData } from '../../modules/guild/core.js';
 import { normalizePreflightMode } from '../../modules/launcher/preflight.js';
 import { normalizeSectionsSettings } from '../sections.js';
+import { normalizeLayoutPresets } from '../../modules/launcher/layoutPresetModel.js';
 
 const clone = value => JSON.parse(JSON.stringify(value));
 
@@ -54,6 +55,8 @@ function normalizeLauncherSettings(input = {}) {
   merged.preflight = normalizePreflightMode(merged.preflight);
   merged.layoutDir = String(merged.layoutDir ?? '').trim();
   merged.layoutTemplate = String(merged.layoutTemplate ?? '').trim();
+  merged.layoutSystemSettings = String(merged.layoutSystemSettings ?? '').trim();
+  merged.layoutPresets = normalizeLayoutPresets(merged.layoutPresets);
   return merged;
 }
 

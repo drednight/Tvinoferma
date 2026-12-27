@@ -261,7 +261,9 @@ export const DEFAULT_SETTINGS = {
     skipRunning: true, // не запускать персонажа, чьё окно игры уже открыто («Ник — Класс»): сразу переходить к следующему
     preflight: 'issues', // экран проверок перед запуском: 'issues' — только при проблемах, 'always' — всегда, 'off' — никогда
     layoutDir: '', // папка Layout игры (Настройки → Запуск игры → «Layout»)
-    layoutTemplate: '' // файл-образец layout, который копируется поверх остальных .ini в папке
+    layoutTemplate: '', // файл-образец layout, который копируется поверх остальных .ini в папке
+    layoutSystemSettings: '', // путь к systemsettings.ini игры: из него берутся RenderWid/RenderHei
+    layoutPresets: [] // именованные пресеты координат окон: [{ id, name, source, savedAt, entries }]
   },
   tray: {
     closeToTray: false,

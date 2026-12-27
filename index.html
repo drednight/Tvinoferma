@@ -37,6 +37,7 @@
   <link rel="stylesheet" href="/css/core/freshness.css" />
   <link rel="stylesheet" href="/css/core/serverStatus.css" />
   <link rel="stylesheet" href="/css/modules/launcher.css" />
+  <link rel="stylesheet" href="/css/modules/layoutEditor.css" />
   <link rel="stylesheet" href="/css/core/taskLog.css" />
   <link rel="stylesheet" href="/css/modules/parties.css" />
   <link rel="stylesheet" href="/css/modules/windowPicker.css" />
@@ -418,20 +419,29 @@
             <h3>🧩 Layout игры</h3>
             <p class="muted">Один ваш файл раскладки интерфейса — на все остальные в папке Layout.</p>
           </summary>
-          <p class="muted" style="margin-top: 0;">Укажите папку Layout и свой файл-образец (например, <code>2069946672.ini</code>). Кнопка «Применить» скопирует его поверх остальных <code>.ini</code> в этой папке и поставит на них «только для чтения» — с такой пометкой игра не перезапишет файлы своей раскладкой при выходе, так что менять layout можно не закрывая окна игры. Прежние файлы сохраняются в резервной копии. <code>systemsettings.ini</code> не меняется.</p>
+          <p class="muted" style="margin-top: 0;">Укажите папку Layout и свой файл-образец (например, <code>2069946672.ini</code>). Кнопка «Применить» скопирует его поверх остальных <code>.ini</code> в этой папке и поставит на них «только для чтения» — с такой пометкой игра не перезапишет файлы своей раскладкой при выходе, так что менять layout можно не закрывая окна игры. Прежние файлы сохраняются в резервной копии в <code>Документы\Твиноферма\layout_backups</code> (рядом с записями Warden). <code>systemsettings.ini</code> не меняется.</p>
+          <p class="muted" style="margin-top: 0;">Открыть <b>визуальный редактор</b>: фоном можно поставить скриншот игры, перетаскивать окна мышью и сохранить как один шаблон для всех, сразу во все <code>.ini</code> папки или отдельный файл персонажа. Размеры окон берутся из интерфейса игры. Перед входом в редактор обязательно укажите <b>папку Layout</b> и <b><code>systemsettings.ini</code> игры</b> — из него читаются <code>RenderWid</code>/<code>RenderHei</code> для координат окон; сам файл не изменяется.</p>
           <div class="settings-checks">
             <label>Папка Layout
-              <span class="row gap" style="align-items:center; flex-wrap:wrap;"><input class="input" type="text" id="layout-dir" data-setting="launcher.layoutDir" data-value-type="string" placeholder="C:\…\userdata\…\layout" style="min-width: 260px; flex: 1 1 260px;" /><button id="layout-dir-btn" class="btn secondary" type="button">📁 Выбрать…</button></span>
+              <span class="row gap" style="align-items:center; flex-wrap:wrap;"><input class="input" type="text" id="layout-dir" data-setting="launcher.layoutDir" data-value-type="string" placeholder="C:\…\element\userdata\Layout" style="min-width: 260px; flex: 1 1 260px;" /><button id="layout-dir-btn" class="btn secondary" type="button">📁 Выбрать…</button></span>
+            </label>
+            <label>systemsettings.ini игры
+              <span class="row gap" style="align-items:center; flex-wrap:wrap;"><input class="input" type="text" id="layout-systemsettings" data-setting="launcher.layoutSystemSettings" data-value-type="string" placeholder="C:\…\element\userdata\systemsettings.ini" style="min-width: 260px; flex: 1 1 260px;" /><button id="layout-systemsettings-btn" class="btn secondary" type="button" title="Выбрать файл systemsettings.ini игры (разрешение RenderWid/RenderHei)">📄 Выбрать…</button></span>
             </label>
             <label>Файл-образец
               <span class="row gap" style="align-items:center; flex-wrap:wrap;"><input class="input" type="text" id="layout-template" data-setting="launcher.layoutTemplate" data-value-type="string" placeholder="Файл .ini, который копируется на остальные" style="min-width: 260px; flex: 1 1 260px;" /><button id="layout-template-btn" class="btn secondary" type="button">📄 Выбрать…</button></span>
             </label>
           </div>
           <p class="muted" id="layout-summary" style="margin: 8px 0 0;"></p>
-          <div class="row gap" style="margin-top: 12px;">
-            <button id="layout-apply-btn" class="btn primary" type="button" title="Скопировать образец поверх остальных .ini и поставить «только для чтения»">Применить ко всем файлам</button>
+          <div class="row gap" style="margin-top: 12px; flex-wrap: wrap;">
+            <button id="layout-editor-btn" class="btn primary" type="button" title="Открыть визуальный редактор раскладки. Сначала укажите папку Layout и systemsettings.ini игры">🎨 Визуальный редактор…</button>
+            <button id="layout-systemsettings-open-btn" class="btn secondary" type="button" title="Открыть отдельное окно настроек systemsettings.ini игры: разрешение, графика, звук, интерфейс">⚙ Настройки systemsettings…</button>
+            <button id="layout-presets-btn" class="btn secondary" type="button" title="Сохранять именованные раскладки и применять их к шаблону или всем .ini">💾 Пресеты раскладок…</button>
+            <button id="layout-apply-btn" class="btn secondary" type="button" title="Скопировать образец поверх остальных .ini и поставить «только для чтения»">Применить ко всем файлам</button>
+            <button id="layout-create-missing-btn" class="btn ghost" type="button" title="Создать недостающие .ini для персонажей с числовым игровым ID (gameCharacterId). Они и так создаются автоматически при сохранении/импорте персонажей; кнопка нужна для ручной проверки">Создать layout по ID персонажей</button>
             <button id="layout-unlock-btn" class="btn ghost" type="button" title="Снять «только для чтения», чтобы игра снова могла сохранять свою раскладку">Снять «только для чтения»</button>
           </div>
+          <p class="muted" id="layout-presets-note" style="margin: 6px 0 0;">Пресеты сохраняют координаты окон и позволяют применить их к файлу-образцу или сразу ко всем <code>.ini</code> папки. Файлы вида <code>&lt;ID&gt;.ini</code> для персонажей с числовым игровым ID (<code>gameCharacterId</code>) создаются автоматически из файла-образца при запуске, сохранении или импорте персонажей (и сразу получают «только для чтения»); уже существующие файлы не меняются, персонажи без числового ID пропускаются. Кнопка ниже создаёт их вручную и показывает отчёт.</p>
           <p class="muted" id="layout-result" style="margin: 8px 0 0;"></p>
         </details>
 <details class="panel fold" id="settings-notifications">

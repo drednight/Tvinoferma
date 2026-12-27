@@ -48,9 +48,13 @@ describe('Layout: тексты', () => {
   });
 
   it('настройки пустые по умолчанию, пути обрезаются', () => {
-    const s = normalizeState({ characters: [], settings: { launcher: { layoutDir: '  C:\\L  ' } } }).settings;
+    const s = normalizeState({
+      characters: [],
+      settings: { launcher: { layoutDir: '  C:\\L  ', layoutSystemSettings: '  C:\\S.ini  ' } }
+    }).settings;
     expect(s.launcher.layoutTemplate).toBe('');
-    expect(layoutPaths(s)).toEqual({ dir: 'C:\\L', template: '' });
+    expect(s.launcher.layoutSystemSettings).toBe('C:\\S.ini');
+    expect(layoutPaths(s)).toEqual({ dir: 'C:\\L', template: '', systemSettings: 'C:\\S.ini' });
   });
 });
 
@@ -59,15 +63,21 @@ describe('Layout: разметка и команды', () => {
     const doc = new DOMParser().parseFromString(html, 'text/html');
     for (const id of [
       'layout-dir',
+      'layout-systemsettings',
       'layout-template',
       'layout-dir-btn',
+      'layout-systemsettings-btn',
+      'layout-systemsettings-open-btn',
       'layout-template-btn',
+      'layout-presets-btn',
+      'layout-create-missing-btn',
       'layout-apply-btn',
       'layout-unlock-btn'
     ]) {
       expect(doc.querySelector(`#settings-app #settings-layout #${id}`), id).not.toBeNull();
     }
     expect(doc.querySelector('[data-setting="launcher.layoutDir"]')).not.toBeNull();
+    expect(doc.querySelector('[data-setting="launcher.layoutSystemSettings"]')).not.toBeNull();
     expect(doc.querySelector('[data-setting="launcher.layoutTemplate"]')).not.toBeNull();
   });
 
@@ -75,7 +85,15 @@ describe('Layout: разметка и команды', () => {
     const lib = readFileSync('src-tauri/src/lib.rs', 'utf8');
     const rust = readFileSync('src-tauri/src/commands/layout.rs', 'utf8');
     const js = readFileSync('js/modules/launcher/layoutSync.js', 'utf8');
-    for (const cmd of ['layout_pick_folder', 'layout_pick_file', 'layout_scan', 'layout_apply', 'layout_unlock']) {
+    for (const cmd of [
+      'layout_pick_folder',
+      'layout_pick_file',
+      'layout_pick_systemsettings',
+      'layout_scan',
+      'layout_apply',
+      'layout_create_missing',
+      'layout_unlock'
+    ]) {
       expect(rust).toContain(`pub async fn ${cmd}(`);
       expect(lib).toContain(`commands::layout::${cmd}`);
       expect(js).toContain(`'${cmd}'`);
@@ -117,6 +135,123 @@ describe('Layout: кнопка «Применить»', () => {
     expect(confirm.mock.calls[0][0].text).not.toMatch(/закройте окна игры/i);
     expect(confirm.mock.calls[0][0].text).toContain('только для чтения');
     expect(confirm.mock.calls[0][0].text).toContain('не перезапишет');
+  });
+
+  it('создаёт недостающие layout только для персонажей с числовым ID', async () => {
+    document.body.innerHTML = `<div id="toast-root"></div>
+      <input id="layout-dir" /><input id="layout-template" /><p id="layout-summary"></p><p id="layout-result"></p>
+      <button id="layout-dir-btn"></button><button id="layout-template-btn"></button>
+      <button id="layout-create-missing-btn"></button>`;
+    state.settings.launcher.layoutDir = 'D:\\Layout';
+    state.settings.launcher.layoutTemplate = 'D:\\Layout\\base.ini';
+    const prevChars = state.characters;
+    state.characters = [
+      { nick: 'A', gameCharacterId: 2069946672 },
+      { nick: 'B', gameCharacterId: 1194512 },
+      { nick: 'C', gameCharacterId: null },
+      { nick: 'D', gameCharacterId: 'not-a-number' }
+    ];
+    let createArgs = null;
+    const invoke = async (cmd, args) => {
+      if (cmd === 'layout_scan') return { targets: [], templateInDir: true };
+      if (cmd === 'layout_create_missing') {
+        createArgs = args;
+        return { created: ['2069946672.ini'], existed: ['1194512.ini'], failed: [] };
+      }
+      return null;
+    };
+    try {
+      bindLayoutPanel({ invoke, confirm: vi.fn().mockResolvedValue(true) });
+      await tick();
+      await tick();
+      document.getElementById('layout-create-missing-btn').click();
+      await tick();
+      await tick();
+      expect(createArgs?.ids).toEqual(['2069946672', '1194512']);
+      expect(createArgs?.protect).toBe(true);
+      expect(document.getElementById('layout-result').textContent).toContain('создано 1');
+      expect(document.getElementById('layout-result').textContent).toContain('без ID: 2');
+    } finally {
+      state.characters = prevChars;
+    }
+  });
+
+  it('автоматически создаёт недостающие layout по ID персонажей при запуске панели', async () => {
+    mount();
+    const prevChars = state.characters;
+    state.characters = [
+      { nick: 'A', gameCharacterId: 2069946672 },
+      { nick: 'B', gameCharacterId: '154942192' },
+      { nick: 'C', gameCharacterId: null }
+    ];
+    const calls = [];
+    const invoke = async (cmd, args) => {
+      if (cmd === 'layout_scan') return { targets: [], templateInDir: true };
+      if (cmd === 'layout_create_missing') {
+        calls.push(args);
+        return { created: ['154942192.ini'], existed: ['2069946672.ini'], failed: [] };
+      }
+      return null;
+    };
+    try {
+      bindLayoutPanel({ invoke, confirm: vi.fn().mockResolvedValue(true) });
+      await tick();
+      await tick();
+      expect(calls).toHaveLength(1);
+      expect(calls[0]).toMatchObject({
+        dir: 'D:\\Layout',
+        template: 'D:\\Layout\\1.ini',
+        ids: ['2069946672', '154942192'],
+        protect: true
+      });
+      expect(document.getElementById('layout-result').textContent).toContain('Созданы layout по ID персонажей: 1');
+      expect(document.getElementById('layout-result').textContent).toContain('154942192.ini');
+    } finally {
+      state.characters = prevChars;
+    }
+  });
+
+  it('создаёт layout при сохранении персонажа и не повторяет запрос без изменений', async () => {
+    mount();
+    const prevChars = state.characters;
+    state.characters = [{ nick: 'A', gameCharacterId: 1001 }];
+    const calls = [];
+    const invoke = async (cmd, args) => {
+      if (cmd === 'layout_scan') return { targets: [], templateInDir: true };
+      if (cmd === 'layout_create_missing') {
+        calls.push(args);
+        return {
+          created: args.ids.includes('2002') ? ['2002.ini'] : [],
+          existed: args.ids.includes('2002') ? ['1001.ini'] : ['1001.ini'],
+          failed: []
+        };
+      }
+      return null;
+    };
+    try {
+      bindLayoutPanel({ invoke, confirm: vi.fn().mockResolvedValue(true) });
+      await tick();
+      await tick();
+      expect(calls).toHaveLength(1);
+      expect(calls[0].ids).toEqual(['1001']);
+
+      // То же состояние сохраняется ещё раз — лишнего IPC нет.
+      window.dispatchEvent(new CustomEvent('tf-persisted'));
+      await tick();
+      await tick();
+      expect(calls).toHaveLength(1);
+
+      // Добавили персонажа с новым ID — файл создаётся без перезапуска.
+      state.characters.push({ nick: 'B', gameCharacterId: 2002 });
+      window.dispatchEvent(new CustomEvent('tf-persisted'));
+      await tick();
+      await tick();
+      expect(calls).toHaveLength(2);
+      expect(calls[1].ids).toEqual(['1001', '2002']);
+      expect(document.getElementById('layout-result').textContent).toContain('2002.ini');
+    } finally {
+      state.characters = prevChars;
+    }
   });
 
   it('без подтверждения не применяет, с подтверждением — применяет', async () => {

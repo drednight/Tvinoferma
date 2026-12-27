@@ -5,6 +5,7 @@
 //! Команды для интерфейса — в `commands/layout.rs`.
 
 use serde::Serialize;
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -233,6 +234,58 @@ pub fn apply(
     Ok(report)
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateMissingReport {
+    /// Созданные `<ID>.ini` (файла раньше не было)
+    pub created: Vec<String>,
+    /// Файлы, которые уже существовали и не менялись
+    pub existed: Vec<String>,
+    pub failed: Vec<Failure>,
+}
+
+/// Создать недостающие `<ID>.ini` из образца для заранее известных игровых ID персонажей.
+/// Существующие файлы не трогаются; новые при `protect` сразу получают «только для чтения».
+pub fn create_missing(
+    dir: &Path,
+    template: &Path,
+    ids: &[String],
+    protect: bool,
+) -> Result<CreateMissingReport, String> {
+    check_dir(dir)?;
+    check_template(template)?;
+    let content = fs::read(template).map_err(|e| format!("Не удалось прочитать образец: {e}"))?;
+    let mut report = CreateMissingReport::default();
+    let mut seen: HashSet<String> = HashSet::new();
+    for raw in ids {
+        let id = raw.trim();
+        if id.is_empty() || !seen.insert(id.to_string()) {
+            continue;
+        }
+        if id.len() > 20 || !id.chars().all(|c| c.is_ascii_digit()) {
+            report.failed.push(Failure {
+                name: id.to_string(),
+                error: "ID персонажа должен состоять только из цифр".to_string(),
+            });
+            continue;
+        }
+        let name = format!("{id}.ini");
+        let path = dir.join(&name);
+        if path.exists() {
+            report.existed.push(name);
+            continue;
+        }
+        match fs::write(&path, &content)
+            .map_err(|e| e.to_string())
+            .and_then(|_| set_read_only(&path, protect))
+        {
+            Ok(()) => report.created.push(name),
+            Err(error) => report.failed.push(Failure { name, error }),
+        }
+    }
+    Ok(report)
+}
+
 /// Снимает «только для чтения» с тех же файлов, которые меняет `apply` (например, чтобы игра снова
 /// могла сохранять свою раскладку). Возвращает имена файлов, с которых пометка снята.
 pub fn unlock(dir: &Path, template: Option<&Path>) -> Result<Vec<String>, String> {
@@ -326,6 +379,10 @@ mod tests {
             fs::read_to_string(dir.join("1003.ini")).unwrap(),
             "[Windows]\nA=1\n"
         );
+        assert!(fs::metadata(dir.join("1003.ini"))
+            .unwrap()
+            .permissions()
+            .readonly());
         // второй запуск ничего не пишет: файлы уже совпадают
         let r2 = apply(&dir, &template, None).unwrap();
         assert!(r2.replaced.is_empty());
@@ -344,6 +401,26 @@ mod tests {
             "[Windows]\nX=9\n"
         );
         assert!(!scan(&dir, Some(&other)).unwrap().template_in_dir);
+    }
+
+    #[test]
+    fn creates_only_missing_character_layouts() {
+        let (dir, template) = setup("create-missing");
+        let ids = vec![
+            "1001".to_string(),
+            "3003".to_string(),
+            "3003".to_string(),
+            "bad/../id".to_string(),
+        ];
+        let r = create_missing(&dir, &template, &ids, true).unwrap();
+        assert_eq!(r.created, ["3003.ini"]);
+        assert_eq!(r.existed, ["1001.ini"]);
+        assert_eq!(r.failed.len(), 1);
+        assert_eq!(fs::read_to_string(dir.join("3003.ini")).unwrap(), "[Windows]\nA=1\n");
+        assert!(fs::metadata(dir.join("3003.ini")).unwrap().permissions().readonly());
+        // Повторный запуск ничего не создаёт
+        let r2 = create_missing(&dir, &template, &ids, true).unwrap();
+        assert!(r2.created.is_empty());
     }
 
     #[test]
