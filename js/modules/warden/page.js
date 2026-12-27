@@ -74,10 +74,17 @@ const fmtSize = bytes => {
   return `${(n / 1024 / 1024 / 1024).toFixed(2)} ГБ`;
 };
 
+const fmtElapsed = seconds => {
+  const total = Math.max(0, Math.floor(Number(seconds) || 0));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  return `${hours} ч ${String(minutes).padStart(2, '0')} мин`;
+};
+
 function captureText(c) {
   if (!c?.running) return '<span class="muted">Запись не идёт.</span>';
   return `<span class="warden-rec-on">● Запись идёт</span> <b>${escapeHtml(c.recording || '—')}</b>
-    <span class="muted">пакетов ${Number(c.packets) || 0}, ${fmtSize(c.bytes)}, ключей ${Number(c.keysCount) || 0}, расшифровано ${Number(c.decodedPackets) || 0}, пропущено ${Number(c.skipped) || 0}, ${Number(c.seconds || 0).toFixed(1)} с</span>`;
+    <span class="muted">пакетов ${Number(c.packets) || 0}, ${fmtSize(c.bytes)}, ключей ${Number(c.keysCount) || 0}, расшифровано ${Number(c.decodedPackets) || 0}, пропущено ${Number(c.skipped) || 0}, ${Number(c.seconds || 0).toFixed(1)} с (${fmtElapsed(c.seconds)})</span>`;
 }
 
 const fmtNum = n => Number(n).toLocaleString('ru-RU');

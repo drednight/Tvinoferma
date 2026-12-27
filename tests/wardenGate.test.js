@@ -108,6 +108,7 @@ describe('Warden закрыт до включения пользователем
     renderWardenPage(root);
     await vi.waitFor(() => expect(root.querySelector('[data-w-capture-stop]')).not.toBeNull());
     expect(root.textContent).toContain('Запись трафика');
+    expect(root.textContent).toContain('5.0 с (0 ч 00 мин)');
     expect(root.textContent).toContain('Остановить');
     expect(root.textContent).toContain('Новый сегмент');
     expect(root.textContent).toContain('Тестовый');
@@ -128,7 +129,7 @@ describe('Warden закрыт до включения пользователем
           packets: 10,
           bytes: 2048,
           skipped: 0,
-          seconds: 5,
+          seconds: 3725,
           keysCount: 1,
           decodedPackets: 3
         });
@@ -139,6 +140,7 @@ describe('Warden закрыт до включения пользователем
     const root = document.body.appendChild(document.createElement('div'));
     renderWardenPage(root);
     await vi.waitFor(() => expect(root.querySelector('[data-w-capture-stop]')?.disabled).toBe(false));
+    expect(root.textContent).toContain('3725.0 с (1 ч 02 мин)');
     expect(root.textContent).toContain('Остановить');
     expect(root.textContent).toContain('Новый сегмент');
   });
