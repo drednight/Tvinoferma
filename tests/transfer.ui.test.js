@@ -1106,6 +1106,50 @@ it('starts empty, filters multiple item names without changing selection, and ma
   expect($('[data-preview-send]').disabled).toBe(true);
 });
 
+it('global max applies only to filtered visible rows across characters and keeps earlier choices', async () => {
+  const a = [
+    { id: '1', name: 'Аметист', qty: 5 },
+    { id: '2', name: 'Аметист', qty: 5 },
+    { id: '3', name: 'Бриллиант', qty: 1 },
+    { id: '4', name: 'Зелье <тест>', qty: 1 }
+  ];
+  const b = [
+    { id: '5', name: 'Аметист', qty: 5 },
+    { id: '6', name: 'Зелье <тест>', qty: 1 }
+  ];
+  setRoster('a', rosterOf('77', { items: a }));
+  setRoster('b', rosterOf('88', { items: b }));
+  mocks.invoke.mockImplementation(async (cmd, args) => {
+    if (cmd !== 'read_transfer_page') return sent(args);
+    return {
+      status: 'ok',
+      roster: rosterOf(args.charId === 'a' ? '77' : '88', { items: args.charId === 'a' ? a : b })
+    };
+  });
+  const dlg = openTransferDialog({ ids: ['a', 'b'] });
+  pickRow('a', '5');
+  pickRow('b', '5');
+  $('#tr-plan-btn').click();
+  await vi.waitFor(() => expect(document.querySelectorAll('[data-item-group]')).toHaveLength(5));
+  const labels = [...document.querySelectorAll('[data-item-filter]')].map(el => el.closest('label'));
+  const sections = [...document.querySelectorAll('[data-transfer-section]')];
+  const values = section => [...section.querySelectorAll('[data-item-group]')].map(input => input.value);
+  labels[0].querySelector('input').click();
+  $('[data-items-max-visible]').click();
+  expect(values(sections[0])).toEqual(['2', '0', '0']);
+  expect(values(sections[1])).toEqual(['1', '0']);
+  expect($('[data-transfer-total]').textContent).toContain('3 набора');
+  labels[0].querySelector('input').click();
+  labels[2].querySelector('input').click();
+  $('[data-items-max-visible]').click();
+  expect(values(sections[0])).toEqual(['2', '0', '1']);
+  expect(values(sections[1])).toEqual(['1', '1']);
+  expect($('[data-transfer-total]').textContent).toContain('5 наборов');
+  $('[data-items-clear]').click();
+  expect([...document.querySelectorAll('[data-item-group]')].every(el => el.value === '0')).toBe(true);
+  dlg.close();
+});
+
 it('does not retain a selection if a refreshed site reuses an ID for a different item', async () => {
   let items = [{ id: '1', name: 'Старый', qty: 1, source: 'Одна акция' }];
   setRoster('a', rosterOf('77', { items }));

@@ -453,7 +453,7 @@ export function openTransferDialog({ ids = [] } = {}) {
         const nameIndex = new Map(itemNames.map((name, index) => [name, index]));
         preview.body.innerHTML =
           `<details class="tr-item-filter"><summary>Фильтр предметов <span data-item-filter-count>все</span></summary><div class="tr-item-filter-list">${itemNames.map((name, index) => `<label><input type="checkbox" data-item-filter="${index}"><span>${escapeHtml(name)}</span></label>`).join('') || '<span class="promo-muted">Предметы не найдены</span>'}</div><button type="button" class="btn ghost small" data-item-filter-clear>Показать все предметы</button></details>` +
-            '<div class="tr-preview-tools"><input class="input" type="search" data-item-search placeholder="Найти предмет" aria-label="Найти предмет"><button type="button" class="btn ghost small" data-items-clear>Снять всё</button><button type="button" class="btn ghost small" data-items-all>Поставить всё</button><span data-transfer-total role="status"></span></div><small class="promo-muted">Фильтр и поиск только скрывают строки, не изменяя выбор. Скрытые выбранные наборы тоже могут быть переданы, если выполнены остальные условия. «Максимум видимых» действует только на видимые строки персонажа; «Поставить всё» выбирает и скрытые строки.</small>' +
+            '<div class="tr-preview-tools"><input class="input" type="search" data-item-search placeholder="Найти предмет" aria-label="Найти предмет"><button type="button" class="btn ghost small" data-items-clear>Снять всё</button><button type="button" class="btn ghost small" data-items-all>Поставить всё</button><button type="button" class="btn ghost small" data-items-max-visible title="Выбрать максимум в видимых строках всех персонажей (фильтр и поиск по названию); скрытые и уже отмеченные другие предметы не меняются">Максимум по фильтру</button><span data-transfer-total role="status"></span></div><small class="promo-muted">Фильтр и поиск только скрывают строки, не изменяя выбор. Скрытые выбранные наборы тоже могут быть переданы, если выполнены остальные условия. «Максимум по фильтру» и «Максимум видимых» у персонажа действуют только на видимые строки и не трогают остальные; «Поставить всё» выбирает и скрытые строки.</small>' +
             notesHtml() +
             plans
               .filter(p => {
@@ -551,6 +551,15 @@ export function openTransferDialog({ ids = [] } = {}) {
           if (charMax) {
             charMax
               .closest('[data-transfer-section]')
+              .querySelectorAll('[data-transfer-group-row]:not([hidden]) [data-item-group]')
+              .forEach(input => {
+                input.value = input.max;
+                input.dispatchEvent(new Event('change', { bubbles: true }));
+              });
+            return;
+          }
+          if (event.target.closest('[data-items-max-visible]')) {
+            preview.body
               .querySelectorAll('[data-transfer-group-row]:not([hidden]) [data-item-group]')
               .forEach(input => {
                 input.value = input.max;
