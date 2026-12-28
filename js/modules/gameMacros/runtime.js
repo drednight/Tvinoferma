@@ -519,6 +519,7 @@ const act = async (row, action, extra = {}) => {
     text: null,
     rect: null,
     point: null,
+    repeat: null,
     ...extra
   });
   if (action === 'key-background' && result?.schema === 1) {
@@ -831,7 +832,7 @@ async function waitWardenConfirmation(leaderCharacter, { character = null, nick 
         if ([...ids].some(id => !beforeIds.has(id))) return { confirmed: true, team };
       }
     }
-    await wait(400);
+    await wait(250);
   }
   return { confirmed: false, team: leaderCharacter?.gameTeam || null };
 }
@@ -1163,7 +1164,10 @@ export async function runPartyAssembly(partyId, setup = {}) {
     });
     return { invited: 0, autoAccepted: 0, confirmed: 0, skipped, inviteOnly: [], alreadyInParty: names, elapsedMs: 0 };
   }
-  const delayMs = Math.max(300, Math.min(5000, Math.round(Number(setup.delayMs) || 1200)));
+  const delayMs = Math.max(150, Math.min(5000, Math.round(Number(setup.delayMs) || 500)));
+  const focusMs = Math.max(120, Math.round(delayMs * 0.8));
+  const inputMs = Math.max(90, Math.round(delayMs * 0.45));
+  const actionMs = Math.max(140, Math.round(delayMs * 0.6));
   const memberClick = setup.background ? 'click-background' : 'click';
   const progress = text => {
     notice = text;
@@ -1238,29 +1242,34 @@ export async function runPartyAssembly(partyId, setup = {}) {
     await act(leader, 'click', { point: leaderPoints.party });
     await wait(delayMs);
 
+    let previousNick = '';
     const inviteNick = async nick => {
+      const textNick = String(nick || '');
       await act(leader, 'focus');
       // Некоторые клиенты закрывают окно пати при потере фокуса. Тогда перед каждым
       // приглашением его нужно открыть заново; если окно остаётся — этот режим не включают.
       if (setup.reopenParty) {
         if (leaderPoints.social) {
           await act(leader, 'click', { point: leaderPoints.social });
-          await wait(delayMs);
+          await wait(actionMs);
         }
         await act(leader, 'click', { point: leaderPoints.party });
-        await wait(delayMs);
+        await wait(actionMs);
       }
       await act(leader, 'click', { point: leaderPoints.nick });
-      await wait(Math.min(150, delayMs));
-      // Выделяем и удаляем прошлый ник до вставки следующего, чтобы текст не дописывался.
-      await act(leader, 'key', { key: 'CTRL+A' });
-      await wait(Math.min(80, delayMs));
-      await act(leader, 'key', { key: 'BACKSPACE' });
-      await wait(Math.min(80, delayMs));
-      await act(leader, 'text', { text: String(nick || '') });
-      await wait(delayMs);
+      await wait(inputMs);
+      // В поле игры Ctrl+A не выделяет текст, поэтому прошлый ник удаляется Backspace'ами
+      // от конца строки. Для первого ника поле и так пустое — лишних нажатий нет.
+      if (previousNick) {
+        await act(leader, 'key', { key: 'END' });
+        await act(leader, 'key', { key: 'BACKSPACE', repeat: previousNick.length + 2 });
+        await wait(Math.min(80, inputMs));
+      }
+      await act(leader, 'text', { text: textNick });
+      previousNick = textNick;
+      await wait(inputMs);
       await act(leader, 'click', { point: leaderPoints.invite });
-      await wait(delayMs);
+      await wait(actionMs);
     };
 
     for (const item of ownWithWindow) {
@@ -1280,18 +1289,18 @@ export async function runPartyAssembly(partyId, setup = {}) {
         currentStep = `открытие приглашения у ${member.nick || member.pid}`;
         if (!setup.background) {
           await act(member, 'focus');
-          await wait(delayMs);
+          await wait(focusMs);
         }
         await act(member, memberClick, { point: target.notify });
-        await wait(delayMs);
+        await wait(actionMs);
       }
       currentStep = `подтверждение у ${member.nick || member.pid}`;
       if (!setup.background && !target.notify) {
         await act(member, 'focus');
-        await wait(delayMs);
+        await wait(focusMs);
       }
       await act(member, memberClick, { point: target.accept });
-      await wait(delayMs);
+      await wait(actionMs);
       invited += 1;
       autoAccepted += 1;
       if (wardenTeamActive) {
@@ -1299,7 +1308,7 @@ export async function runPartyAssembly(partyId, setup = {}) {
         const check = await waitWardenConfirmation(
           leaderChar,
           { character: memberChar, nick: member.nick, beforeIds },
-          Math.max(1500, delayMs * 2)
+          Math.max(1200, delayMs * 2)
         );
         if (leaderChar.gameTeam) liveTeam = leaderChar.gameTeam;
         if (check.confirmed) {
@@ -1327,7 +1336,7 @@ export async function runPartyAssembly(partyId, setup = {}) {
         const check = await waitWardenConfirmation(
           leaderChar,
           { character: memberChar, nick: item.nick, beforeIds },
-          Math.max(1500, delayMs * 2)
+          Math.max(1200, delayMs * 2)
         );
         if (leaderChar.gameTeam) liveTeam = leaderChar.gameTeam;
         if (check.confirmed) {

@@ -438,6 +438,7 @@ pub async fn game_macro_guide(
                 None,
                 None,
                 InputTiming::default(),
+                None,
             )?;
             origin = Some(
                 initial_point
@@ -990,6 +991,7 @@ pub async fn game_macro_action(
     rect: Option<GeometryInput>,
     point: Option<PointInput>,
     timing: Option<InputTiming>,
+    repeat: Option<u32>,
 ) -> Result<serde_json::Value, String> {
     main_only(&window)?;
     #[cfg(windows)]
@@ -1031,6 +1033,7 @@ pub async fn game_macro_action(
                 rect,
                 point,
                 timing.unwrap_or_default(),
+                repeat,
             )
             .map(|geometry| serde_json::json!(geometry))
         })
@@ -1039,7 +1042,7 @@ pub async fn game_macro_action(
     }
     #[cfg(not(windows))]
     {
-        let _ = (target, action, key, text, rect, point, timing);
+        let _ = (target, action, key, text, rect, point, timing, repeat);
         Err("Game control is Windows-only".into())
     }
 }
@@ -1464,6 +1467,7 @@ mod win {
                 None,
                 None,
                 InputTiming::default(),
+                None,
             ) {
                 report["refused"] = serde_json::json!(true);
                 report["blockedBy"] = serde_json::json!(error);
@@ -1689,6 +1693,7 @@ mod win {
                 None,
                 None,
                 InputTiming::default(),
+                None,
             );
             report["ok"] = serde_json::json!(result.is_ok());
             report["inputSent"] = serde_json::json!(result.is_ok());
@@ -2845,6 +2850,7 @@ mod win {
         rect: Option<GeometryInput>,
         point: Option<PointInput>,
         timing: super::InputTiming,
+        repeat: Option<u32>,
     ) -> Result<Option<Geometry>, String> {
         let hwnd = HWND(raw as usize as *mut _);
         unsafe {
@@ -2897,6 +2903,7 @@ mod win {
                         return Err("Release modifier keys and retry".into());
                     }
                     let (mods, key) = chord(key.ok_or("Missing key")?)?;
+                    let repeat = repeat.unwrap_or(1).clamp(1, 160);
                     let make = |vk: u16, up: bool| INPUT {
                         r#type: INPUT_KEYBOARD,
                         Anonymous: INPUT_0 {
@@ -2919,20 +2926,31 @@ mod win {
                     down.push(make(key, false));
                     let mut up = vec![make(key, true)];
                     up.extend(mods.iter().rev().map(|v| make(*v, true)));
-                    let accepted = guarded_send_input(&down, std::mem::size_of::<INPUT>() as i32);
-                    if accepted == down.len() as u32 {
-                        std::thread::sleep(Duration::from_millis(timing.hold_ms.clamp(10, 200)));
-                    }
-                    // Always release every potentially pressed key, even after a focus change/partial send.
-                    let released = guarded_send_input(&up, std::mem::size_of::<INPUT>() as i32);
-                    if released != up.len() as u32 {
-                        let _ = guarded_send_input(&up, std::mem::size_of::<INPUT>() as i32);
-                    }
-                    if accepted != down.len() as u32
-                        || released != up.len() as u32
-                        || GetForegroundWindow() != hwnd
-                    {
-                        return Err("Key input incomplete or focus changed".into());
+                    for index in 0..repeat {
+                        let accepted =
+                            guarded_send_input(&down, std::mem::size_of::<INPUT>() as i32);
+                        if accepted == down.len() as u32 {
+                            let hold = if repeat > 1 {
+                                10
+                            } else {
+                                timing.hold_ms.clamp(10, 200)
+                            };
+                            std::thread::sleep(Duration::from_millis(hold));
+                        }
+                        // Always release every potentially pressed key, even after a focus change/partial send.
+                        let released = guarded_send_input(&up, std::mem::size_of::<INPUT>() as i32);
+                        if released != up.len() as u32 {
+                            let _ = guarded_send_input(&up, std::mem::size_of::<INPUT>() as i32);
+                        }
+                        if accepted != down.len() as u32
+                            || released != up.len() as u32
+                            || GetForegroundWindow() != hwnd
+                        {
+                            return Err("Key input incomplete or focus changed".into());
+                        }
+                        if index + 1 < repeat {
+                            std::thread::sleep(Duration::from_millis(5));
+                        }
                     }
                 }
                 "capture" | "preview" | "click" | "click-background" | "right-click"

@@ -2042,7 +2042,7 @@ describe('сборка всей пати и сохранённые группы 
       .filter(([command, args]) => command === 'game_macro_action' && args.action === 'text')
       .map(([, args]) => args.text);
     expect(texts).toEqual(['Beta', 'Чужой']);
-    // Перед вставкой следующего ника поле очищается: Ctrl+A → Backspace → текст.
+    // Для первого ника поле не чистится, для следующего — End и пачка Backspace.
     const editKeys = invoke.mock.calls
       .filter(
         ([command, args]) =>
@@ -2050,8 +2050,10 @@ describe('сборка всей пати и сохранённые группы 
           args?.target?.pid === 10 &&
           (args.action === 'key' || args.action === 'text')
       )
-      .map(([, args]) => (args.action === 'text' ? `text:${args.text}` : args.key));
-    expect(editKeys.slice(0, 6)).toEqual(['CTRL+A', 'BACKSPACE', 'text:Beta', 'CTRL+A', 'BACKSPACE', 'text:Чужой']);
+      .map(([, args]) =>
+        args.action === 'text' ? `text:${args.text}` : `${args.key}${args.repeat ? `:${args.repeat}` : ''}`
+      );
+    expect(editKeys).toEqual(['text:Beta', 'END', 'BACKSPACE:6', 'text:Чужой']);
     const betaClicks = invoke.mock.calls.filter(
       ([command, args]) => command === 'game_macro_action' && args?.target?.pid === 20 && args.action === 'click'
     );

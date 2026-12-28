@@ -203,8 +203,8 @@ export function openPartyAssemblyDialog(partyId, options = {}) {
         <button type="button" class="btn ghost small" data-pick-party-hotkey title="Назначить глобальную горячую клавишу для этой пати">⌨ Записать</button>
         <button type="button" class="btn ghost small" data-clear-party-hotkey>Убрать</button>
       </label>
-      <label class="pa-delay">Пауза между шагами, мс:
-        <input class="input setting-num" type="number" min="300" max="5000" step="100" value="1200" data-delay />
+      <label class="pa-delay" title="Короткие шаги внутри окна автоматически ускоряются относительно базовой паузы">Базовая пауза между шагами, мс:
+        <input class="input setting-num" type="number" min="150" max="5000" step="50" value="500" data-delay />
       </label>
       <label class="pa-delay">Клики у получателей:
         <select class="select" data-background>
@@ -599,7 +599,7 @@ export function openPartyAssemblyDialog(partyId, options = {}) {
       // Несохранённые правки групп применяем перед запуском, чтобы приглашённые ники
       // совпадали с тем, что видно в окне.
       await saveGroups();
-      const delayMs = Number(q('[data-delay]').value) || 1200;
+      const delayMs = Number(q('[data-delay]').value) || 500;
       const background = q('[data-background]').value === '1';
       const reopenParty = q('[data-reopen]').checked;
       running = true;
