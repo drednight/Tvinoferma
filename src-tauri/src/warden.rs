@@ -471,6 +471,15 @@ pub async fn warden_summary(
             let Some(obj) = summary.as_object_mut() else {
                 return Err("warden_summary_failed".to_string());
             };
+            // Продолженные архивы хранят расшифрованные потоки: пересобираем сводку
+            // актуальным разбором, чтобы старые сводки не теряли проходки/деньги/статы.
+            if let Some(fresh) = crate::warden_parse::gems::scan_archive(&path) {
+                if !fresh.is_empty() {
+                    if let Ok(value) = serde_json::to_value(&fresh) {
+                        obj.insert("characters".to_string(), value);
+                    }
+                }
+            }
             obj.insert("ok".to_string(), serde_json::json!(true));
             obj.insert("recording".to_string(), serde_json::json!(recording));
             obj.insert("archive".to_string(), serde_json::json!(true));

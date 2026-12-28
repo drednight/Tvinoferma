@@ -2,6 +2,7 @@
 //! Учитывается только инвентарь (`cmd 43`, kind 0): оружие, реликвия, доспех.
 
 use std::collections::BTreeMap;
+use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -50,6 +51,17 @@ fn observer_id(data: &[u8], packets: &[frame::Pkt]) -> u32 {
     0
 }
 
+fn stream_index(name: &str) -> Option<usize> {
+    if name == "s2c.bin" || name == "s2c.bin.gz" {
+        return Some(1);
+    }
+    let rest = name.strip_prefix("s2c_")?;
+    let rest = rest
+        .strip_suffix(".bin.gz")
+        .or_else(|| rest.strip_suffix(".bin"))?;
+    rest.parse::<usize>().ok()
+}
+
 fn stream_paths(dir: &Path) -> Vec<(usize, PathBuf)> {
     let base = dir.join("расшифровка");
     let Ok(rd) = std::fs::read_dir(&base) else {
@@ -58,22 +70,10 @@ fn stream_paths(dir: &Path) -> Vec<(usize, PathBuf)> {
     let mut out: Vec<(usize, PathBuf)> = Vec::new();
     for entry in rd.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        let (idx, path) = if name == "s2c.bin" || name == "s2c.bin.gz" {
-            (1usize, entry.path())
-        } else if let Some(rest) = name.strip_prefix("s2c_") {
-            let Some(rest) = rest
-                .strip_suffix(".bin.gz")
-                .or_else(|| rest.strip_suffix(".bin"))
-            else {
-                continue;
-            };
-            let Ok(idx) = rest.parse::<usize>() else {
-                continue;
-            };
-            (idx, entry.path())
-        } else {
+        let Some(idx) = stream_index(&name) else {
             continue;
         };
+        let path = entry.path();
         let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         if size > 0 {
             out.push((idx, path));
@@ -83,9 +83,7 @@ fn stream_paths(dir: &Path) -> Vec<(usize, PathBuf)> {
     out
 }
 
-fn stream_pids(dir: &Path) -> BTreeMap<usize, u32> {
-    let text = std::fs::read_to_string(dir.join("расшифровка").join("stream_pids.txt"))
-        .unwrap_or_default();
+fn parse_pids(text: &str) -> BTreeMap<usize, u32> {
     let mut out = BTreeMap::new();
     for line in text.lines() {
         let mut parts = line.split_whitespace();
@@ -99,6 +97,23 @@ fn stream_pids(dir: &Path) -> BTreeMap<usize, u32> {
         }
     }
     out
+}
+
+fn stream_pids(dir: &Path) -> BTreeMap<usize, u32> {
+    let text = std::fs::read_to_string(dir.join("расшифровка").join("stream_pids.txt"))
+        .unwrap_or_default();
+    parse_pids(&text)
+}
+
+fn decode_stream_bytes(name: &str, bytes: &[u8]) -> Option<Vec<u8>> {
+    if !name.ends_with(".gz") {
+        return Some(bytes.to_vec());
+    }
+    let mut out = Vec::new();
+    flate2::read::GzDecoder::new(BufReader::new(bytes))
+        .read_to_end(&mut out)
+        .ok()?;
+    Some(out)
 }
 
 fn gem_counts(entries: &[containers::Entry]) -> (bool, [Option<u64>; 3]) {
@@ -172,22 +187,18 @@ fn started_secs(dir: &Path, name: &str) -> i64 {
         .unwrap_or(0)
 }
 
-/// Снимки самоцветов по всем серверным потокам записи.
-pub fn scan_dir(dir: &Path) -> Vec<GemSnapshot> {
-    let name = dir
-        .file_name()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let started = started_secs(dir, &name);
-    let session = name;
-    let streams = stream_paths(dir);
-    let stream_count = streams.len();
-    let pids = stream_pids(dir);
+fn scan_streams<I>(
+    started: i64,
+    session: &str,
+    stream_count: usize,
+    pids: &BTreeMap<usize, u32>,
+    streams: I,
+) -> Vec<GemSnapshot>
+where
+    I: IntoIterator<Item = (usize, Vec<u8>)>,
+{
     let mut per_char: BTreeMap<u32, GemSnapshot> = BTreeMap::new();
-    for (idx, path) in streams {
-        let Ok(data) = super::read_stream(&path) else {
-            continue;
-        };
+    for (idx, data) in streams {
         if data.is_empty() {
             continue;
         }
@@ -203,7 +214,7 @@ pub fn scan_dir(dir: &Path) -> Vec<GemSnapshot> {
         let label = if stream_count > 1 {
             format!("{session} · поток {idx}")
         } else {
-            session.clone()
+            session.to_string()
         };
         let entries = containers::extract(&data, &packets);
         let (has_inventory, counts) = gem_counts(&entries);
@@ -275,4 +286,122 @@ pub fn scan_dir(dir: &Path) -> Vec<GemSnapshot> {
         }
     }
     per_char.into_values().collect()
+}
+
+/// Снимки самоцветов по всем серверным потокам записи.
+pub fn scan_dir(dir: &Path) -> Vec<GemSnapshot> {
+    let name = dir
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let started = started_secs(dir, &name);
+    let streams = stream_paths(dir);
+    let stream_count = streams.len();
+    let pids = stream_pids(dir);
+    let decoded = streams.into_iter().filter_map(|(idx, path)| {
+        let data = super::read_stream(&path).ok()?;
+        if data.is_empty() {
+            None
+        } else {
+            Some((idx, data))
+        }
+    });
+    scan_streams(started, &name, stream_count, &pids, decoded)
+}
+
+/// Пересобрать сводку по расшифрованным потокам внутри ZIP-архива
+/// (продолженные записи хранят потоки рядом с pcap). `None` — потоков в архиве нет.
+pub fn scan_archive(path: &Path) -> Option<Vec<GemSnapshot>> {
+    let names = crate::warden_archive::entry_names(path).ok()?;
+    let mut streams: Vec<(usize, String)> = Vec::new();
+    for entry in names {
+        let Some(file) = entry.strip_prefix("расшифровка/") else {
+            continue;
+        };
+        if file.contains('/') || file.contains('\\') {
+            continue;
+        }
+        let Some(idx) = stream_index(file) else {
+            continue;
+        };
+        streams.push((idx, entry));
+    }
+    if streams.is_empty() {
+        return None;
+    }
+    streams.sort_by_key(|(idx, _)| *idx);
+    let stream_count = streams.len();
+    let session = path.file_stem()?.to_string_lossy().into_owned();
+    let started = crate::warden_archive::read_entry(path, "session_start.txt")
+        .ok()
+        .flatten()
+        .and_then(|bytes| String::from_utf8_lossy(&bytes).trim().parse::<i64>().ok())
+        .filter(|secs| *secs > 0)
+        .unwrap_or(0);
+    let pids = crate::warden_archive::read_entry(path, "расшифровка/stream_pids.txt")
+        .ok()
+        .flatten()
+        .map(|bytes| parse_pids(&String::from_utf8_lossy(&bytes)))
+        .unwrap_or_default();
+    let decoded = streams.into_iter().filter_map(|(idx, entry)| {
+        let raw = crate::warden_archive::read_entry(path, &entry)
+            .ok()
+            .flatten()?;
+        if raw.is_empty() {
+            return None;
+        }
+        let data = decode_stream_bytes(&entry, &raw)?;
+        if data.is_empty() {
+            None
+        } else {
+            Some((idx, data))
+        }
+    });
+    Some(scan_streams(
+        started,
+        &session,
+        stream_count,
+        &pids,
+        decoded,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scan_archive_reads_decoded_streams_from_continuation_zip() {
+        let root = std::env::temp_dir().join(format!("tf-warden-scan-arch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let stream = root.join("s2c_1.bin");
+        let mut buf = vec![92u8, 18u8];
+        let mut body = [0u8; 18];
+        body[4..8].copy_from_slice(&123_456u32.to_be_bytes());
+        buf.extend_from_slice(&body);
+        std::fs::write(&stream, &buf).unwrap();
+        let pids = root.join("stream_pids.txt");
+        std::fs::write(&pids, "1\t4242\n").unwrap();
+        let archive = root.join("запись.zip");
+        crate::warden_archive::write_zip(
+            &archive,
+            &[
+                ("расшифровка/s2c_1.bin".to_string(), stream),
+                ("расшифровка/stream_pids.txt".to_string(), pids),
+                ("session_start.txt".to_string(), {
+                    let p = root.join("session_start.txt");
+                    std::fs::write(&p, "1700000000").unwrap();
+                    p
+                }),
+            ],
+        )
+        .unwrap();
+        let rows = scan_archive(&archive).expect("потоки в архиве должны разбираться");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].character_id, 123_456);
+        assert_eq!(rows[0].pid, Some(4242));
+        assert_eq!(rows[0].started, 1_700_000_000);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

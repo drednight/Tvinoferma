@@ -63,6 +63,18 @@ pub(crate) fn write_zip(archive: &Path, files: &[(String, PathBuf)]) -> Result<u
     }
 }
 
+#[cfg_attr(not(feature = "warden-private"), allow(dead_code))]
+pub(crate) fn entry_names(archive: &Path) -> Result<Vec<String>, String> {
+    let file = File::open(archive).map_err(|_| ARCHIVE_ERROR.to_string())?;
+    let mut zip = ZipArchive::new(BufReader::new(file)).map_err(|_| ARCHIVE_ERROR.to_string())?;
+    let mut names = Vec::with_capacity(zip.len());
+    for i in 0..zip.len() {
+        let entry = zip.by_index(i).map_err(|_| ARCHIVE_ERROR.to_string())?;
+        names.push(entry.name().to_string());
+    }
+    Ok(names)
+}
+
 pub(crate) fn read_entry(archive: &Path, name: &str) -> Result<Option<Vec<u8>>, String> {
     let file = File::open(archive).map_err(|_| ARCHIVE_ERROR.to_string())?;
     let mut zip = ZipArchive::new(BufReader::new(file)).map_err(|_| ARCHIVE_ERROR.to_string())?;
