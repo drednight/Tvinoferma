@@ -392,11 +392,8 @@ fn hello_len(buf: &[u8]) -> Option<usize> {
     if end < 32 {
         return None;
     }
-    let terminated = (end + 1 == total && buf[end] == 0x00)
-        || (end + 2 == total && buf[end] == 0x00 && buf[end + 1] == 0x00);
-    if !terminated {
-        return None;
-    }
+    // Хвост приветствия — служебные байты после строки сервера; они не обязаны
+    // быть нулевыми (сервер присылает, например, 0x1e 0x00). Длину задаёт buf[1].
     Some(total)
 }
 
@@ -653,6 +650,21 @@ mod tests {
         assert_eq!(row.kc, kc_b);
         assert_eq!(row.ks, ks_b);
         assert_eq!(row.ident, "second-acc");
+    }
+
+    #[test]
+    fn hello_with_nonzero_tail_still_finds_srand() {
+        let mut srv = vec![0u8; 40];
+        srv[0] = 0x01;
+        srv[1] = 38;
+        srv[2] = 0x10;
+        srv[20] = 0x01;
+        srv[24..38].fill(b'A');
+        srv[38] = 0x1e;
+        srv.extend_from_slice(&[0x02, 0x12, 0x10]);
+        srv.extend_from_slice(&[0u8; 16]);
+        srv.push(0);
+        assert_eq!(srand_offset(&srv), Some(40));
     }
 
     #[test]
