@@ -11,6 +11,7 @@ import { DEFAULT_STATS } from '../../modules/characters/stateManager.js';
 import { roundCoins, normalizeCoinHistory } from '../coins.js';
 import { normalizeGameMoney, normalizeGameMoneyHistory } from '../gameMoney.js';
 import { normalizeGameTeam } from '../gameTeam.js';
+import { normalizeMailState } from '../../modules/characters/mail.js';
 import { normalizePartyIds, resolveMainPartyId } from '../../modules/parties/membership.js';
 import { normalizeClassName } from '../constants.js';
 import { preserveSyncId } from './syncIdentity.js';
@@ -215,6 +216,8 @@ export function normalizeCharacter(input = {}) {
     gameMoneyUpdatedAt: input.gameMoneyUpdatedAt || null,
     gameMoneyHistory: normalizeGameMoneyHistory(input.gameMoneyHistory),
     gameTeam: normalizeGameTeam(input.gameTeam),
+    // Почта персонажа из записей Warden (последний снимок 4201/4203/4205/4209/4211).
+    mail: normalizeMailState(input.mail),
 
     // --- Данные синхронизации с pwonline.ru (раньше терялись при перезапуске) ---
     isLoggedIn: input.isLoggedIn === true,

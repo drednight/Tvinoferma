@@ -75,6 +75,20 @@ function normalizePartyHotkeys(input, legacy) {
   if (legacyId && legacyKey && !out[legacyId]) out[legacyId] = legacyKey;
   return { ...out };
 }
+
+// Клавиша/сочетание, которым открывается окно пати в игре (и закрывается в конце).
+function normalizePartyOpenKeys(input) {
+  const out = Object.create(null);
+  const source = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
+  for (const [partyId, value] of Object.entries(source).slice(0, 200)) {
+    const id = String(partyId || '')
+      .trim()
+      .slice(0, 200);
+    const key = chord(value);
+    if (id && key) out[id] = key;
+  }
+  return { ...out };
+}
 export function normalizeGameMacros(input = {}) {
   input = input && typeof input === 'object' ? input : {};
   const leaders = Object.create(null);
@@ -246,6 +260,7 @@ export function normalizeGameMacros(input = {}) {
     otherHeight: size(legacySizes ? undefined : input.otherHeight, 1400),
     partyId: String(input.partyId || '').slice(0, 200),
     partyHotkeys: normalizePartyHotkeys(input.partyHotkeys, input),
+    partyOpenKeys: normalizePartyOpenKeys(input.partyOpenKeys),
     nickGroups: normalizeNickGroups(input.nickGroups),
     leaders,
     commands,

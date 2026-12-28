@@ -158,6 +158,13 @@ mod win {
     }
 
     #[repr(C)]
+    #[derive(Default, Clone, Copy)]
+    pub struct Point {
+        pub x: i32,
+        pub y: i32,
+    }
+
+    #[repr(C)]
     #[derive(Clone, Copy)]
     struct BitmapInfoHeader {
         size: u32,
@@ -217,8 +224,10 @@ mod win {
         fn MessageBoxW(hwnd: Hwnd, text: *const u16, caption: *const u16, kind: u32) -> i32;
         fn PrintWindow(hwnd: Hwnd, hdc: Hdc, flags: u32) -> i32;
         fn GetWindowDC(hwnd: Hwnd) -> Hdc;
+        fn GetDC(hwnd: Hwnd) -> Hdc;
         fn ReleaseDC(hwnd: Hwnd, hdc: Hdc) -> i32;
         fn GetClientRect(hwnd: Hwnd, rect: *mut Rect) -> i32;
+        fn ClientToScreen(hwnd: Hwnd, point: *mut Point) -> i32;
     }
 
     #[link(name = "gdi32")]
@@ -1002,9 +1011,12 @@ mod win {
                 return Err("Windows не отдала кадр окна".into());
             }
 
-            // GDI отдаёт BGRA; image ждёт RGBA. Заодно приводим к превью-размеру.
+            // GDI отдаёт BGRA без заполненной альфы (обычно 0). image ждёт RGBA:
+            // без принудительной непрозрачности PNG получается полностью прозрачным и
+            // превью выглядит пустым. Заодно меняем B/R.
             for pixel in buffer.as_chunks_mut::<4>().0 {
                 pixel.swap(0, 2);
+                pixel[3] = 255;
             }
             let image = image::RgbaImage::from_raw(width as u32, height as u32, buffer)
                 .ok_or("Не удалось собрать изображение")?;
@@ -1025,6 +1037,133 @@ mod win {
                 .write_to(&mut png, image::ImageFormat::Png)
                 .map_err(|_| "Не удалось закодировать PNG")?;
             Ok((png.into_inner(), out_width, out_height))
+        }
+    }
+
+    /// Снимок небольшой области клиента вокруг точки клика из экрана (для OCR ника).
+    /// Возвращает PNG, долю X/Y клика внутри снимка и размеры области.
+    pub fn capture_client_region(
+        hwnd: usize,
+        click_x: i32,
+        click_y: i32,
+    ) -> Result<(Vec<u8>, f64, f64, u32, u32), String> {
+        const SRCCOPY: u32 = 0x00CC_0020;
+        const CAPTUREBLT: u32 = 0x4000_0000;
+        const DIB_RGB_COLORS: u32 = 0;
+        let h = hwnd as Hwnd;
+        unsafe {
+            if IsWindow(h) == 0 {
+                return Err("Окно игры не найдено".into());
+            }
+            if IsIconic(h) != 0 {
+                return Err("Окно свёрнуто".into());
+            }
+            let mut rect = Rect::default();
+            if GetClientRect(h, &mut rect) == 0 {
+                return Err("Не удалось прочитать размер окна".into());
+            }
+            let width = rect.right - rect.left;
+            let height = rect.bottom - rect.top;
+            if !(160..=8000).contains(&width) || !(120..=8000).contains(&height) {
+                return Err("Некорректный размер окна".into());
+            }
+            if click_x < 0 || click_y < 0 || click_x >= width || click_y >= height {
+                return Err("Клик вне клиентской области".into());
+            }
+            let half_w = 160;
+            let half_h = 36;
+            let left = (click_x - half_w).max(0);
+            let top = (click_y - half_h).max(0);
+            let right = (click_x + half_w).min(width);
+            let bottom = (click_y + half_h).min(height);
+            let crop_w = right - left;
+            let crop_h = bottom - top;
+            if crop_w < 8 || crop_h < 8 {
+                return Err("Слишком маленькая область".into());
+            }
+            let mut origin = Point { x: left, y: top };
+            if ClientToScreen(h, &mut origin) == 0 {
+                return Err("Не удалось определить позицию окна".into());
+            }
+            let screen_dc = GetDC(std::ptr::null_mut());
+            if screen_dc.is_null() {
+                return Err("Не удалось получить экран".into());
+            }
+            let mem_dc = CreateCompatibleDC(screen_dc);
+            if mem_dc.is_null() {
+                let _ = ReleaseDC(std::ptr::null_mut(), screen_dc);
+                return Err("Не удалось создать DC".into());
+            }
+            let bitmap = CreateCompatibleBitmap(screen_dc, crop_w, crop_h);
+            if bitmap.is_null() {
+                let _ = DeleteDC(mem_dc);
+                let _ = ReleaseDC(std::ptr::null_mut(), screen_dc);
+                return Err("Не удалось создать bitmap".into());
+            }
+            let old = SelectObject(mem_dc, bitmap);
+            let copied = BitBlt(
+                mem_dc,
+                0,
+                0,
+                crop_w,
+                crop_h,
+                screen_dc,
+                origin.x,
+                origin.y,
+                SRCCOPY | CAPTUREBLT,
+            ) != 0;
+            let _ = ReleaseDC(std::ptr::null_mut(), screen_dc);
+            let mut info = BitmapInfo {
+                header: BitmapInfoHeader {
+                    size: std::mem::size_of::<BitmapInfoHeader>() as u32,
+                    width: crop_w,
+                    height: -crop_h,
+                    planes: 1,
+                    bit_count: 32,
+                    compression: 0,
+                    size_image: (crop_w * crop_h * 4) as u32,
+                    x_pels: 0,
+                    y_pels: 0,
+                    clr_used: 0,
+                    clr_important: 0,
+                },
+                colors: [0; 3],
+            };
+            let mut buffer = vec![0u8; (crop_w * crop_h * 4) as usize];
+            let lines = GetDIBits(
+                mem_dc,
+                bitmap,
+                0,
+                crop_h as u32,
+                buffer.as_mut_ptr() as *mut c_void,
+                &mut info,
+                DIB_RGB_COLORS,
+            );
+            let _ = SelectObject(mem_dc, old);
+            let _ = DeleteObject(bitmap);
+            let _ = DeleteDC(mem_dc);
+            if !copied || lines == 0 {
+                return Err("Windows не отдала кадр окна".into());
+            }
+            for pixel in buffer.as_chunks_mut::<4>().0 {
+                pixel.swap(0, 2);
+                pixel[3] = 255;
+            }
+            let image = image::RgbaImage::from_raw(crop_w as u32, crop_h as u32, buffer)
+                .ok_or("Не удалось собрать изображение")?;
+            let mut png = std::io::Cursor::new(Vec::new());
+            image::DynamicImage::ImageRgba8(image)
+                .write_to(&mut png, image::ImageFormat::Png)
+                .map_err(|_| "Не удалось закодировать PNG")?;
+            let click_frac_x = (click_x - left) as f64 / crop_w as f64;
+            let click_frac_y = (click_y - top) as f64 / crop_h as f64;
+            Ok((
+                png.into_inner(),
+                click_frac_x,
+                click_frac_y,
+                crop_w as u32,
+                crop_h as u32,
+            ))
         }
     }
 
@@ -1230,6 +1369,13 @@ mod win {
     }
     /// Снимок окна — только Windows
     pub fn capture_window(_hwnd: usize) -> Result<(Vec<u8>, u32, u32), String> {
+        Err("Только Windows".into())
+    }
+    pub fn capture_client_region(
+        _hwnd: usize,
+        _click_x: i32,
+        _click_y: i32,
+    ) -> Result<(Vec<u8>, f64, f64, u32, u32), String> {
         Err("Только Windows".into())
     }
 }
@@ -3236,6 +3382,44 @@ pub async fn launcher_capture_client(pid: u32) -> Result<WindowCapture, String> 
             .ok_or_else(|| "У клиента игры нет главного окна".to_string())?;
         let (png, width, height) = win::capture_window(*hwnd)?;
         Ok(WindowCapture { png, width, height })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct PartyClickOcr {
+    pub lines: Vec<crate::stats_ocr::OcrLine>,
+    pub click_x: f64,
+    pub click_y: f64,
+    pub crop_width: u32,
+    pub crop_height: u32,
+}
+
+/// Распознать текст в небольшой области клиента вокруг клика (окно группы игры).
+/// Снимок берётся с экрана: так видны и DirectX-окна, которые PrintWindow может не отдать.
+#[tauri::command]
+pub async fn launcher_ocr_client_nick(pid: u32, x: i32, y: i32) -> Result<PartyClickOcr, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let clients = client_processes()?;
+        if !clients.iter().any(|(_, p)| *p == pid) {
+            return Err("Запущенный клиент игры с таким PID не найден".to_string());
+        }
+        let windows = win::main_windows_by_pid(&[pid]);
+        let (hwnd, _) = windows
+            .get(&pid)
+            .ok_or_else(|| "У клиента игры нет главного окна".to_string())?;
+        let (png, click_x, click_y, crop_width, crop_height) =
+            win::capture_client_region(*hwnd, x, y)?;
+        let result = crate::stats_ocr::recognize(&png)?;
+        Ok(PartyClickOcr {
+            lines: result.lines,
+            click_x,
+            click_y,
+            crop_width,
+            crop_height,
+        })
     })
     .await
     .map_err(|e| e.to_string())?

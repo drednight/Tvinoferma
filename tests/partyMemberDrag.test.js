@@ -27,7 +27,8 @@ vi.mock('../js/modules/launcher/launch.js', () => ({
   loginStatusText: () => '',
   launchContext: () => ({ gameCenters: [], preferredId: '' }),
   runningClientDetails: vi.fn(),
-  closeClientsByPid: vi.fn()
+  closeClientsByPid: vi.fn(),
+  focusClient: vi.fn(async () => true)
 }));
 vi.mock('../js/modules/characters/profileView.js', () => ({ openCharacterProfile: vi.fn() }));
 

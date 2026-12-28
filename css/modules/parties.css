@@ -466,6 +466,9 @@
 .pt-member.is-archived:hover {
   background: transparent;
 }
+.pt-member.is-running {
+  cursor: pointer;
+}
 .pt-member-name {
   flex: 1;
   min-width: 0;

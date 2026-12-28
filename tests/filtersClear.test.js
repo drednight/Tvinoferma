@@ -44,6 +44,14 @@ const body = `
   <select id="party-filter"><option value="">Все пати</option></select>
   <select id="auth-filter"><option value="">Все статусы</option><option value="online">онлайн</option></select>
   <select id="tag-filter"><option value="">Все теги</option></select>
+  <select id="sky-filter"><option value="">Все уровни неба</option><option value="__none__">Без неба</option></select>
+  <select id="money-filter">
+    <option value="">Все</option>
+    <option value="gold-desc">Золото: от большего к меньшему</option>
+    <option value="gold-asc">Золото: от меньшего к большему</option>
+    <option value="silver-desc">Серебро: от большего к меньшему</option>
+    <option value="silver-asc">Серебро: от меньшего к большему</option>
+  </select>
   <button id="filters-clear" hidden></button>
   <p class="row gap" id="welcome-row"><button id="welcome-btn">💡 С чего начать</button></p>
   <div id="bulk-bar" hidden></div>
@@ -156,6 +164,67 @@ describe('фильтры персонажей: кнопка «Сбросить»
     clearBtn().click();
     expect(cls.value).toBe('');
     expect(cards()).toBe(2);
+  });
+
+  it('фильтр по уровню неба сортирует и отсекает по порогу, «Сбросить» возвращает всех', async () => {
+    state.characters[0].sky = { name: 'Небо ясности', level: 5 }; // общий уровень 45
+    state.characters[1].sky = { name: 'Тайное небо', level: 1 }; // общий уровень 1
+    const { renderCharacters } = await import('../js/modules/characters/list.js');
+    renderCharacters();
+    const sky = document.getElementById('sky-filter');
+    const nicks = () => [...document.querySelectorAll('.character-card .char-nick')].map(el => el.textContent);
+
+    sky.value = 'sky-desc';
+    sky.dispatchEvent(new Event('change'));
+    expect(nicks()).toEqual(['Аа', 'Бб']);
+    sky.value = 'sky-asc';
+    sky.dispatchEvent(new Event('change'));
+    expect(nicks()).toEqual(['Бб', 'Аа']);
+
+    sky.value = 'min:41';
+    sky.dispatchEvent(new Event('change'));
+    expect(nicks()).toEqual(['Аа']);
+    expect(clearBtn().hidden).toBe(false);
+    clearBtn().click();
+    expect(sky.value).toBe('');
+    expect(nicks()).toEqual(['Аа', 'Бб']);
+  });
+
+  it('фильтр по золоту и серебру сортирует карточки, а «Все» и «Сбросить» возвращают обычный порядок', () => {
+    state.characters[0].gameGold = 10;
+    state.characters[0].gameSilver = 500;
+    state.characters[1].gameGold = 90;
+    state.characters[1].gameSilver = 100;
+    const money = document.getElementById('money-filter');
+    const order = () => [...document.querySelectorAll('.character-card .char-nick')].map(el => el.textContent);
+
+    money.value = 'gold-desc';
+    money.dispatchEvent(new Event('change'));
+    expect(order()).toEqual(['Бб', 'Аа']);
+    expect(clearBtn().hidden).toBe(false);
+
+    money.value = 'gold-asc';
+    money.dispatchEvent(new Event('change'));
+    expect(order()).toEqual(['Аа', 'Бб']);
+
+    money.value = 'silver-desc';
+    money.dispatchEvent(new Event('change'));
+    expect(order()).toEqual(['Аа', 'Бб']);
+
+    money.value = 'silver-asc';
+    money.dispatchEvent(new Event('change'));
+    expect(order()).toEqual(['Бб', 'Аа']);
+
+    money.value = '';
+    money.dispatchEvent(new Event('change'));
+    expect(order()).toEqual(['Аа', 'Бб']); // обычный порядок: онлайн сверху
+    expect(clearBtn().hidden).toBe(true);
+
+    money.value = 'gold-desc';
+    money.dispatchEvent(new Event('change'));
+    clearBtn().click();
+    expect(money.value).toBe('');
+    expect(order()).toEqual(['Аа', 'Бб']);
   });
 
   it('фильтр, который перестал подходить данным, снимает кнопку сам', () => {

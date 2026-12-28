@@ -175,6 +175,9 @@
               <option value="offline">🔴 Не авторизован</option>
             </select>
             <select id="tag-filter" class="select" title="Фильтр по тегу"><option value="">Все теги</option></select>
+            <select id="sky-filter" class="select" title="Фильтр и сортировка по уровню неба">
+              <option value="">Все</option>
+            </select>
             <select id="group-filter" class="select" title="Группировка персонажей">
               <option value="none">Без группировки</option>
               <option value="party">По пати</option>
@@ -183,6 +186,13 @@
             <select id="order-filter" class="select" title="Порядок карточек">
               <option value="nick">По нику (сначала онлайн)</option>
               <option value="manual">Свой порядок</option>
+            </select>
+            <select id="money-filter" class="select" title="Фильтр по золоту и серебру из инвентаря">
+              <option value="">Все</option>
+              <option value="gold-desc">Золото: от большего к меньшему</option>
+              <option value="gold-asc">Золото: от меньшего к большему</option>
+              <option value="silver-desc">Серебро: от большего к меньшему</option>
+              <option value="silver-asc">Серебро: от меньшего к большему</option>
             </select>
             <button id="order-menu" class="btn ghost small" type="button" hidden
                     title="Сохранить свой порядок под именем, обновить или удалить">💾 Порядок…</button>
@@ -342,6 +352,7 @@
             <p class="muted" style="margin: 0 0 4px 24px;">Если выключить, окно всё равно получит название «Ник — Класс», но значок останется игровым. После запуска Твиноферма проверит, что значки и названия применились ко всем окнам, и повторит попытку.</p>
             <label><input type="checkbox" data-setting="launcher.notify" /> После запуска показать одну строку: сколько окон запущено и за какое время (ошибки показываются всегда)</label>
             <label title="Если окно этого персонажа («Ник — Класс») уже открыто, запуск для него пропускается и очередь идёт к следующему. Работает, пока включено «Подписывать окна игры»."><input type="checkbox" data-setting="launcher.skipRunning" /> Пропускать персонажей, у которых окно игры уже запущено</label>
+            <label title="В игровом окне группы клик левой кнопкой по нику участника переключает фокус Windows на окно этого персонажа. Ник распознаётся по области вокруг курсора (встроенный OCR Windows), поэтому порядок строк в группе не важен. Клик самой игры не блокируется."><input type="checkbox" data-setting="launcher.switchOnTeamNickClick" /> Переключать на окно персонажа по клику на его ник в игровом окне группы</label>
             <label title="Перед запуском пати Твиноферма проверяет: нет ли GameCenter, запомнен ли вход, не запущены ли окна от администратора.">Проверки перед запуском:
               <select class="input" data-setting="launcher.preflight" data-value-type="string">
                 <option value="issues">показывать при проблемах</option>

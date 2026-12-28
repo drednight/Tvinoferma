@@ -645,6 +645,14 @@ function bindSettingInputs() {
         rescheduleUpdates();
       }
       if (path.startsWith('tray.') || path.startsWith('browser.')) await applyDesktopSettings();
+      if (path === 'launcher.switchOnTeamNickClick') {
+        try {
+          const module = await import('../modules/launcher/teamNickClick.js');
+          await module.syncTeamNickClick();
+        } catch (error) {
+          toast(`Не удалось переключить наблюдение за кликами в группе: ${String(error?.message || error)}`, 'error');
+        }
+      }
       // Внешний API: включение, порт и права должны применяться сразу, а не после
       // перезапуска приложения. Сам вызов — в модуле вкладки (syncExternalApi).
       if (path.startsWith('externalApi.'))

@@ -12,6 +12,7 @@
 pub mod containers;
 pub mod frame;
 pub mod gems;
+pub mod mail;
 pub mod realm;
 pub mod stats;
 pub mod tables;

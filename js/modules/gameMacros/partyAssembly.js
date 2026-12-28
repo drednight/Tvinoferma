@@ -15,10 +15,11 @@ import { escapeHtml } from '../../core/utils.js';
 import { persist } from '../../core/storage.js';
 import { openOverlay } from '../marathons/overlay.js';
 import { runningWindows, refreshRunningWindows } from '../launcher/runningWindows.js';
+import { wardenGameNicknames } from '../warden/liveSync.js';
 import { config, runPartyAssembly, stop, pickPoint, configure, snapshot, inspectPartyAssembly } from './runtime.js';
 import { partyAssemblyPlan, PARTY_POINT_NAMES, enabledNickGroupNicks } from './partyPlan.js';
 import { openKeyboardPicker } from './keyboardPicker.js';
-import { normalizeGameMacros, normalizeNickGroups } from './model.js';
+import { chord, normalizeGameMacros, normalizeNickGroups } from './model.js';
 import { readPartyAssemblyLog } from './partyAssemblyLog.js';
 import { PARTY_ASSEMBLY_ENABLED } from './features.js';
 
@@ -61,13 +62,19 @@ function guessRole(role, points) {
 }
 
 function knownRunningCharacters(partyIds = null) {
+  const wardenNicks = wardenGameNicknames();
   return runningWindows()
     .filter(row => row.known && row.charId && (!partyIds || partyIds.has(String(row.charId))))
     .map(row => {
       const char = (state.characters || []).find(item => String(item.id) === String(row.charId));
       return {
         charId: String(row.charId),
-        nick: char?.nick || row.nick || String(row.charId),
+        nick:
+          (row.pid != null ? wardenNicks.byPid.get(String(row.pid)) : '') ||
+          wardenNicks.byChar.get(String(row.charId)) ||
+          char?.nick ||
+          row.nick ||
+          String(row.charId),
         pid: row.pid
       };
     })
@@ -204,6 +211,12 @@ export function openPartyAssemblyDialog(partyId, options = {}) {
         <button type="button" class="btn ghost small" data-pick-party-hotkey title="Назначить глобальную горячую клавишу для этой пати">⌨ Записать</button>
         <button type="button" class="btn ghost small" data-clear-party-hotkey>Убрать</button>
       </label>
+      <label class="pa-delay">Клавиша открытия окна пати (необязательно):
+        <input class="input" data-party-open-key readonly value="${escapeHtml(cfg.partyOpenKeys?.[party.id] || '')}" placeholder="например T; пусто — по точкам" />
+        <button type="button" class="btn ghost small" data-pick-party-open-key title="Выбрать клавишу, которая открывает и закрывает окно пати в игре">⌨ Выбрать</button>
+        <button type="button" class="btn ghost small" data-clear-party-open-key>Убрать</button>
+      </label>
+      <p class="muted">Если клавиша открытия задана, окно пати открывается ею — точки «Социальные действия» и «кнопка открытия» не нужны. В конце сборки окно закрывается этой же клавишей или теми же точками.</p>
       <label class="pa-delay" title="Короткие шаги внутри окна автоматически ускоряются относительно базовой паузы">Базовая пауза между шагами, мс:
         <input class="input setting-num" type="number" min="150" max="5000" step="50" value="500" data-delay />
       </label>
@@ -223,6 +236,10 @@ export function openPartyAssemblyDialog(partyId, options = {}) {
       <label class="pa-consent">
         <input type="checkbox" data-reopen />
         Окно пати закрывается при смене фокуса — открывать его заново перед каждым приглашением
+      </label>
+      <label class="pa-consent">
+        <input type="checkbox" data-close-party checked />
+        В конце закрывать окно пати (этой клавишей или теми же точками)
       </label>
       <p class="pa-status" data-status role="status">${escapeHtml(options.notice || 'Готово к запуску. Сборка начинается сразу по кнопке. Аварийная остановка — Ctrl+Alt+Pause.')}</p>
       <div class="pa-retry" data-retry hidden>
@@ -260,11 +277,13 @@ export function openPartyAssemblyDialog(partyId, options = {}) {
   const syncRunAvailability = () => {
     const chosen = readPoints();
     const leaderOk = leaderWindowAvailable();
+    const partyOpenKey = String(q('[data-party-open-key]')?.value || '').trim();
+    const leaderRoles = partyOpenKey ? ['nick', 'invite'] : LEADER_ROLES;
     const runningNow = new Set(knownRunningCharacters(partyMemberIds).map(row => row.charId));
     const hasOwnTargets = others.some(
       item => String(item.id) !== String(selectedLeaderId()) && runningNow.has(String(item.id))
     );
-    const neededRoles = [...LEADER_ROLES, ...(hasOwnTargets ? MEMBER_ROLES : [])];
+    const neededRoles = [...leaderRoles, ...(hasOwnTargets ? MEMBER_ROLES : [])];
     const pointsOk = neededRoles.every(role => !!chosen[role]);
     const groupNicks = readGroups().flatMap(group => (group.enabled ? group.nicks : []));
     const hasTargets = hasOwnTargets || others.length > 0 || groupNicks.length > 0;
@@ -416,6 +435,35 @@ export function openPartyAssemblyDialog(partyId, options = {}) {
     void savePartyHotkey('');
   };
 
+  const savePartyOpenKey = async token => {
+    const key = chord(token);
+    const nextKeys = { ...(config().partyOpenKeys || {}) };
+    if (key) nextKeys[party.id] = key;
+    else delete nextKeys[party.id];
+    state.settings.gameMacros = normalizeGameMacros({
+      ...config(),
+      partyOpenKeys: nextKeys
+    });
+    await persist();
+    const input = q('[data-party-open-key]');
+    if (input) input.value = key;
+    if (preflight) preflight.hidden = true;
+    status.textContent = key
+      ? `Клавиша открытия окна пати: ${key}. В конце сборки окно закроется ею же.`
+      : 'Клавиша открытия окна пати убрана — окно открывается по точкам.';
+    syncRunAvailability();
+  };
+  q('[data-pick-party-open-key]').onclick = () =>
+    openKeyboardPicker({
+      value: q('[data-party-open-key]')?.value || '',
+      onChoose: token => {
+        void savePartyOpenKey(token);
+      }
+    });
+  q('[data-clear-party-open-key]').onclick = () => {
+    void savePartyOpenKey('');
+  };
+
   // Группы ников: читаем из DOM, сохраняем глобально в настройках макросов.
   const readGroups = () =>
     normalizeNickGroups(
@@ -557,8 +605,10 @@ export function openPartyAssemblyDialog(partyId, options = {}) {
     try {
       const chosen = readPoints();
       const leaderCharId = selectedLeaderId();
+      const partyOpenKey = String(q('[data-party-open-key]')?.value || '').trim();
       const info = await inspectPartyAssembly(party.id, {
         points: chosen,
+        ...(partyOpenKey ? { partyOpenKey } : {}),
         ...(leaderCharId ? { leaderCharId } : {})
       });
       renderPreflight(info);
@@ -593,9 +643,11 @@ export function openPartyAssemblyDialog(partyId, options = {}) {
       if (!leaderCharId) throw new Error('Не выбрано ведущее окно: назначьте ПЛ или запустите игру.');
       if (!leaderWindowAvailable())
         throw new Error('Ведущее окно не запущено. Запустите игру или выберите запущенное окно в списке.');
+      const partyOpenKey = String(q('[data-party-open-key]')?.value || '').trim();
+      const leaderRoles = partyOpenKey ? ['nick', 'invite'] : LEADER_ROLES;
       const runningNow = new Set(knownRunningCharacters(partyMemberIds).map(row => row.charId));
       const hasOwnTargets = others.some(item => runningNow.has(String(item.id)) && String(item.id) !== leaderCharId);
-      const neededRoles = [...LEADER_ROLES, ...(hasOwnTargets ? MEMBER_ROLES : [])];
+      const neededRoles = [...leaderRoles, ...(hasOwnTargets ? MEMBER_ROLES : [])];
       const missingRoles = neededRoles.filter(role => !chosen[role]);
       if (missingRoles.length)
         throw new Error(
@@ -610,6 +662,7 @@ export function openPartyAssemblyDialog(partyId, options = {}) {
       const batch = q('[data-batch]')?.checked !== false;
       const background = q('[data-background]').value === '1';
       const reopenParty = q('[data-reopen]').checked;
+      const closeParty = q('[data-close-party]')?.checked !== false;
       running = true;
       runBtn.disabled = true;
       stopBtn.disabled = false;
@@ -628,6 +681,8 @@ export function openPartyAssemblyDialog(partyId, options = {}) {
         batch,
         background,
         reopenParty,
+        closeParty,
+        ...(partyOpenKey ? { partyOpenKey } : {}),
         leaderCharId,
         ...(onlyCharIds?.length ? { onlyCharIds } : {})
       });

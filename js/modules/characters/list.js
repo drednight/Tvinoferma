@@ -6,6 +6,7 @@ import { persist } from '../../core/storage.js';
 import { escapeHtml } from '../../core/utils.js';
 import { formatCoins, needsCoinRecheck } from '../../core/coins.js';
 import { formatGameMoney } from '../../core/gameMoney.js';
+import { normalizeMailState, mailBadgeHtml, mailPanelHtml } from './mail.js';
 import { toast, showModal, closeModal, confirmModal, openActionMenu } from '../../core/ui.js';
 import { renderParties } from '../parties/index.js';
 
@@ -21,7 +22,16 @@ import { skyProgress } from './skyProgress.js';
 import { hasGameCenterPath } from '../launcher/launch.js';
 import { refreshAllBalances, refreshAllLoginStatuses, openSyncHelper } from '../sync/syncManager.js';
 import { getAuthView, authDetails } from '../sync/authStatus.js';
-import { fillClassFilter, fillPartyFilter, filterCharacters } from './filters.js';
+import {
+  fillClassFilter,
+  fillPartyFilter,
+  fillSkyFilter,
+  filterCharacters,
+  sortCharactersByMoney,
+  sortCharactersBySky,
+  SKY_SORT_ASC,
+  SKY_SORT_DESC
+} from './filters.js';
 import { groupChars, applyManualOrder, moveChar, ORDER_MANUAL, ORDER_NICK } from './grouping.js';
 import {
   getManualOrder,
@@ -58,6 +68,9 @@ import { partyColorCss } from '../parties/color.js';
 // Персонажи, видимые после фильтров (для «выбрать все»)
 let visibleIds = [];
 let showingCharacterArchive = false;
+// Раскрытые блоки почты в карточках и открытые письма переживают перерисовку сводки Warden.
+const expandedMailCards = new Set();
+const openMailLetters = new Set();
 
 const EYE_SVG_OPEN = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>`;
 const EYE_SVG_CLOSED = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>`;
@@ -123,17 +136,24 @@ function renderArchivedCharacters() {
   const party = fillPartyFilter(document.getElementById('party-filter'), [...state.parties, ...state.archivedParties]);
   const tagSelect = document.getElementById('tag-filter');
   if (tagSelect) fillTagFilter(tagSelect);
-  const filtered = filterCharacters(chars, {
-    search: document.getElementById('search-input')?.value || '',
-    cls,
-    party,
-    tag: tagSelect?.value || '',
-    auth: document.getElementById('auth-filter')?.value || ''
-  });
+  const sky = fillSkyFilter(document.getElementById('sky-filter'));
+  const filtered = sortCharactersBySky(
+    filterCharacters(chars, {
+      search: document.getElementById('search-input')?.value || '',
+      cls,
+      party,
+      tag: tagSelect?.value || '',
+      auth: document.getElementById('auth-filter')?.value || '',
+      sky
+    }),
+    sky
+  );
   updateClearButton();
   updateKPIs(filtered);
+  const moneySort = document.getElementById('money-filter')?.value || '';
+  const shown = sortCharactersByMoney(filtered, moneySort);
   grid.innerHTML =
-    filtered.map(char => generateCardHTML(char, { archived: true })).join('') ||
+    shown.map(char => generateCardHTML(char, { archived: true })).join('') ||
     '<div class="empty-state">В архиве ничего не найдено по заданным фильтрам.</div>';
   bindCharacterEvents(grid, { archived: true });
 }
@@ -172,6 +192,8 @@ function initFilters() {
   const partySelect = document.getElementById('party-filter');
   const authSelect = document.getElementById('auth-filter');
   const tagSelect = document.getElementById('tag-filter');
+  const skySelect = document.getElementById('sky-filter');
+  const moneySelect = document.getElementById('money-filter');
 
   if (!searchInput || !classSelect || !partySelect || !authSelect) return;
 
@@ -189,6 +211,16 @@ function initFilters() {
   if (tagSelect) {
     tagSelect.onchange = () => renderFilteredGrid();
     fillTagFilter(tagSelect);
+  }
+  if (skySelect) {
+    fillSkyFilter(skySelect);
+    skySelect.onchange = () => {
+      if ([SKY_SORT_ASC, SKY_SORT_DESC].includes(skySelect.value) && moneySelect?.value) {
+        moneySelect.value = '';
+        saveViewPrefs({ money: '' });
+      }
+      renderFilteredGrid();
+    };
   }
 
   const applyFilters = () => {
@@ -209,6 +241,9 @@ function initFilters() {
       partySelect.value = '';
       authSelect.value = '';
       if (tagSelect) tagSelect.value = '';
+      if (skySelect) skySelect.value = '';
+      if (moneySelect) moneySelect.value = '';
+      saveViewPrefs({ money: '' });
       renderFilteredGrid();
       searchInput.focus();
     };
@@ -238,6 +273,16 @@ function initFilters() {
       saveViewPrefs({ order: value });
       renderFilteredGrid();
       updateOrderMenu();
+    };
+  }
+  if (moneySelect) {
+    moneySelect.value = prefs.money || '';
+    moneySelect.onchange = () => {
+      if (moneySelect.value && skySelect && [SKY_SORT_ASC, SKY_SORT_DESC].includes(skySelect.value)) {
+        skySelect.value = '';
+      }
+      saveViewPrefs({ money: moneySelect.value });
+      renderFilteredGrid();
     };
   }
   const orderMenu = document.getElementById('order-menu');
@@ -473,9 +518,15 @@ function promptOrderName(title, value = '') {
 function updateClearButton() {
   const btn = document.getElementById('filters-clear');
   if (!btn) return;
-  const active = ['search-input', 'class-filter', 'party-filter', 'auth-filter', 'tag-filter'].some(
-    id => (document.getElementById(id)?.value || '') !== ''
-  );
+  const active = [
+    'search-input',
+    'class-filter',
+    'party-filter',
+    'auth-filter',
+    'tag-filter',
+    'sky-filter',
+    'money-filter'
+  ].some(id => (document.getElementById(id)?.value || '') !== '');
   btn.hidden = !active;
 }
 
@@ -520,13 +571,15 @@ function renderFilteredGrid() {
   const tagSelect = document.getElementById('tag-filter');
   if (tagSelect) fillTagFilter(tagSelect);
   const selectedTag = tagSelect?.value || '';
+  const selectedSky = fillSkyFilter(document.getElementById('sky-filter'));
 
   const filteredChars = filterCharacters(state.characters, {
     search: document.getElementById('search-input')?.value || '',
     tag: selectedTag,
     cls: selectedClass,
     party: selectedParty,
-    auth: selectedAuth
+    auth: selectedAuth,
+    sky: selectedSky
   });
 
   updateClearButton();
@@ -554,11 +607,17 @@ function renderFilteredGrid() {
   // или выбранный из сохранённых. Сохранённый тоже свой: перетаскивание должно работать,
   // иначе кнопка «Обновить» не имела бы смысла — переписать было бы нечего.
   const prefs = getViewPrefs();
-  const manual = prefs.order === ORDER_MANUAL || !!presetIdFromValue(prefs.order);
+  const moneySort = document.getElementById('money-filter')?.value || '';
+  const skySort = [SKY_SORT_ASC, SKY_SORT_DESC].includes(selectedSky) ? selectedSky : '';
+  const manual = !moneySort && !skySort && (prefs.order === ORDER_MANUAL || !!presetIdFromValue(prefs.order));
   const byNick = [...filteredChars].sort((a, b) => a.nick.localeCompare(b.nick, 'ru'));
-  const ordered = manual
-    ? applyManualOrder(byNick, getManualOrder())
-    : byNick.sort((a, b) => (b.isLoggedIn ? 1 : 0) - (a.isLoggedIn ? 1 : 0)); // онлайн выше, внутри — по нику
+  const ordered = moneySort
+    ? sortCharactersByMoney(filteredChars, moneySort)
+    : skySort
+      ? sortCharactersBySky(filteredChars, skySort)
+      : manual
+        ? applyManualOrder(byNick, getManualOrder())
+        : byNick.sort((a, b) => (b.isLoggedIn ? 1 : 0) - (a.isLoggedIn ? 1 : 0)); // онлайн выше, внутри — по нику
 
   // Группировка: заголовки групп — строки сетки во всю ширину; внутри группы порядок сохраняется
   const groups = groupChars(ordered, prefs.group, state.parties);
@@ -808,6 +867,11 @@ function generateCardHTML(char, { archived = false } = {}) {
          <span>💰 Серебро <b class="card-wallet-silver">${formatGameMoney(char.gameSilver)}</b></span>
        </div>`
     : '';
+  const charId = String(char.id ?? '');
+  const mail = normalizeMailState(char.mail);
+  const mailExpanded = !!charId && expandedMailCards.has(charId);
+  const mailBadge = mailBadgeHtml(mail, mailExpanded);
+  const mailPanel = mailExpanded ? mailPanelHtml(mail, charId, openMailLetters) : '';
 
   // Предупреждение о балансе: видно сразу на карточке, а не только в профиле
   const coinWarn = needsCoinRecheck(char)
@@ -893,9 +957,11 @@ function generateCardHTML(char, { archived = false } = {}) {
 
         <div class="card-meta">
            <span class="badge party card-party${partyColor ? ' has-color' : ''}"${partyColor ? ` style="--party-c:${partyColor}"` : ''}>${partyLabel}</span>
+           ${mailBadge}
            <span class="badge coins card-coins"><span aria-hidden="true"><svg class="ic" aria-hidden="true"><use href="#i-coin"/></svg></span><strong>${coinsDisplay}</strong></span>
            <div class="card-tags tag-list">${tagsHtml}</div>
         </div>
+        ${mailPanel}
 
         <div class="card-body">
            <div class="card-stats">
@@ -1197,8 +1263,40 @@ export async function openWelcome() {
 }
 
 function bindCharacterEvents(container, { archived = false } = {}) {
+  if (!container.dataset.mailLetterBound) {
+    container.dataset.mailLetterBound = 'true';
+    // Событие toggle не всплывает — ловим на фазе захвата, чтобы сохранить раскрытые письма.
+    container.addEventListener(
+      'toggle',
+      e => {
+        const details = e.target;
+        if (!details || details.tagName !== 'DETAILS') return;
+        const key = details.dataset?.mailLetter;
+        if (!key) return;
+        if (details.open) openMailLetters.add(key);
+        else openMailLetters.delete(key);
+      },
+      true
+    );
+  }
   container.onclick = async e => {
     const target = e.target;
+
+    const mailToggle = target.closest('.card-mail-toggle');
+    if (mailToggle) {
+      e.stopPropagation();
+      const id = mailToggle.closest('[data-char-id]')?.dataset.charId;
+      if (id) {
+        if (expandedMailCards.has(id)) expandedMailCards.delete(id);
+        else expandedMailCards.add(id);
+        renderFilteredGrid();
+      }
+      return;
+    }
+    if (target.closest('.card-mail-panel')) {
+      e.stopPropagation();
+      return;
+    }
 
     const restoreBtn = target.closest('.restore-character-action');
     if (restoreBtn) {

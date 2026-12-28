@@ -6,7 +6,10 @@ const mocks = vi.hoisted(() => ({
   launchGroup: vi.fn(),
   closePartyWindows: vi.fn(),
   signPartyWindows: vi.fn(),
-  running: []
+  focusClient: vi.fn(async () => true),
+  openCharacterProfile: vi.fn(),
+  running: [],
+  wardenNicks: { byChar: new Map(), byPid: new Map() }
 }));
 
 vi.mock('../js/core/storage.js', () => ({
@@ -23,12 +26,17 @@ vi.mock('../js/modules/launcher/partyLaunch.js', () => ({
 vi.mock('../js/modules/launcher/launch.js', () => ({
   hasGameCenterPath: () => true,
   loginStatusText: () => '',
-  launchContext: () => ({ gameCenters: [], preferredId: '' })
+  launchContext: () => ({ gameCenters: [], preferredId: '' }),
+  focusClient: mocks.focusClient
 }));
 // Список запущенных окон: кэш общий на приложение, поэтому подменяем его
 vi.mock('../js/modules/launcher/runningWindows.js', () => ({
   runningWindows: () => mocks.running,
-  onRunningWindows: () => () => {}
+  onRunningWindows: () => () => {},
+  windowOfCharacter: charId => mocks.running.find(r => r.known && String(r.charId) === String(charId)) || null
+}));
+vi.mock('../js/modules/warden/liveSync.js', () => ({
+  wardenGameNicknames: () => mocks.wardenNicks
 }));
 vi.mock('../js/core/ui.js', () => ({
   toast: vi.fn(),
@@ -36,7 +44,9 @@ vi.mock('../js/core/ui.js', () => ({
   showModal: vi.fn(),
   closeModal: vi.fn()
 }));
-vi.mock('../js/modules/characters/profileView.js', () => ({ openCharacterProfile: vi.fn() }));
+vi.mock('../js/modules/characters/profileView.js', () => ({
+  openCharacterProfile: mocks.openCharacterProfile
+}));
 
 let state, renderParties;
 
@@ -48,6 +58,7 @@ beforeEach(async () => {
   vi.resetModules();
   vi.clearAllMocks();
   mocks.running = [];
+  mocks.wardenNicks = { byChar: new Map(), byPid: new Map() };
   document.body.innerHTML =
     '<div id="party-summary"></div><div id="party-list"></div><div id="modal-root"></div><div id="toast-root"></div>';
   ({ state } = await import('../js/core/state.js'));
@@ -139,5 +150,73 @@ describe('кнопка подписи окон в карточке пати', ()
     mocks.running = [];
     renderParties();
     expect(cardOf('Основа').querySelector('.pt-sub').textContent).toContain('в игре: никого');
+  });
+
+  it('в игре пишет реальный ник из Warden, а не перезаписанную подпись окна или карточки', () => {
+    mocks.running = [{ charId: 'a', known: true, nick: 'СтараяПодпись', pid: 101 }];
+    mocks.wardenNicks = {
+      byChar: new Map([['a', 'РеальныйНик']]),
+      byPid: new Map([['101', 'РеальныйНик']])
+    };
+    renderParties();
+    const sub = cardOf('Основа').querySelector('.pt-sub').textContent;
+    expect(sub).toContain('в игре: РеальныйНик');
+    expect(sub).not.toContain('СтараяПодпись');
+    expect(sub).not.toContain('Аа');
+  });
+
+  it('клик по участнику с запущенным окном переключает на окно, «Открыть» ведёт в профиль', async () => {
+    mocks.running = [{ charId: 'a', known: true, nick: 'Аа', pid: 101 }];
+    renderParties();
+    const row = cardOf('Основа').querySelector('.party-member-row[data-char-id="a"]');
+    row.click();
+    await vi.waitFor(() => expect(mocks.focusClient).toHaveBeenCalledWith(101));
+    expect(mocks.openCharacterProfile).not.toHaveBeenCalled();
+
+    row.querySelector('.open-profile-btn').click();
+    expect(mocks.openCharacterProfile).toHaveBeenCalledWith(state.characters[0]);
+  });
+
+  it('если окно персонажа не запущено, клик по строке открывает профиль', () => {
+    mocks.running = [];
+    renderParties();
+    cardOf('Основа').querySelector('.party-member-row[data-char-id="a"]').click();
+    expect(mocks.openCharacterProfile).toHaveBeenCalledWith(state.characters[0]);
+    expect(mocks.focusClient).not.toHaveBeenCalled();
+  });
+
+  it('живой состав в игре у каждой пати показывает только участников этой пати', () => {
+    state.parties.push({ id: 'p3', name: 'Третья', order: 3 });
+    state.characters.push({
+      id: 'c',
+      nick: 'Вв',
+      class: 'Лучник',
+      partyIds: ['p3'],
+      mainPartyId: 'p3',
+      gameCharacterId: 3
+    });
+    const team = {
+      leaderId: 1,
+      updatedAt: '2026-12-28T10:00:00.000Z',
+      members: [
+        { id: 1, nick: 'Аа', appCharacterId: 'a' },
+        { id: 2, nick: 'Бб', appCharacterId: 'b' }
+      ]
+    };
+    state.characters[0].gameCharacterId = 1;
+    state.characters[1].gameCharacterId = 2;
+    state.characters[0].gameTeam = team;
+    state.characters[1].gameTeam = team;
+    state.characters[2].gameTeam = team;
+    renderParties();
+
+    const osnovaLive = cardOf('Основа').querySelector('.pt-live-team')?.textContent || '';
+    expect(osnovaLive).toContain('Аа');
+    expect(osnovaLive).not.toContain('Бб');
+    const farmLive = cardOf('Фарм').querySelector('.pt-live-team')?.textContent || '';
+    expect(farmLive).toContain('Бб');
+    expect(farmLive).not.toContain('Аа');
+    // В пати, где участников из этой игры нет, чужой состав не показывается
+    expect(cardOf('Третья').querySelector('.pt-live-team')).toBeNull();
   });
 });

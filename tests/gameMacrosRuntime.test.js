@@ -2053,7 +2053,7 @@ describe('сборка всей пати и сохранённые группы 
       .map(([, args]) =>
         args.action === 'text' ? `text:${args.text}` : `${args.key}${args.repeat ? `:${args.repeat}` : ''}`
       );
-    expect(editKeys).toEqual(['text:Beta', 'END', 'BACKSPACE:6', 'text:Чужой']);
+    expect(editKeys).toEqual(['text:Beta', 'END', 'BACKSPACE:6', 'text:Чужой', 'END', 'BACKSPACE:7']);
     const betaClicks = invoke.mock.calls.filter(
       ([command, args]) => command === 'game_macro_action' && args?.target?.pid === 20 && args.action === 'click'
     );
@@ -2158,6 +2158,102 @@ describe('сборка всей пати и сохранённые группы 
       globalThis.setTimeout = originalSetTimeout;
       vi.useRealTimers();
     }
+  });
+
+  it('открывает и закрывает окно пати выбранной клавишей и очищает последний ник', async () => {
+    state.parties = [{ id: 'p', name: 'Пати' }];
+    state.characters = [
+      { id: 'a', nick: 'Alpha', class: 'Жрец', partyIds: ['p'] },
+      { id: 'b', nick: 'Beta', class: 'Воин', partyIds: ['p'] }
+    ];
+    state.settings.gameMacros.leaders = { p: 'a' };
+    state.settings.gameMacros.points = points;
+    const beta = { ...client, pid: 20, hwnd: 200, startedAt: 2000, title: 'Beta — Воин' };
+    invoke.mockImplementation(async (command, args) => {
+      if (command === 'launcher_running_details') return [client, beta];
+      if (command === 'game_macro_action' && args.action === 'client-info')
+        return { width: 1920, height: 1080, dpi: 96 };
+      return null;
+    });
+    const result = await runtime.runPartyAssembly('p', {
+      points: { nick: 'p2', invite: 'p3', notify: 'p4', accept: 'p5' },
+      partyOpenKey: 'T',
+      delayMs: 150,
+      acceptSwitchMs: 0
+    });
+    expect(result.invited).toBe(1);
+    const leaderKeys = invoke.mock.calls
+      .filter(([command, args]) => command === 'game_macro_action' && args?.target?.pid === 10 && args.action === 'key')
+      .map(([, args]) => args.key);
+    // T — открыть окно в начале и закрыть в самом конце; последний ник удалён.
+    expect(leaderKeys.filter(key => key === 'T')).toHaveLength(2);
+    expect(leaderKeys).toEqual(expect.arrayContaining(['T', 'END', 'BACKSPACE']));
+    expect(leaderKeys.at(-1)).toBe('T');
+    expect(
+      invoke.mock.calls.some(
+        ([command, args]) =>
+          command === 'game_macro_action' &&
+          args?.target?.pid === 10 &&
+          args.action === 'click' &&
+          args.point?.id === 'p1'
+      )
+    ).toBe(false);
+  });
+
+  it('берёт реальный ник из Warden и подтверждает принятие без долгого ожидания', async () => {
+    state.parties = [{ id: 'p', name: 'Пати' }];
+    state.characters = [
+      { id: 'a', nick: 'СтарыйЛид', class: 'Жрец', partyIds: ['p'], gameCharacterId: 1001 },
+      { id: 'b', nick: 'СтараяБета', class: 'Воин', partyIds: ['p'] }
+    ];
+    state.settings.gameMacros.leaders = { p: 'a' };
+    state.settings.gameMacros.points = points;
+    state.settings.warden = { enabled: true, syncPasses: false, syncStats: false, syncSky: false, syncNick: false };
+    const leaderClient = { ...client, title: 'СтарыйЛид — Жрец' };
+    const beta = { ...client, pid: 20, hwnd: 200, startedAt: 2000, title: 'СтараяБета — Воин' };
+    const summary = {
+      characters: [
+        {
+          pid: 10,
+          character_id: 1001,
+          character: 'НастоящийЛид',
+          team: { leader_id: 1001, members: [{ id: 1001, nick: 'НастоящийЛид' }] }
+        },
+        { pid: 20, character_id: null, character: 'НастоящаяБета' }
+      ]
+    };
+    let wardenCalls = 0;
+    invoke.mockImplementation(async (command, args) => {
+      if (command === 'launcher_running_details') return [leaderClient, beta];
+      if (command === 'game_macro_action' && args.action === 'client-info')
+        return { width: 1920, height: 1080, dpi: 96 };
+      if (command === 'warden_capture_status') return { running: true, recording: 'rec' };
+      if (command === 'warden_summary') {
+        wardenCalls += 1;
+        return summary;
+      }
+      if (
+        command === 'game_macro_action' &&
+        args?.target?.pid === 20 &&
+        args.action === 'click' &&
+        args.point?.id === 'p5'
+      ) {
+        summary.characters[0].team.members.push({ id: 2002, nick: 'НастоящаяБета' });
+      }
+      return null;
+    });
+    const result = await runtime.runPartyAssembly('p', { points: pointIds, delayMs: 300, acceptSwitchMs: 0 });
+    expect(result.invited).toBe(1);
+    expect(result.autoAccepted).toBe(1);
+    expect(result.confirmed).toBe(1);
+    expect(result.unconfirmed).toEqual([]);
+    expect(wardenCalls).toBeLessThanOrEqual(3);
+    const texts = invoke.mock.calls
+      .filter(([command, args]) => command === 'game_macro_action' && args.action === 'text')
+      .map(([, args]) => args.text);
+    expect(texts).toEqual(['НастоящаяБета']);
+    expect(runtime.snapshot().logs.join('\n')).toContain('Warden подтвердил: НастоящаяБета в пати.');
+    expect(runtime.snapshot().logs.join('\n')).not.toContain('СтараяБета в пати');
   });
 });
 

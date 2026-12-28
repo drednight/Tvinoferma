@@ -24,6 +24,7 @@ import { openCharacterForm } from './formEditor.js';
 import { levelBonusLabel } from './stateManager.js';
 import { statChange, statChangeAt, statsChangeLog, statsComparison, statsHistory } from './statsHistory.js';
 import { skyDailyProgress, skyProgress } from './skyProgress.js';
+import { mailPanelHtml, normalizeMailState } from './mail.js';
 import { ALL_FIELDS } from '../../data/characterFields.js';
 import { showCharactersWithTag } from './list.js';
 import { openSyncHelper, refreshBalanceFor, refreshAuthFor } from '../sync/syncManager.js';
@@ -78,6 +79,8 @@ export function openCharacterProfile(char, { onClose = () => {} } = {}) {
   const sky = char.sky || {};
   const contacts = char.contacts || {};
   const launch = char.launch || {};
+  const mail = normalizeMailState(char.mail);
+  const mailPanel = mail ? mailPanelHtml(mail, String(char.id || '')) : '';
 
   // Подписи статов для списка изменений берём из `characterFields.js`: названия уже есть,
   // и второй список с ними со временем разошёлся бы с первым
@@ -352,6 +355,15 @@ export function openCharacterProfile(char, { onClose = () => {} } = {}) {
               <div class="pf-panel-title">Золото и серебро в игре</div>
               ${gameMoneyPanelHtml(char)}
             </div>
+
+            ${
+              mailPanel
+                ? `<div class="pf-panel pf-mail-panel" id="profile-mail-panel">
+              <div class="pf-panel-title">Почта в игре</div>
+              ${mailPanel}
+            </div>`
+                : ''
+            }
 
             <div class="pf-panel">
               <div class="pf-panel-title">Последние изменения характеристик</div>

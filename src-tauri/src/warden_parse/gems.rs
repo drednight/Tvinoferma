@@ -9,6 +9,7 @@ use serde::Serialize;
 
 use super::containers;
 use super::frame::{self, PacketTimes};
+use super::mail::{self, MailState};
 use super::realm::RealmInfo;
 use super::stats::{SelfStats, StatsSets};
 use super::team::TeamSnapshot;
@@ -31,6 +32,7 @@ pub struct GemSnapshot {
     pub gold: Option<u64>,
     pub silver: Option<u64>,
     pub team: Option<TeamSnapshot>,
+    pub mail: Option<MailState>,
     pub stats: Option<SelfStats>,
     pub stats_sets: Option<StatsSets>,
     pub realm: Option<RealmInfo>,
@@ -220,6 +222,7 @@ where
         let (has_inventory, counts) = gem_counts(&entries);
         let money = containers::money(&data, &packets);
         let team = super::team::extract(&data, &packets);
+        let mail = mail::extract(&data, &packets);
         let (stats, stats_sets) = super::stats::extract_full(&data, &packets);
         let realm = super::realm::extract(&data, &packets, observer);
         let snap = GemSnapshot {
@@ -235,6 +238,7 @@ where
             gold: money.map(|(gold, _)| gold),
             silver: money.map(|(_, silver)| silver),
             team,
+            mail,
             stats,
             stats_sets,
             realm,
@@ -259,6 +263,7 @@ where
                     if old.team.is_none() && snap.team.is_some() {
                         old.team = snap.team;
                     }
+                    old.mail = merge_mail(old.mail.take(), snap.mail);
                     continue;
                 }
                 let mut next = snap;
@@ -278,6 +283,7 @@ where
                 if next.team.is_none() {
                     next.team = old.team.take();
                 }
+                next.mail = merge_mail(old.mail.take(), next.mail);
                 *old = next;
             }
             None => {
@@ -286,6 +292,27 @@ where
         }
     }
     per_char.into_values().collect()
+}
+
+/// Дублирующиеся потоки одного соединения содержат одинаковую почту; если
+/// поток-продолжение успел получить больше пакетов, берём более полное состояние.
+fn merge_mail(old: Option<MailState>, next: Option<MailState>) -> Option<MailState> {
+    match (old, next) {
+        (None, next) => next,
+        (old, None) => old,
+        (Some(old), Some(next)) => {
+            let score = |state: &MailState| {
+                state.events.len() * 10
+                    + state.mails.len() * 100
+                    + usize::from(state.count.is_some()) * 10_000
+            };
+            if score(&next) > score(&old) {
+                Some(next)
+            } else {
+                Some(old)
+            }
+        }
+    }
 }
 
 /// Снимки самоцветов по всем серверным потокам записи.

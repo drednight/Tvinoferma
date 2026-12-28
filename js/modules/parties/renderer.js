@@ -20,7 +20,8 @@ import {
 import { partyStyleVars } from './color.js';
 import { launchBlocker } from '../launcher/gcSettingsModal.js';
 import { getClassIconSrc } from '../../core/constants.js';
-import { runningWindows, onRunningWindows } from '../launcher/runningWindows.js';
+import { runningWindows, onRunningWindows, windowOfCharacter } from '../launcher/runningWindows.js';
+import { wardenGameNicknames } from '../warden/liveSync.js';
 import { toast } from '../../core/ui.js';
 import { PARTY_ASSEMBLY_ENABLED } from '../gameMacros/features.js';
 
@@ -120,7 +121,7 @@ function memberRowHtml(m, party, runningIds = new Set()) {
            ${index >= 0 ? `<span class="pt-num" title="Порядок запуска">${index + 1}</span>` : ''}`
     : '';
   return `
-        <li class="pt-member party-member-row" data-char-id="${m.id}"${party ? ` data-party-id="${escapeHtml(party.id)}"` : ''}>
+        <li class="pt-member party-member-row${inGame ? ' is-running' : ''}" data-char-id="${m.id}"${party ? ` data-party-id="${escapeHtml(party.id)}"` : ''} ${inGame ? 'title="Нажмите, чтобы перейти в окно игры"' : ''}>
             ${handle}
             <span class="pt-ava ${inGame ? 'is-online' : ''}">${src ? `<img src="${src}" alt="" loading="lazy" />` : escapeHtml(Array.from(m.nick || '?')[0])}</span>
             <span class="pt-member-name"><strong>${escapeHtml(m.nick)}${party && state.settings.gameMacros?.leaders?.[party.id] === m.id ? ' <span title="ПЛ для управления окнами">👑</span>' : ''}</strong><small class="muted">${escapeHtml(m.class || '')}</small></span>
@@ -135,11 +136,10 @@ function partyCardHtml(name, members) {
   const party = partyByName(state.parties, name);
   const activeMembers = members.filter(m => !state.archivedCharacters.some(char => char.id === m.id));
   const archivedCount = members.length - activeMembers.length;
-  const runningIds = new Set(
-    runningWindows()
-      .filter(r => r.known && r.charId)
-      .map(r => String(r.charId))
-  );
+  const runningRows = runningWindows().filter(r => r.known && r.charId);
+  const runningIds = new Set(runningRows.map(r => String(r.charId)));
+  const runningByChar = new Map(runningRows.map(r => [String(r.charId), r]));
+  const wardenNicks = wardenGameNicknames();
   const runningMembers = activeMembers.filter(m => runningIds.has(String(m.id)));
   const stats = calculatePartyStats(activeMembers, party, runningIds);
   const mainCount = party ? charactersInMainParty(activeMembers, party.id).length : activeMembers.length;
@@ -160,7 +160,13 @@ function partyCardHtml(name, members) {
   // Кнопка «🔖» (подписать окна) нужна, только когда у пати реально есть запущенные окна:
   // подписывать нечего, а лишняя кнопка в карточке только шумит.
   const hasRunning = !!party && runningMembers.length > 0;
-  const inGameNames = runningMembers.map(m => m.nick).join(', ');
+  const inGameNames = runningMembers
+    .map(m => {
+      const row = runningByChar.get(String(m.id));
+      const realByPid = row?.pid != null ? wardenNicks.byPid.get(String(row.pid)) : '';
+      return realByPid || wardenNicks.byChar.get(String(m.id)) || m.nick;
+    })
+    .join(', ');
   // Сборка пати нужна, только когда функция включена, назначен ПЛ и есть кого приглашать.
   const partyLeaderId = state.settings.gameMacros?.leaders?.[party?.id] || '';
   const canAssemble = PARTY_ASSEMBLY_ENABLED && !!party && !!partyLeaderId && activeMembers.length > 1;
@@ -177,19 +183,46 @@ function partyCardHtml(name, members) {
         return String(b.gameTeam.updatedAt || '').localeCompare(String(a.gameTeam.updatedAt || ''));
       })[0] || null;
   const liveTeam = teamHolder?.gameTeam || null;
+  const partyMemberByTeamMember = member => {
+    if (!member) return null;
+    const byAppId = member.appCharacterId
+      ? activeMembers.find(char => String(char.id) === String(member.appCharacterId))
+      : null;
+    if (byAppId) return byAppId;
+    const gameId = Number(member.id);
+    const byGameId = Number.isFinite(gameId)
+      ? activeMembers.find(char => Number(char.gameCharacterId) === gameId)
+      : null;
+    if (byGameId) return byGameId;
+    const key = String(member.nick || '')
+      .trim()
+      .toLocaleLowerCase('ru-RU');
+    if (!key) return null;
+    const matches = activeMembers.filter(
+      char =>
+        String(char.nick || '')
+          .trim()
+          .toLocaleLowerCase('ru-RU') === key
+    );
+    return matches.length === 1 ? matches[0] : null;
+  };
   const liveTeamLabels = liveTeam
-    ? liveTeam.members.map(member => {
-        const nick = member.nick || `#${member.id}`;
-        return member.id === liveTeam.leaderId ? `★ ${nick}` : nick;
-      })
+    ? liveTeam.members
+        .map(member => {
+          const matched = partyMemberByTeamMember(member);
+          if (!matched) return null;
+          const realNick = wardenNicks.byChar.get(String(matched.id));
+          const nick = realNick || member.nick || matched.nick || `#${member.id}`;
+          return member.id === liveTeam.leaderId ? `★ ${nick}` : nick;
+        })
+        .filter(Boolean)
     : [];
-  const liveTeamHtml = liveTeam
-    ? `<div class="pt-live-team" title="Состав группы в игре по записи Warden"><span>🎮 В игре:</span> ${
-        liveTeamLabels.length
-          ? `<b>${escapeHtml(liveTeamLabels.join(', '))}</b>`
-          : '<span class="muted">не в пати</span>'
-      }</div>`
-    : '';
+  const liveTeamHtml =
+    liveTeam && liveTeamLabels.length
+      ? `<div class="pt-live-team" title="Состав группы в игре по записи Warden"><span>🎮 В игре:</span> <b>${escapeHtml(
+          liveTeamLabels.join(', ')
+        )}</b></div>`
+      : '';
 
   return `
         <article class="party-card-modern pt-card ${isExpanded ? 'is-expanded' : ''} ${isDraggable ? '' : 'is-none'}" data-party-name="${escapeHtml(name)}" style="${style}">
@@ -603,14 +636,29 @@ function bindPartyEvents(container) {
       return;
     }
 
-    // 4. Клик по строке персонажа
+    // 4. Клик по строке персонажа: если его окно игры запущено — перейти в окно,
+    // иначе открыть профиль (кнопка «Открыть» всегда открывает профиль).
     const memberRow = target.closest('.party-member-row');
-    if (memberRow && !target.closest('button')) {
+    if (memberRow && !target.closest('button') && !target.closest('.pt-drag')) {
       const charId = memberRow.dataset.charId;
       const char = state.characters.find(c => c.id === charId);
-      if (char) {
-        openCharacterProfile(char);
+      if (!char) return;
+      const win =
+        windowOfCharacter(charId) || runningWindows().find(r => r.known && String(r.charId) === String(charId));
+      if (win) {
+        e.stopPropagation();
+        try {
+          const { focusClient } = await import('../launcher/launch.js');
+          const ok = await focusClient(win.pid);
+          if (!ok) {
+            toast('Windows не дала переключиться на окно игры: запустите Твиноферму от администратора', 'error');
+          }
+        } catch (error) {
+          toast(`Не удалось переключиться на окно: ${String(error?.message || error)}`, 'error');
+        }
+        return;
       }
+      openCharacterProfile(char);
       return;
     }
   };

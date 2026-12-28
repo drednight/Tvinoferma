@@ -40,6 +40,7 @@ import {
 import { runTodayAction } from './modules/characters/list.js';
 import { renderToday } from './modules/dashboard/todayView.js';
 import { refreshRunningWindows } from './modules/launcher/runningWindows.js';
+import { initTeamNickClick } from './modules/launcher/teamNickClick.js';
 import { bindParties, renderParties } from './modules/parties/index.js';
 import { bindMarathons, renderMarathons, resetMarathonView } from './modules/marathons/page.js';
 import { bindRunes, renderRunes } from './modules/runes/index.js';
@@ -443,6 +444,9 @@ export async function boot() {
     try {
       bindCharacters();
       initRunningWindowsTracking();
+      void initTeamNickClick().catch(error => {
+        console.warn('[BOOT] Team nick click watcher failed:', error);
+      });
       console.log('[BOOT] Characters bound.');
     } catch (e) {
       console.error('[BOOT ERROR] Failed to bind Characters:', e);

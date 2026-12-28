@@ -51,6 +51,7 @@ function normalizeLauncherSettings(input = {}) {
       ? Math.min(120, Math.max(0, delay))
       : DEFAULT_SETTINGS.launcher.delaySec;
   merged.skipRunning = merged.skipRunning !== false;
+  merged.switchOnTeamNickClick = merged.switchOnTeamNickClick !== false;
   delete merged.askBeforeLaunch; // устаревшая настройка: выбор состава открывается отдельной кнопкой
   merged.preflight = normalizePreflightMode(merged.preflight);
   merged.layoutDir = String(merged.layoutDir ?? '').trim();

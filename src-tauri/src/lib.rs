@@ -83,6 +83,7 @@ mod layout_sync;
 mod marathons;
 mod notify;
 mod parsers;
+mod party_click;
 mod pool;
 mod profile;
 #[cfg(not(feature = "acceptance"))]
@@ -452,6 +453,8 @@ pub fn run() {
             launcher::launcher_running_details,
             launcher::launcher_focus_client,
             launcher::launcher_capture_client,
+            launcher::launcher_ocr_client_nick,
+            party_click::party_click_watch,
             game_macros::game_macro_overlay,
             game_macros::game_macro_navigate,
             game_macros::game_macro_overlay_fold,
@@ -501,6 +504,7 @@ pub fn run() {
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
                 game_macros::shutdown_mirror();
+                party_click::shutdown();
                 // Порт внешнего API освобождается сразу, а не по завершении процесса.
                 external_api::shutdown(app);
             }

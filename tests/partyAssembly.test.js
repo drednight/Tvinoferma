@@ -78,9 +78,11 @@ describe('сохранённые группы ников и горячие кл�
     const cfg = normalizeGameMacros({
       partyHotkey: 'ctrl+shift+f9',
       partyHotkeyPartyId: 'p1',
-      partyHotkeys: { p2: 'CTRL+ALT+F8', p3: 'плохая+клавиша' }
+      partyHotkeys: { p2: 'CTRL+ALT+F8', p3: 'плохая+клавиша' },
+      partyOpenKeys: { p1: 't', p2: 'CTRL+E', p3: 'плохая+клавиша' }
     });
     expect(cfg.partyHotkeys).toEqual({ p1: 'CTRL+SHIFT+F9', p2: 'CTRL+ALT+F8' });
+    expect(cfg.partyOpenKeys).toEqual({ p1: 'T', p2: 'CTRL+E' });
     expect(cfg.partyHotkey).toBeUndefined();
   });
 

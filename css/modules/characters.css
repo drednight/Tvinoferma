@@ -206,6 +206,249 @@
   margin-left: auto;
 }
 
+/* --- Почта из Warden: бейдж в строке значков и раскрываемая панель --- */
+.card-mail-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 0.72rem;
+  line-height: 1.35;
+  cursor: pointer;
+  transition:
+    border-color var(--speed) var(--ease),
+    background var(--speed) var(--ease),
+    color var(--speed) var(--ease);
+}
+.card-mail-toggle:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+.card-mail-toggle.is-new {
+  color: var(--gold);
+  border-color: color-mix(in srgb, var(--gold) 48%, transparent);
+  background: color-mix(in srgb, var(--gold) 12%, transparent);
+}
+.card-mail-toggle.is-full {
+  color: #ff7b86;
+  border-color: rgba(247, 118, 142, 0.6);
+  background: rgba(247, 118, 142, 0.16);
+  box-shadow: 0 0 0 1px rgba(247, 118, 142, 0.12);
+}
+.card-mail-toggle.is-empty {
+  color: var(--text-faint);
+}
+.card-mail-ico {
+  flex: 0 0 auto;
+}
+.card-mail-chevron {
+  font-size: 0.62rem;
+  opacity: 0.65;
+  transition: transform var(--speed) var(--ease);
+}
+.card-mail-toggle.is-open .card-mail-chevron {
+  transform: rotate(180deg);
+}
+
+.card-mail-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 12px 10px 14px;
+  border-top: 1px solid var(--border);
+  background: rgba(0, 0, 0, 0.16);
+  font-size: 0.74rem;
+  cursor: default;
+}
+.mail-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.mail-panel-title {
+  font-size: 0.78rem;
+}
+.mail-panel-count {
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+.mail-full-badge {
+  margin-left: auto;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  color: #ff8a94;
+  border: 1px solid rgba(247, 118, 142, 0.5);
+  background: rgba(247, 118, 142, 0.14);
+  font-size: 0.68rem;
+  font-weight: 650;
+}
+.mail-empty {
+  margin: 0;
+  font-size: 0.72rem;
+}
+.mail-letter-list,
+.mail-event-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mail-letter {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: rgba(255, 255, 255, 0.025);
+  overflow: hidden;
+}
+.mail-letter-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  cursor: pointer;
+  list-style: none;
+}
+.mail-letter-summary::-webkit-details-marker {
+  display: none;
+}
+.mail-letter-summary::before {
+  content: '▸';
+  flex: 0 0 auto;
+  color: var(--text-faint);
+  font-size: 0.65rem;
+  transition: transform var(--speed) var(--ease);
+}
+.mail-letter-details[open] > .mail-letter-summary::before {
+  transform: rotate(90deg);
+}
+.mail-letter-subject {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--text);
+}
+.mail-letter-side {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: baseline;
+  gap: 7px;
+  max-width: 55%;
+  overflow: hidden;
+  color: var(--text-dim);
+  font-size: 0.68rem;
+  white-space: nowrap;
+}
+.mail-letter-sender {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mail-letter-time {
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+.mail-letter-body {
+  padding: 0 8px 8px 20px;
+  border-top: 1px dashed var(--border);
+}
+.mail-body-text {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+  color: var(--text);
+  padding-top: 6px;
+}
+.mail-letter-empty {
+  margin: 6px 0 0;
+  font-size: 0.7rem;
+}
+.mail-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  font-size: 0.7rem;
+}
+.mail-attachment {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.mail-events {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 7px;
+  border-top: 1px dashed var(--border);
+}
+.mail-events-title {
+  color: var(--text-dim);
+  font-size: 0.68rem;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.mail-event {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 7px;
+  font-size: 0.7rem;
+}
+.mail-event-action {
+  flex: 0 0 auto;
+  padding: 0 5px;
+  border-radius: var(--radius-xs);
+  font-size: 0.64rem;
+  font-weight: 650;
+}
+.mail-event.is-deleted .mail-event-action {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+.mail-event.is-preserved .mail-event-action {
+  color: var(--success);
+  background: var(--success-soft);
+}
+.mail-event-subject {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.mail-event-meta {
+  color: var(--text-faint);
+  font-size: 0.66rem;
+}
+
+/* В профиле («раскрытой карточке») панель почты живёт внутри обычного блока профиля. */
+.pf-mail-panel .card-mail-panel {
+  padding: 0;
+  border-top: 0;
+  background: transparent;
+  font-size: 0.82rem;
+}
+.pf-mail-panel .mail-letter-subject {
+  font-size: 0.84rem;
+}
+.pf-mail-panel .mail-letter-side {
+  font-size: 0.74rem;
+}
+
 /* --- Тело --- */
 .card-body {
   flex: 1 1 auto;

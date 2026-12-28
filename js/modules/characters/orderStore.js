@@ -5,6 +5,7 @@
 // state.json не меняется.
 
 import { GROUP_NONE, ORDER_NICK } from './grouping.js';
+import { MONEY_SORT_VALUES } from './filters.js';
 
 const ORDER_KEY = 'tvinoferma-characters-order-v1';
 const PREFS_KEY = 'tvinoferma-characters-view-v1';
@@ -138,11 +139,12 @@ export function getViewPrefs() {
   const value = read(PREFS_KEY, {});
   return {
     group: value.group || GROUP_NONE,
-    order: value.order || ORDER_NICK
+    order: value.order || ORDER_NICK,
+    money: MONEY_SORT_VALUES.includes(value.money) ? value.money : ''
   };
 }
 
-/** @param {Partial<{ group: string, order: string }>} patch */
+/** @param {Partial<{ group: string, order: string, money: string }>} patch */
 export function saveViewPrefs(patch) {
   write(PREFS_KEY, { ...getViewPrefs(), ...patch });
 }

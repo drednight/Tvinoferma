@@ -18,7 +18,7 @@ import { BACKGROUND_METHODS, backgroundMethod, validateActivityCommand, isActivi
 import { inputLabel, formatMirrorInput } from './inputTrace.js';
 import { compileComposition, executeComposition, compositionActions } from './composition.js';
 import { listen, emitTo } from '@tauri-apps/api/event';
-import { state } from '../../core/state.js';
+import { state, normalizeGameCharacterId } from '../../core/state.js';
 import { recordPartyAssemblyRun } from './partyAssemblyLog.js';
 import { PARTY_ASSEMBLY_ENABLED } from './features.js';
 import {
@@ -30,6 +30,7 @@ import {
 } from './partyPlan.js';
 import { layoutFileFor, layoutPartyPoint } from './partyLayout.js';
 import { teamHasMember } from '../../core/gameTeam.js';
+import { wardenGameNicknames } from '../warden/liveSync.js';
 import { charactersInPartyOrdered } from '../parties/membership.js';
 import { selectMembersById } from '../launcher/launchSelection.js';
 import {
@@ -37,6 +38,7 @@ import {
   commandVisible,
   resolveTargets,
   steps,
+  chord,
   commandPoint,
   validPoint,
   backgroundCompatible,
@@ -789,17 +791,51 @@ const PARTY_ROLE_LABELS = {
   accept: 'кнопка «Да»'
 };
 
-function teamMemberMatches(team, character, nick = '') {
-  const gameId = Number(character?.gameCharacterId);
+function wardenSummaryRow(summary, pid) {
+  if (pid == null) return null;
+  const rows = Array.isArray(summary?.characters) ? summary.characters : [];
+  return rows.find(row => row?.pid != null && String(row.pid) === String(pid)) || null;
+}
+
+function wardenTeamFromSummary(summary, leaderCharacter, leaderPid = null) {
+  const row = wardenSummaryRow(summary, leaderPid);
+  const team = row?.team;
+  if (team && Array.isArray(team.members)) return team;
+  return leaderCharacter?.gameTeam || null;
+}
+
+function validWardenNick(value) {
+  const text = String(value ?? '').trim();
+  return text && !/^#\d+$/.test(text) ? text : '';
+}
+
+/** Реальный ник окна из сводки Warden (не подпись карточки и не изменённый заголовок). */
+function wardenRealNick(summary, pid, character) {
+  const row = wardenSummaryRow(summary, pid);
+  const rowNick = validWardenNick(row?.character);
+  if (rowNick) return rowNick;
+  const nicks = wardenGameNicknames(summary);
+  return (
+    (pid != null ? nicks.byPid.get(String(pid)) : '') ||
+    (character?.id ? nicks.byChar.get(String(character.id)) : '') ||
+    ''
+  );
+}
+
+function wardenIdentityMatches(team, summary, { character = null, nick = '', pid = null } = {}) {
+  if (!team || !Array.isArray(team.members)) return false;
+  const row = wardenSummaryRow(summary, pid);
+  const gameId = normalizeGameCharacterId(row?.character_id) ?? normalizeGameCharacterId(character?.gameCharacterId);
+  const realNick = wardenRealNick(summary, pid, character);
   return teamHasMember(team, {
-    ...(Number.isFinite(gameId) && gameId > 0 ? { id: gameId } : {}),
-    nick: nick || character?.nick || '',
+    ...(gameId ? { id: gameId } : {}),
+    nick: realNick || nick || character?.nick || '',
     ...(character?.id ? { appCharacterId: character.id } : {})
   });
 }
 
-/** Свежий состав группы из активной записи Warden (или null, если Warden не пишет). */
-async function readWardenTeam(leaderCharacter) {
+/** Свежий состав группы и реальные ники окон из активной записи Warden. */
+async function readWardenState(leaderCharacter, leaderPid = null) {
   try {
     const { wardenEnabled } = await import('../warden/state.js');
     if (!wardenEnabled()) return null;
@@ -807,8 +843,12 @@ async function readWardenTeam(leaderCharacter) {
     const status = await wardenCaptureStatus().catch(() => null);
     if (!status?.running) return null;
     const { syncWardenNow } = await import('../warden/liveSync.js');
-    await syncWardenNow().catch(() => null);
-    return leaderCharacter?.gameTeam || null;
+    const summary = await syncWardenNow().catch(() => null);
+    return {
+      team: wardenTeamFromSummary(summary, leaderCharacter, leaderPid),
+      summary,
+      nicks: wardenGameNicknames(summary)
+    };
   } catch {
     return null;
   }
@@ -816,25 +856,35 @@ async function readWardenTeam(leaderCharacter) {
 
 /**
  * Дождаться подтверждения приглашения по составу группы Warden.
- * Свой персонаж ищется по игровому ID/нику, внешний — по нику или появлению нового ID.
+ * Свой персонаж ищется по игровому ID/реальному нику из Warden, внешний — по нику или новому ID.
  */
-async function waitWardenConfirmation(leaderCharacter, { character = null, nick = '', beforeIds = null }, timeoutMs) {
+async function waitWardenConfirmation(
+  leaderCharacter,
+  { character = null, nick = '', pid = null, leaderPid = null, beforeIds = null } = {},
+  timeoutMs
+) {
   const deadline = performance.now() + Math.max(600, timeoutMs);
   const { syncWardenNow } = await import('../warden/liveSync.js');
+  let latestTeam = leaderCharacter?.gameTeam || null;
+  let latestNick = '';
   while (performance.now() <= deadline) {
     await checkpoint();
-    await syncWardenNow().catch(() => null);
-    const team = leaderCharacter?.gameTeam || null;
+    const summary = await syncWardenNow().catch(() => null);
+    const team = wardenTeamFromSummary(summary, leaderCharacter, leaderPid);
+    if (team) latestTeam = team;
+    latestNick = wardenRealNick(summary, pid, character) || latestNick;
     if (team && Array.isArray(team.members)) {
-      if (teamMemberMatches(team, character, nick)) return { confirmed: true, team };
+      if (wardenIdentityMatches(team, summary, { character, nick: latestNick || nick, pid }))
+        return { confirmed: true, team, realNick: latestNick || nick, summary };
       if (beforeIds) {
         const ids = new Set(team.members.map(member => Number(member.id)));
-        if ([...ids].some(id => !beforeIds.has(id))) return { confirmed: true, team };
+        if ([...ids].some(id => !beforeIds.has(id)))
+          return { confirmed: true, team, realNick: latestNick || nick, summary };
       }
     }
-    await wait(250);
+    await wait(200);
   }
-  return { confirmed: false, team: leaderCharacter?.gameTeam || null };
+  return { confirmed: false, team: latestTeam, realNick: latestNick || nick };
 }
 
 /**
@@ -895,6 +945,9 @@ export async function inspectPartyAssembly(partyId, setup = {}) {
   }
 
   const selected = { ...c, partyId, leaders: { ...c.leaders, [partyId]: leaderId } };
+  const partyOpenKeyRaw = setup.partyOpenKey !== undefined ? setup.partyOpenKey : c.partyOpenKeys?.[partyId] || '';
+  const partyOpenKey = partyOpenKeyRaw ? chord(partyOpenKeyRaw) : '';
+  if (String(partyOpenKeyRaw || '').trim() && !partyOpenKey) blocking.push('Некорректная клавиша открытия окна пати.');
   const snapshotRows = await listMacroWindows();
   const leaderChar = (state.characters || []).find(char => String(char.id) === String(leaderId)) || null;
   let leader = null;
@@ -905,6 +958,11 @@ export async function inspectPartyAssembly(partyId, setup = {}) {
     blocking.push(`Окно ПЛ: ${macroErrorText(error)}`);
   }
   if (!leader) blocking.push('Окно ПЛ не найдено.');
+  const wardenNicks = wardenGameNicknames();
+  if (leader) {
+    const real = wardenNicks.byPid.get(String(leader.pid)) || wardenNicks.byChar.get(String(leader.charId));
+    if (real) leader.nick = real;
+  }
 
   const excluded = new Set(c.excludedCommandCharacters || []);
   const others = [];
@@ -921,8 +979,11 @@ export async function inspectPartyAssembly(partyId, setup = {}) {
         selected,
         snapshotRows
       );
-      if (row) others.push(row);
-      else skipped.push({ nick: char.nick, reason: 'окно не найдено' });
+      if (row) {
+        const real =
+          (row.pid != null ? wardenNicks.byPid.get(String(row.pid)) : '') || wardenNicks.byChar.get(String(row.charId));
+        others.push(real ? { ...row, nick: real } : row);
+      } else skipped.push({ nick: char.nick, reason: 'окно не найдено' });
     } catch (error) {
       skipped.push({ nick: char.nick, reason: macroErrorText(error) });
     }
@@ -946,19 +1007,22 @@ export async function inspectPartyAssembly(partyId, setup = {}) {
     }
   };
   if (leader && leaderChar) {
-    // Кнопка «Социальные действия» необязательна для старых ручных настроек: если её
-    // нет ни в точках, ни в Layout, сборка работает как раньше — сразу открывает пати.
-    try {
-      const point = await partyRolePoint('social', leader, leaderChar, chosen.social || null, layoutCache);
-      checks.push({ role: 'social', ok: true, point, nick: leader.nick });
-    } catch (error) {
-      if (chosen.social) {
-        const reason = macroErrorText(error);
-        checks.push({ role: 'social', ok: false, error: reason, nick: leader.nick });
-        blocking.push(`${leader.nick} · ${roleNames.social}: ${reason}`);
+    if (!partyOpenKey) {
+      // Кнопка «Социальные действия» необязательна для старых ручных настроек: если её
+      // нет ни в точках, ни в Layout, сборка работает как раньше — сразу открывает пати.
+      try {
+        const point = await partyRolePoint('social', leader, leaderChar, chosen.social || null, layoutCache);
+        checks.push({ role: 'social', ok: true, point, nick: leader.nick });
+      } catch (error) {
+        if (chosen.social) {
+          const reason = macroErrorText(error);
+          checks.push({ role: 'social', ok: false, error: reason, nick: leader.nick });
+          blocking.push(`${leader.nick} · ${roleNames.social}: ${reason}`);
+        }
       }
     }
-    for (const role of ['party', 'nick', 'invite']) await checkRole(role, leader, leaderChar, leader.nick);
+    const leaderRoles = partyOpenKey ? ['nick', 'invite'] : ['party', 'nick', 'invite'];
+    for (const role of leaderRoles) await checkRole(role, leader, leaderChar, leader.nick);
   }
   for (const member of others) {
     const memberChar = (state.characters || []).find(char => String(char.id) === String(member.charId)) || null;
@@ -1034,6 +1098,8 @@ export async function startPartyAssembly(partyId, options = {}) {
       ...(options.reopenParty ? { reopenParty: true } : {}),
       ...(options.batch !== undefined ? { batch: options.batch } : {}),
       ...(options.acceptSwitchMs !== undefined ? { acceptSwitchMs: options.acceptSwitchMs } : {}),
+      ...(options.partyOpenKey !== undefined ? { partyOpenKey: options.partyOpenKey } : {}),
+      ...(options.closeParty !== undefined ? { closeParty: options.closeParty } : {}),
       ...(options.leaderCharId ? { leaderCharId: options.leaderCharId } : {})
     });
     return { ok: true, ...result };
@@ -1115,28 +1181,80 @@ export async function runPartyAssembly(partyId, setup = {}) {
   const chosenPoint = role => c.points.find(point => point.id === String(pointIds?.[role] || ''));
   // Живой состав группы из Warden: уже подтверждённых участников не приглашаем повторно,
   // а после каждого приглашения ждём подтверждения появления участника в группе.
-  let liveTeam = await readWardenTeam(leaderChar);
+  const wardenState = await readWardenState(leaderChar, leader.pid);
+  let liveTeam = wardenState?.team || null;
   const wardenTeamActive = !!liveTeam;
+  const wardenNicks = wardenState?.nicks || { byChar: new Map(), byPid: new Map() };
+  const realNickFor = item => {
+    const byPid = item?.row?.pid != null ? wardenNicks.byPid.get(String(item.row.pid)) : '';
+    const byChar = item?.charId ? wardenNicks.byChar.get(String(item.charId)) : '';
+    return byPid || byChar || '';
+  };
+  const leaderRealNick =
+    (leader.pid != null ? wardenNicks.byPid.get(String(leader.pid)) : '') ||
+    wardenNicks.byChar.get(String(leader.charId));
+  if (leaderRealNick) leader.nick = leaderRealNick;
+  for (const item of ownWithWindow) {
+    const real = realNickFor(item);
+    if (real) {
+      item.cardNick = item.nick;
+      item.nick = real;
+    }
+  }
+  for (const item of inviteOnly) {
+    if (!item.charId) continue;
+    const real = realNickFor(item);
+    if (real) {
+      item.cardNick = item.nick;
+      item.nick = real;
+    }
+  }
+  for (const item of skipped) {
+    if (!item.id) continue;
+    const real = wardenNicks.byChar.get(String(item.id));
+    if (real) item.nick = real;
+  }
+  const ownNickKeys = new Set(
+    [
+      leader.nick,
+      ...ownWithWindow.map(item => item.nick),
+      ...inviteOnly.filter(item => item.charId).map(item => item.nick)
+    ]
+      .map(nickKey)
+      .filter(Boolean)
+  );
+  for (let i = inviteOnly.length - 1; i >= 0; i--) {
+    if (!inviteOnly[i].charId && ownNickKeys.has(nickKey(inviteOnly[i].nick))) inviteOnly.splice(i, 1);
+  }
   const alreadyInParty = [];
   if (liveTeam) {
     const keepOwn = [];
     for (const item of ownWithWindow) {
       const char = state.characters.find(row => String(row.id) === String(item.charId)) || null;
-      if (teamMemberMatches(liveTeam, char, item.nick)) alreadyInParty.push({ id: char?.id || '', nick: item.nick });
+      if (
+        wardenIdentityMatches(liveTeam, wardenState?.summary, {
+          character: char,
+          nick: item.nick,
+          pid: item.row?.pid
+        })
+      )
+        alreadyInParty.push({ id: char?.id || '', nick: item.nick });
       else keepOwn.push(item);
     }
     ownWithWindow.splice(0, ownWithWindow.length, ...keepOwn);
     const keepOnly = [];
     for (const item of inviteOnly) {
       const char = item.charId ? state.characters.find(row => String(row.id) === String(item.charId)) : null;
-      if (teamMemberMatches(liveTeam, char, item.nick)) alreadyInParty.push({ id: char?.id || '', nick: item.nick });
+      if (wardenIdentityMatches(liveTeam, wardenState?.summary, { character: char, nick: item.nick }))
+        alreadyInParty.push({ id: char?.id || '', nick: item.nick });
       else keepOnly.push(item);
     }
     inviteOnly.splice(0, inviteOnly.length, ...keepOnly);
     if (alreadyInParty.length) {
       const keys = new Set(alreadyInParty.map(item => nickKey(item.nick)));
+      const ids = new Set(alreadyInParty.map(item => String(item.id || '')).filter(Boolean));
       for (let i = skipped.length - 1; i >= 0; i--) {
-        if (keys.has(nickKey(skipped[i].nick))) skipped.splice(i, 1);
+        if (keys.has(nickKey(skipped[i].nick)) || ids.has(String(skipped[i].id || ''))) skipped.splice(i, 1);
       }
     }
   }
@@ -1175,6 +1293,11 @@ export async function runPartyAssembly(partyId, setup = {}) {
     Math.min(1000, Math.round(Number.isFinite(parsedAcceptSwitchMs) ? parsedAcceptSwitchMs : 120))
   );
   const batch = setup.batch !== false;
+  const partyOpenKeyRaw = setup.partyOpenKey !== undefined ? setup.partyOpenKey : c.partyOpenKeys?.[partyId] || '';
+  const partyOpenKey = chord(partyOpenKeyRaw);
+  if (String(partyOpenKeyRaw || '').trim() && !partyOpenKey)
+    throw new Error('Некорректная клавиша открытия окна пати.');
+  const closePartyAtEnd = setup.closeParty !== false;
   const memberClick = setup.background ? 'click-background' : 'click';
   const progress = text => {
     notice = text;
@@ -1217,12 +1340,14 @@ export async function runPartyAssembly(partyId, setup = {}) {
       log(`Без автоподтверждения: ${skipped.map(item => `${item.nick} (${item.reason})`).join(', ')}.`);
     const layoutCache = new Map();
     if (alreadyInParty.length) log(`Уже в пати (по Warden): ${alreadyInParty.map(item => item.nick).join(', ')}.`);
-    const socialPoint = chosenPoint('social')
-      ? await partyRolePoint('social', leader, leaderChar, chosenPoint('social'), layoutCache)
-      : await partyRolePoint('social', leader, leaderChar, null, layoutCache).catch(() => null);
+    const socialPoint = partyOpenKey
+      ? null
+      : chosenPoint('social')
+        ? await partyRolePoint('social', leader, leaderChar, chosenPoint('social'), layoutCache)
+        : await partyRolePoint('social', leader, leaderChar, null, layoutCache).catch(() => null);
     const leaderPoints = {
       social: socialPoint,
-      party: await partyRolePoint('party', leader, leaderChar, chosenPoint('party'), layoutCache),
+      party: partyOpenKey ? null : await partyRolePoint('party', leader, leaderChar, chosenPoint('party'), layoutCache),
       nick: await partyRolePoint('nick', leader, leaderChar, chosenPoint('nick'), layoutCache),
       invite: await partyRolePoint('invite', leader, leaderChar, chosenPoint('invite'), layoutCache)
     };
@@ -1241,28 +1366,58 @@ export async function runPartyAssembly(partyId, setup = {}) {
       memberPoints.set(item.row.pid, { notify, accept });
     }
 
+    const openPartyWindow = async ({ fast = false } = {}) => {
+      const pause = fast ? actionMs : delayMs;
+      if (partyOpenKey) {
+        await act(leader, 'key', { key: partyOpenKey });
+        await wait(pause);
+        return;
+      }
+      if (leaderPoints.social) {
+        await act(leader, 'click', { point: leaderPoints.social });
+        await wait(pause);
+      }
+      await act(leader, 'click', { point: leaderPoints.party });
+      await wait(pause);
+    };
+    const closePartyWindow = async () => {
+      if (!closePartyAtEnd) return;
+      await act(leader, 'focus');
+      if (partyOpenKey) {
+        await act(leader, 'key', { key: partyOpenKey });
+        await wait(actionMs);
+        return;
+      }
+      if (leaderPoints.party) {
+        await act(leader, 'click', { point: leaderPoints.party });
+        await wait(actionMs);
+      }
+      if (leaderPoints.social) {
+        await act(leader, 'click', { point: leaderPoints.social });
+        await wait(actionMs);
+      }
+    };
+
     await act(leader, 'focus');
-    if (leaderPoints.social) {
-      await act(leader, 'click', { point: leaderPoints.social });
-      await wait(delayMs);
-    }
-    await act(leader, 'click', { point: leaderPoints.party });
-    await wait(delayMs);
+    await openPartyWindow();
 
     let previousNick = '';
+    const clearNickField = async () => {
+      if (!previousNick) return;
+      await act(leader, 'focus');
+      await act(leader, 'click', { point: leaderPoints.nick });
+      await wait(inputMs);
+      await act(leader, 'key', { key: 'END' });
+      await act(leader, 'key', { key: 'BACKSPACE', repeat: previousNick.length + 2 });
+      await wait(Math.min(80, inputMs));
+      previousNick = '';
+    };
     const inviteNick = async nick => {
       const textNick = String(nick || '');
       await act(leader, 'focus');
       // Некоторые клиенты закрывают окно пати при потере фокуса. Тогда перед каждым
       // приглашением его нужно открыть заново; если окно остаётся — этот режим не включают.
-      if (setup.reopenParty) {
-        if (leaderPoints.social) {
-          await act(leader, 'click', { point: leaderPoints.social });
-          await wait(actionMs);
-        }
-        await act(leader, 'click', { point: leaderPoints.party });
-        await wait(actionMs);
-      }
+      if (setup.reopenParty) await openPartyWindow({ fast: true });
       await act(leader, 'click', { point: leaderPoints.nick });
       await wait(inputMs);
       // В поле игры Ctrl+A не выделяет текст, поэтому прошлый ник удаляется Backspace'ами
@@ -1284,36 +1439,39 @@ export async function runPartyAssembly(partyId, setup = {}) {
     const inviteEntry = async (item, own) => {
       await checkpoint();
       const member = own ? item.row : null;
-      const label = member?.nick || item.nick;
+      const label = item.nick || member?.nick || (own ? member?.pid : '');
       currentStep = `приглашение ${label}`;
       progress(`Сборка пати: приглашение ${label} (${inviteIndex + 1}/${totalInvites})…`);
-      if (own) log(`Приглашение: ${member.nick || member.pid}.`);
+      if (own) log(`Приглашение: ${label}.`);
       else log(`Приглашение без автоподтверждения: ${item.nick} (${item.reason}).`);
       await inviteNick(item.nick);
       invited += 1;
       inviteIndex += 1;
+      if (inviteIndex === totalInvites) await clearNickField();
     };
-    const checkWarden = async (memberChar, nick, beforeIds) => {
+    const checkWarden = async (memberChar, nick, beforeIds, pid = null) => {
       if (!wardenTeamActive) return;
       currentStep = `подтверждение в пати ${nick}`;
       const check = await waitWardenConfirmation(
         leaderChar,
-        { character: memberChar, nick, beforeIds },
+        { character: memberChar, nick, pid, leaderPid: leader.pid, beforeIds },
         Math.max(1200, delayMs * 2)
       );
-      if (leaderChar.gameTeam) liveTeam = leaderChar.gameTeam;
+      if (check.team) liveTeam = check.team;
+      else if (leaderChar.gameTeam) liveTeam = leaderChar.gameTeam;
+      const realNick = check.realNick || nick;
       if (check.confirmed) {
         confirmed += 1;
-        log(`Warden подтвердил: ${nick} в пати.`);
+        log(`Warden подтвердил: ${realNick} в пати.`);
       } else {
-        unconfirmed.push(nick);
-        log(`Warden не подтвердил вступление: ${nick}.`);
+        unconfirmed.push(realNick);
+        log(`Warden не подтвердил вступление: ${realNick}.`);
       }
     };
     const acceptEntry = async (item, idx) => {
       await checkpoint();
       const member = item.row;
-      const label = member.nick || member.pid;
+      const label = item.nick || member.nick || member.pid;
       currentStep = `подтверждение ${idx + 1}/${ownWithWindow.length}: ${label}`;
       progress(currentStep);
       log(`Подтверждение: ${label} (${idx + 1}/${ownWithWindow.length}).`);
@@ -1332,7 +1490,7 @@ export async function runPartyAssembly(partyId, setup = {}) {
       await act(member, memberClick, { point: target.accept });
       await wait(actionMs);
       autoAccepted += 1;
-      await checkWarden(memberChar, label, beforeIds);
+      await checkWarden(memberChar, label, beforeIds, member.pid);
     };
     const confirmInviteOnly = async item => {
       if (!wardenTeamActive) return;
@@ -1340,7 +1498,31 @@ export async function runPartyAssembly(partyId, setup = {}) {
         ? (state.characters || []).find(char => String(char.id) === String(item.charId)) || null
         : null;
       const beforeIds = liveTeam ? new Set((liveTeam.members || []).map(row => Number(row.id))) : null;
-      await checkWarden(memberChar, item.nick, beforeIds);
+      // Участнику без окна пати не отправляется автоматическое подтверждение: не ждём таймаут,
+      // а один раз проверяем, не появился ли он в составе по свежей сводке Warden.
+      const { syncWardenNow } = await import('../warden/liveSync.js');
+      const summary = await syncWardenNow().catch(() => null);
+      const team = wardenTeamFromSummary(summary, leaderChar, leader.pid);
+      if (team) liveTeam = team;
+      const realNick =
+        wardenRealNick(summary, null, memberChar) ||
+        (memberChar ? wardenGameNicknames(summary).byChar.get(String(memberChar.id)) : '') ||
+        item.nick;
+      const matched =
+        (team && wardenIdentityMatches(team, summary, { character: memberChar, nick: realNick })) ||
+        !!(
+          beforeIds &&
+          team &&
+          Array.isArray(team.members) &&
+          team.members.some(member => !beforeIds.has(Number(member.id)))
+        );
+      if (matched) {
+        confirmed += 1;
+        log(`Warden подтвердил: ${realNick} в пати.`);
+      } else {
+        unconfirmed.push(realNick);
+        log(`Warden не подтвердил вступление: ${realNick}.`);
+      }
     };
 
     if (batch) {
@@ -1362,6 +1544,12 @@ export async function runPartyAssembly(partyId, setup = {}) {
     }
     await checkpoint();
     await act(leader, 'focus').catch(() => {});
+    try {
+      await closePartyWindow();
+    } catch (error) {
+      if (cancelled) throw error;
+      log(`Не удалось закрыть окно пати: ${macroErrorText(error)}`, 'Собрать пати', false);
+    }
     const elapsedMs = Math.round(performance.now() - startedAt);
     executionState = 'finished';
     notice = `Пати «${party.name}»: приглашено ${invited} (автоприняли ${autoAccepted}) за ${(elapsedMs / 1000).toFixed(1)} с.${

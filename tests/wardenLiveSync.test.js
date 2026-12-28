@@ -17,6 +17,7 @@ import {
   clearWardenNickChoices,
   matchWardenCharacters,
   resolveWardenNickChoice,
+  wardenGameNicknames,
   wardenNickChoices
 } from '../js/modules/warden/liveSync.js';
 
@@ -419,6 +420,83 @@ describe('Warden: золото и серебро из инвентаря', () =>
     expect(state.characters[1].gameSilver).toBe(1477954423);
     expect(state.characters[1].gameMoneyHistory).toHaveLength(2);
     expect(state.characters[1].gameMoneyHistory[0]).toMatchObject({ deltaGold: 3, deltaSilver: -46000 });
+  });
+});
+
+describe('Warden: почта персонажа', () => {
+  it('сохраняет почту в карточку, обновляет её и не пишет повторно без изменений', async () => {
+    rememberLaunched(101, 'first');
+    const mail = {
+      known: true,
+      count: 2,
+      hasMail: true,
+      full: false,
+      mails: [
+        {
+          index: 0,
+          subject: 'Активка',
+          sender: 'Crаg_Hack',
+          time: 1_796_498_464,
+          opened: true,
+          body: 'Текст письма',
+          attachments: [{ itemId: 42_765, count: 25 }]
+        },
+        {
+          index: 1,
+          subject: 'Овервайты',
+          sender: 'Crаg_Hack',
+          time: 1_796_551_342,
+          opened: false,
+          attachments: []
+        }
+      ],
+      events: [{ action: 'deleted', index: 2, subject: 'Старое', sender: 'GM', time: 1_796_400_000 }]
+    };
+    await applyWardenSummary({
+      characters: [{ character_id: 1, character: 'Первый', pid: 101, has_inventory: false, mail }]
+    });
+    expect(state.characters[0].mail).toMatchObject({ count: 2, hasMail: true, full: false });
+    expect(state.characters[0].mail.mails[0].body).toBe('Текст письма');
+    expect(state.characters[0].mail.mails[0].attachments).toEqual([{ itemId: 42_765, count: 25 }]);
+    expect(state.characters[0].mail.events).toHaveLength(1);
+    expect(mocks.persist).toHaveBeenCalled();
+    mocks.persist.mockClear();
+
+    await applyWardenSummary({
+      characters: [{ character_id: 1, character: 'Первый', pid: 101, has_inventory: false, mail }]
+    });
+    expect(mocks.persist).not.toHaveBeenCalled();
+
+    await applyWardenSummary({
+      characters: [
+        {
+          character_id: 1,
+          character: 'Первый',
+          pid: 101,
+          has_inventory: false,
+          mail: { ...mail, count: 40, full: true, mails: [] }
+        }
+      ]
+    });
+    expect(state.characters[0].mail).toMatchObject({ count: 40, full: true });
+    expect(mocks.persist).toHaveBeenCalled();
+  });
+});
+
+describe('Warden: реальные ники для карточек и окон', () => {
+  it('отдаёт ники из сводки по PID и по id карточки с игровым ID', () => {
+    rememberLaunched(9101, 'first');
+    state.characters[1].gameCharacterId = 555;
+    const nicks = wardenGameNicknames({
+      characters: [
+        { pid: 9101, character_id: 44, character: 'НастоящийПервый' },
+        { pid: 9202, character_id: 555, character: 'НастоящийВторой' }
+      ]
+    });
+    expect(nicks.byPid.get('9101')).toBe('НастоящийПервый');
+    expect(nicks.byChar.get('first')).toBe('НастоящийПервый');
+    expect(nicks.byPid.get('9202')).toBe('НастоящийВторой');
+    expect(nicks.byChar.get('second')).toBe('НастоящийВторой');
   });
 });
 

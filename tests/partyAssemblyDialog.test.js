@@ -112,8 +112,9 @@ describe('окно сборки пати', () => {
     expect(options).toEqual(['', 'b']);
   });
 
-  it('передаёт пакетное подтверждение и задержку перед следующим окном', async () => {
+  it('передаёт пакетное подтверждение, задержку, клавишу открытия и закрытие окна', async () => {
     mocks.running = [{ known: true, charId: 'b', nick: 'Бета', pid: 20 }];
+    mocks.config.partyOpenKeys = { p: 'T' };
     openPartyAssemblyDialog('p');
     const body = document.querySelector('.tf-dialog-body');
     const batch = body.querySelector('[data-batch]');
@@ -122,11 +123,19 @@ describe('окно сборки пати', () => {
     expect(batch.checked).toBe(true);
     expect(acceptDelay.value).toBe('120');
     expect(body.querySelector('[data-delay]').value).toBe('500');
+    expect(body.querySelector('[data-party-open-key]').value).toBe('T');
+    expect(body.querySelector('[data-close-party]').checked).toBe(true);
 
     // Без окна ПЛ выбираем ведущим запущенное окно участника пати.
     const leaderSelect = body.querySelector('[data-leader-override]');
     leaderSelect.value = 'b';
     leaderSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    // С заданной клавишей открытия точки social/party не обязательны.
+    const social = body.querySelector('[data-role="social"]');
+    const party = body.querySelector('[data-role="party"]');
+    social.value = '';
+    party.value = '';
+    social.dispatchEvent(new Event('change', { bubbles: true }));
     acceptDelay.value = '150';
     batch.checked = false;
     const runBtn = document.querySelector('[data-run]');
@@ -140,8 +149,10 @@ describe('окно сборки пати', () => {
         delayMs: 500,
         acceptSwitchMs: 150,
         batch: false,
+        closeParty: true,
+        partyOpenKey: 'T',
         leaderCharId: 'b',
-        points: { social: 'p0', party: 'p1', nick: 'p2', invite: 'p3', notify: 'p4', accept: 'p5' }
+        points: { social: '', party: '', nick: 'p2', invite: 'p3', notify: 'p4', accept: 'p5' }
       })
     );
   });

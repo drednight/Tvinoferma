@@ -17,6 +17,8 @@ describe('новые команды зарегистрированы в Rust', (
     'launcher::launcher_running_details',
     'launcher::launcher_focus_client',
     'launcher::launcher_capture_client',
+    'launcher::launcher_ocr_client_nick',
+    'party_click::party_click_watch',
     'launcher::launcher_self_elevated',
     'launcher::launcher_close_clients_pids',
     'launcher::launcher_decorate_clients',

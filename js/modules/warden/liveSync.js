@@ -10,6 +10,7 @@ import { persist } from '../../core/storage.js';
 import { mskDate } from '../../core/msk.js';
 import { applyGameMoney } from '../../core/gameMoney.js';
 import { buildGameTeam } from '../../core/gameTeam.js';
+import { mailStateKey, normalizeMailState } from '../characters/mail.js';
 import { launchedOwners, rememberLaunched, renameLaunchedCharacter } from '../launcher/launchedWindows.js';
 import { hasStatsSnapshotOnDay, meaningfulStatsChange, rememberStatsBefore } from '../characters/statsHistory.js';
 import { skyFromRealmLevel } from '../characters/skyProgress.js';
@@ -150,6 +151,39 @@ export function matchWardenCharacters(summary, characters = allCharacters(), own
       matchedBy
     };
   });
+}
+
+/**
+ * Реальные игровые ники из последней сводки Warden.
+ * byChar — по id карточки, byPid — по PID окна игры. Нужны, когда карточка или
+ * заголовок окна подписаны не тем ником, который реально у персонажа в игре.
+ */
+export function wardenGameNicknames(summary = cachedSummary) {
+  const byChar = new Map();
+  const byPid = new Map();
+  const rows = Array.isArray(summary?.characters) ? summary.characters : [];
+  if (!rows.length) return { byChar, byPid };
+  const owners = currentOwners();
+  const byGameId = new Map();
+  for (const character of allCharacters()) {
+    if (!character) continue;
+    const key = gameIdKey(character.gameCharacterId);
+    if (key && !byGameId.has(key)) byGameId.set(key, String(character.id));
+  }
+  for (const row of rows) {
+    const nick = String(row?.character ?? '').trim();
+    if (!validGameNick(nick)) continue;
+    if (row.pid != null) {
+      const pid = String(row.pid);
+      byPid.set(pid, nick);
+      const ownerId = owners[pid];
+      if (ownerId) byChar.set(String(ownerId), nick);
+    }
+    const key = gameIdKey(row.character_id);
+    const charId = key ? byGameId.get(key) : '';
+    if (charId) byChar.set(charId, nick);
+  }
+  return { byChar, byPid };
 }
 
 async function rerenderCharacters() {
@@ -293,6 +327,16 @@ async function applyWardenSummaryInner(summary, options = {}) {
           character.updatedAt = now;
           changed = true;
         }
+      }
+    }
+    // Почта: обновляем всегда (независимо от галочек проходок/характеристик),
+    // пока Warden включён; сводка перечитывается по мере роста записи.
+    if (row.mail && typeof row.mail === 'object') {
+      const nextMail = normalizeMailState(row.mail);
+      if (nextMail && mailStateKey(character.mail) !== mailStateKey(nextMail)) {
+        character.mail = nextMail;
+        character.updatedAt = now;
+        changed = true;
       }
     }
     if (syncPasses && row.has_inventory && row.weapon != null && row.relic != null && row.armor != null) {
