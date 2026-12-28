@@ -29,11 +29,15 @@ describe('Warden: автозапись при запуске персонажа 
   });
 
   it('запуск персонажа и пати отмечается в Rust до старта и закрывается в finally', () => {
-    expect(partyLaunch).toMatch(/startWardenAutoCapture\(\)/);
+    expect(partyLaunch).toMatch(/startWardenAutoCapture\(/);
     expect(partyLaunch).toMatch(/beginAutoCapture\(\)/);
     expect(partyLaunch).toMatch(/finally \{[\s\S]{0,240}endAutoCapture\(\)/);
+    expect(partyLaunch).toMatch(/автозапись при запуске выключена/);
+    expect(partyLaunch).toMatch(/автоматическая запись трафика запущена/);
     expect(auto).toMatch(/wardenAutoCaptureBegin\(\)/);
     expect(auto).toMatch(/wardenAutoCaptureEnd\(\)/);
+    expect(auto).toMatch(/autoCaptureLastError/);
+    expect(page).toMatch(/Ключи ещё не получены/);
     expect(client).toMatch(/warden_auto_capture_begin/);
     expect(client).toMatch(/warden_auto_capture_end/);
   });

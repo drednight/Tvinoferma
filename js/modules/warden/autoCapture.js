@@ -17,6 +17,11 @@ const WARNINGS = {
 };
 
 const warned = new Set();
+let lastError = '';
+
+export function autoCaptureLastError() {
+  return lastError;
+}
 
 function warnOnce(error) {
   const code = String(error?.message || error || '');
@@ -32,9 +37,13 @@ export function autoCaptureAllowed() {
 
 /** Вызывается перед запуском персонажа/пати. Возвращает true, если запуск отмечен в Rust. */
 export async function beginAutoCapture() {
-  if (!autoCaptureAllowed() || !isTauri()) return false;
+  if (!autoCaptureAllowed() || !isTauri()) {
+    lastError = !isTauri() ? 'not_desktop' : 'auto_capture_disabled';
+    return false;
+  }
   try {
     await warden.wardenAutoCaptureBegin();
+    lastError = '';
     try {
       const { ensureWardenLiveSync } = await import('./liveSync.js');
       ensureWardenLiveSync();
@@ -43,6 +52,7 @@ export async function beginAutoCapture() {
     }
     return true;
   } catch (error) {
+    lastError = String(error?.message || error || 'warden_auto_capture_failed');
     warnOnce(error);
     return false;
   }

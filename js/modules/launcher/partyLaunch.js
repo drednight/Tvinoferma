@@ -46,6 +46,7 @@ import { openPreflight } from './preflightDialog.js';
 import { recordLaunchRun } from './launchLog.js';
 
 let activeLaunches = 0; // сколько запусков сейчас идёт (включая ожидание очереди)
+let warnedAutoCaptureOff = false;
 
 export const isLaunching = () => activeLaunches > 0;
 
@@ -82,13 +83,38 @@ const errText = e => String(e?.message || e || 'неизвестная ошиб�
  * Модуль подгружается лениво, чтобы обычный запуск не тянул Warden без нужды.
  * Возвращает модуль, если запуск отмечен в Rust, иначе null.
  */
-async function startWardenAutoCapture() {
+async function startWardenAutoCapture(logLine = () => {}) {
   const w = state.settings?.warden;
-  if (w?.enabled !== true || w?.autoCapture !== true) return null;
+  if (w?.enabled !== true) return null;
+  if (w?.autoCapture !== true) {
+    const text =
+      'Warden включён, но автозапись при запуске выключена — проходки и характеристики по этой сессии не обновятся. Включите «Автоматически записывать при запуске персонажа или пати» в настройках Warden.';
+    logLine(text, 'warn');
+    if (!warnedAutoCaptureOff) {
+      warnedAutoCaptureOff = true;
+      toast(text, 'warning', 7000);
+    }
+    return null;
+  }
   try {
     const mod = await import('../warden/autoCapture.js');
-    return (await mod.beginAutoCapture()) ? mod : null;
+    const ok = await mod.beginAutoCapture();
+    if (!ok) {
+      const reason = mod.autoCaptureLastError?.() || '';
+      const text =
+        reason === 'warden_admin_required'
+          ? 'Warden: запись не началась — приложение запущено без прав администратора. Перезапустите Твиноферму от администратора.'
+          : `Warden: запись не началась${reason ? ` (${reason})` : ''} — проходки и характеристики не обновятся.`;
+      logLine(text, 'warn');
+      return null;
+    }
+    logLine(
+      'Warden: автоматическая запись трафика запущена — проходки и характеристики обновятся по ходу игры.',
+      'info'
+    );
+    return mod;
   } catch (e) {
+    logLine(`Warden: автозапись не запустилась — ${errText(e)}`, 'warn');
     console.warn('[WARDEN] auto capture begin failed:', e);
     return null;
   }
@@ -433,7 +459,8 @@ export async function launchGroup(title, characters, opts = {}) {
     counts.skipped = skipped.length;
     // Запись начинается, только если запуск действительно состоится или окна игры
     // уже открыты. Отменённый экран проверки сюда не доходит.
-    if (ready.length || pre.alreadyRunning.length) wardenAuto = await startWardenAutoCapture();
+    if (ready.length || pre.alreadyRunning.length)
+      wardenAuto = await startWardenAutoCapture((text, level) => task?.log(text, level));
     if (!ready.length) {
       if (pre.alreadyRunning.length && !skipped.length)
         toast(launchSummary({ ok: 0, running: pre.alreadyRunning.length, ms: 0 }), 'info');

@@ -84,8 +84,12 @@ const fmtElapsed = seconds => {
 
 function captureText(c) {
   if (!c?.running) return '<span class="muted">Запись не идёт.</span>';
+  const keysNote =
+    Number(c.keysCount) === 0
+      ? '<div class="tf-warn">Ключи ещё не получены: запись должна идти до входа персонажа в игру. Если клиент уже был запущен раньше — перезапустите его или перезайдите в мир при идущей записи.</div>'
+      : '';
   return `<span class="warden-rec-on">● Запись идёт</span> <b>${escapeHtml(c.recording || '—')}</b>
-    <span class="muted">пакетов ${Number(c.packets) || 0}, ${fmtSize(c.bytes)}, ключей ${Number(c.keysCount) || 0}, расшифровано ${Number(c.decodedPackets) || 0}, пропущено ${Number(c.skipped) || 0}, ${Number(c.seconds || 0).toFixed(1)} с (${fmtElapsed(c.seconds)})</span>`;
+    <span class="muted">пакетов ${Number(c.packets) || 0}, ${fmtSize(c.bytes)}, ключей ${Number(c.keysCount) || 0}, расшифровано ${Number(c.decodedPackets) || 0}, пропущено ${Number(c.skipped) || 0}, ${Number(c.seconds || 0).toFixed(1)} с (${fmtElapsed(c.seconds)})</span>${keysNote}`;
 }
 
 const fmtNum = n => Number(n).toLocaleString('ru-RU');
