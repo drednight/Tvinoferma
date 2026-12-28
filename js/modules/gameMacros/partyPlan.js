@@ -10,6 +10,7 @@ import { charactersInPartyOrdered } from '../parties/membership.js';
 
 /** Названия точек, которые предлагает калибровка «Собрать пати». */
 export const PARTY_POINT_NAMES = {
+  social: 'Пати: кнопка «Социальные действия»',
   party: 'Пати: кнопка открытия',
   nick: 'Пати: поле ника',
   invite: 'Пати: отправить приглашение',

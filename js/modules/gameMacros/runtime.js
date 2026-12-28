@@ -780,6 +780,7 @@ async function partyRolePoint(role, row, character, fallbackPoint, layoutCache) 
 }
 
 const PARTY_ROLE_LABELS = {
+  social: 'кнопка «Социальные действия»',
   party: 'кнопка пати',
   nick: 'поле ника',
   invite: 'кнопка приглашения',
@@ -944,6 +945,18 @@ export async function inspectPartyAssembly(partyId, setup = {}) {
     }
   };
   if (leader && leaderChar) {
+    // Кнопка «Социальные действия» необязательна для старых ручных настроек: если её
+    // нет ни в точках, ни в Layout, сборка работает как раньше — сразу открывает пати.
+    try {
+      const point = await partyRolePoint('social', leader, leaderChar, chosen.social || null, layoutCache);
+      checks.push({ role: 'social', ok: true, point, nick: leader.nick });
+    } catch (error) {
+      if (chosen.social) {
+        const reason = macroErrorText(error);
+        checks.push({ role: 'social', ok: false, error: reason, nick: leader.nick });
+        blocking.push(`${leader.nick} · ${roleNames.social}: ${reason}`);
+      }
+    }
     for (const role of ['party', 'nick', 'invite']) await checkRole(role, leader, leaderChar, leader.nick);
   }
   for (const member of others) {
@@ -1193,7 +1206,11 @@ export async function runPartyAssembly(partyId, setup = {}) {
       log(`Без автоподтверждения: ${skipped.map(item => `${item.nick} (${item.reason})`).join(', ')}.`);
     const layoutCache = new Map();
     if (alreadyInParty.length) log(`Уже в пати (по Warden): ${alreadyInParty.map(item => item.nick).join(', ')}.`);
+    const socialPoint = chosenPoint('social')
+      ? await partyRolePoint('social', leader, leaderChar, chosenPoint('social'), layoutCache)
+      : await partyRolePoint('social', leader, leaderChar, null, layoutCache).catch(() => null);
     const leaderPoints = {
+      social: socialPoint,
       party: await partyRolePoint('party', leader, leaderChar, chosenPoint('party'), layoutCache),
       nick: await partyRolePoint('nick', leader, leaderChar, chosenPoint('nick'), layoutCache),
       invite: await partyRolePoint('invite', leader, leaderChar, chosenPoint('invite'), layoutCache)
@@ -1214,6 +1231,10 @@ export async function runPartyAssembly(partyId, setup = {}) {
     }
 
     await act(leader, 'focus');
+    if (leaderPoints.social) {
+      await act(leader, 'click', { point: leaderPoints.social });
+      await wait(delayMs);
+    }
     await act(leader, 'click', { point: leaderPoints.party });
     await wait(delayMs);
 
@@ -1222,11 +1243,20 @@ export async function runPartyAssembly(partyId, setup = {}) {
       // Некоторые клиенты закрывают окно пати при потере фокуса. Тогда перед каждым
       // приглашением его нужно открыть заново; если окно остаётся — этот режим не включают.
       if (setup.reopenParty) {
+        if (leaderPoints.social) {
+          await act(leader, 'click', { point: leaderPoints.social });
+          await wait(delayMs);
+        }
         await act(leader, 'click', { point: leaderPoints.party });
         await wait(delayMs);
       }
       await act(leader, 'click', { point: leaderPoints.nick });
+      await wait(Math.min(150, delayMs));
+      // Выделяем и удаляем прошлый ник до вставки следующего, чтобы текст не дописывался.
       await act(leader, 'key', { key: 'CTRL+A' });
+      await wait(Math.min(80, delayMs));
+      await act(leader, 'key', { key: 'BACKSPACE' });
+      await wait(Math.min(80, delayMs));
       await act(leader, 'text', { text: String(nick || '') });
       await wait(delayMs);
       await act(leader, 'click', { point: leaderPoints.invite });

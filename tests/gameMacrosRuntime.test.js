@@ -2042,6 +2042,16 @@ describe('сборка всей пати и сохранённые группы 
       .filter(([command, args]) => command === 'game_macro_action' && args.action === 'text')
       .map(([, args]) => args.text);
     expect(texts).toEqual(['Beta', 'Чужой']);
+    // Перед вставкой следующего ника поле очищается: Ctrl+A → Backspace → текст.
+    const editKeys = invoke.mock.calls
+      .filter(
+        ([command, args]) =>
+          command === 'game_macro_action' &&
+          args?.target?.pid === 10 &&
+          (args.action === 'key' || args.action === 'text')
+      )
+      .map(([, args]) => (args.action === 'text' ? `text:${args.text}` : args.key));
+    expect(editKeys.slice(0, 6)).toEqual(['CTRL+A', 'BACKSPACE', 'text:Beta', 'CTRL+A', 'BACKSPACE', 'text:Чужой']);
     const betaClicks = invoke.mock.calls.filter(
       ([command, args]) => command === 'game_macro_action' && args?.target?.pid === 20 && args.action === 'click'
     );
@@ -2088,6 +2098,7 @@ describe('сборка пати по точкам из Layout и живому с
     const beta = { ...client, pid: 20, hwnd: 200, startedAt: 2000, title: 'Beta — Воин' };
     const layout = {
       entries: [
+        { name: 'Win_Main', x: 87.734375, y: 96.428574 },
         { name: 'Win_Main2', x: 89.257813, y: 93.285713 },
         { name: 'Win_ArrangeTeam', x: 80.742188, y: 51.142857 },
         { name: 'Tmpl_Msgbox', x: 44.140625, y: 46.357143 }
@@ -2106,7 +2117,13 @@ describe('сборка пати по точкам из Layout и живому с
     const clicks = invoke.mock.calls.filter(
       ([command, args]) => command === 'game_macro_action' && args.action === 'click'
     );
+    // Сначала «Социальные действия» (Win_Main::Btn_Connection), затем кнопка группы.
+    expect(clicks.some(([, args]) => args.point?.x === 2425 && args.point?.y === 1372)).toBe(true);
     expect(clicks.some(([, args]) => args.point?.x === 2381 && args.point?.y === 1327)).toBe(true);
+    const leaderClickPoints = clicks.filter(([, args]) => args.target?.pid === 10).map(([, args]) => args.point);
+    expect(leaderClickPoints.findIndex(p => p?.x === 2425 && p?.y === 1372)).toBeLessThan(
+      leaderClickPoints.findIndex(p => p?.x === 2381 && p?.y === 1327)
+    );
     expect(clicks.some(([, args]) => args.target?.pid === 20 && args.point?.x === 1280 && args.point?.y === 726)).toBe(
       true
     );

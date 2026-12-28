@@ -22,9 +22,10 @@ const config = { leaders: { p1: 'a' } };
 describe('названия точек', () => {
   it('у каждой роли есть готовое уникальное название', () => {
     const names = Object.values(PARTY_POINT_NAMES);
-    expect(names).toHaveLength(5);
-    expect(new Set(names).size).toBe(5);
+    expect(names).toHaveLength(6);
+    expect(new Set(names).size).toBe(6);
     for (const name of names) expect(name).toContain('Пати:');
+    expect(PARTY_POINT_NAMES.social).toContain('Социальные действия');
   });
 });
 

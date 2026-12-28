@@ -3,6 +3,7 @@
 //
 // Layout хранит левый верхний угол окна в процентах от размера клиента.
 // Внутренние смещения кнопок взяты из XML интерфейса клиента (interfaces.pck):
+// - Win_Main::Btn_Connection — центр (179, 22), открывает меню «Социальные действия»;
 // - Win_Main2::Btn_Team — центр (96, 21), открывает окно группы;
 // - Win_ArrangeTeam (480×617): поле ника Txt_Name (108, 524, 162×23) → центр (189, 536),
 //   кнопка «Пригласить» Btn_Invite (23, 523, 80×24) → центр (63, 535);
@@ -12,6 +13,7 @@
 import { PARTY_POINT_NAMES } from './partyPlan.js';
 
 export const PARTY_LAYOUT_CONTROLS = {
+  social: { window: 'Win_Main', dx: 179, dy: 22 },
   party: { window: 'Win_Main2', dx: 96, dy: 21 },
   nick: { window: 'Win_ArrangeTeam', dx: 189, dy: 536 },
   invite: { window: 'Win_ArrangeTeam', dx: 63, dy: 535 },

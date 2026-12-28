@@ -23,7 +23,12 @@ import { readPartyAssemblyLog } from './partyAssemblyLog.js';
 import { PARTY_ASSEMBLY_ENABLED } from './features.js';
 
 const ROLES = [
-  { id: 'party', label: 'Кнопка, открывающая окно пати', hint: 'Та самая кнопка рядом с мини-картой/панелью' },
+  {
+    id: 'social',
+    label: 'Кнопка «Социальные действия»',
+    hint: 'На главной панели — открывает меню с кнопкой группы'
+  },
+  { id: 'party', label: 'Кнопка, открывающая окно пати', hint: 'В меню «Социальные действия» — «Персонажи и группы»' },
   { id: 'nick', label: 'Поле ввода ника', hint: 'Куда вводится ник приглашаемого' },
   { id: 'invite', label: 'Кнопка «Отправить приглашение»', hint: 'После ввода ника' },
   {
@@ -33,7 +38,7 @@ const ROLES = [
   },
   { id: 'accept', label: 'Кнопка «Да» в подтверждении', hint: 'Появляется после открытия уведомления' }
 ];
-const LEADER_ROLES = ['party', 'nick', 'invite'];
+const LEADER_ROLES = ['social', 'party', 'nick', 'invite'];
 const MEMBER_ROLES = ['notify', 'accept'];
 
 function pointOption(point, selected) {
@@ -44,6 +49,7 @@ function pointOption(point, selected) {
 
 function guessRole(role, points) {
   const patterns = {
+    social: /социальн|social/i,
     party: /кнопк.*открыт|открыт.*пати|^пати$/i,
     nick: /поле.*ник|ник.*поле|nick|имя|поиск|search/i,
     invite: /приглаш|invite|отправ/i,
@@ -191,7 +197,7 @@ export function openPartyAssemblyDialog(partyId, options = {}) {
         <summary>История сборок</summary>
         <div data-party-history></div>
       </details>
-      <p class="muted">Основное действие — «Собрать всю пати»: приглашаются свои участники и отмеченные группы ников. Кнопка «Задать» открывает прицел в игре. Названия уже готовы: «Пати: кнопка открытия», «Пати: поле ника», «Пати: отправить приглашение», «Пати: иконка !», «Пати: кнопка „Да“».</p>
+      <p class="muted">Основное действие — «Собрать всю пати»: приглашаются свои участники и отмеченные группы ников. Кнопка «Задать» открывает прицел в игре. Названия уже готовы: «Пати: кнопка «Социальные действия»», «Пати: кнопка открытия», «Пати: поле ника», «Пати: отправить приглашение», «Пати: иконка !», «Пати: кнопка „Да“».</p>
       <label class="pa-delay">Горячая клавиша сборки этой пати:
         <input class="input" data-party-hotkey readonly value="${escapeHtml(cfg.partyHotkeys?.[party.id] || '')}" placeholder="не задана" />
         <button type="button" class="btn ghost small" data-pick-party-hotkey title="Назначить глобальную горячую клавишу для этой пати">⌨ Записать</button>
