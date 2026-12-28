@@ -22,6 +22,7 @@ const ORIENT_KEY = 'tf.layoutEditor.orient.v1';
 const CHAT_STATE_KEY = 'tf.layoutEditor.chatState.v1';
 const MAP_SHAPE_KEY = 'tf.layoutEditor.mapShape.v1';
 const ARENA_SCORE_KEY = 'tf.layoutEditor.arenaScore.v1';
+const CAST_STYLE_KEY = 'tf.layoutEditor.castStyle.v1';
 const DEFAULT_BG_URL = '/assets/layout-default-bg.jpg';
 const DEFAULT_BG_NAME = 'Стандартный фон';
 
@@ -35,6 +36,13 @@ const HIDDEN_ARENA_WINDOWS = new Set([
 export const MAP_SHAPES = {
   square: { label: 'Квадратная' },
   round: { label: 'Круглая' }
+};
+
+/** Стили одной полосы каста/применения: окна MagicProgress1–3 стоят в одном месте. */
+export const CAST_STYLES = {
+  cast: { label: 'Подготовка', title: 'Синяя полоса — подготовка умения', key: 'MagicProgress1' },
+  charge: { label: 'Накопление', title: 'Фиолетовая полоса — накопление энергии', key: 'MagicProgress2' },
+  apply: { label: 'Применение', title: 'Красная полоса — применение умения', key: 'MagicProgress3' }
 };
 
 /** Состояния блока счёта арены: свёрнутая панель раскрывается в таблицу счёта и урона. */
@@ -363,8 +371,10 @@ export const UI_GROUPS = [
   },
   {
     id: 'group:cast',
-    label: 'Каст / применение умений — полосы подготовки, накопления и применения',
-    keys: ['MagicProgress1', 'MagicProgress2', 'MagicProgress3']
+    label: 'Каст / применение способности — одна полоса (стиль на выбор)',
+    keys: ['MagicProgress1', 'MagicProgress2', 'MagicProgress3'],
+    styles: CAST_STYLES,
+    defaultStyle: 'cast'
   },
   {
     id: 'group:arena-score',
@@ -633,6 +643,23 @@ function storeArenaScoreView(val) {
   }
 }
 
+function readStoredCastStyle() {
+  try {
+    const val = localStorage.getItem(CAST_STYLE_KEY);
+    return val && Object.prototype.hasOwnProperty.call(CAST_STYLES, val) ? val : 'cast';
+  } catch {
+    return 'cast';
+  }
+}
+
+function storeCastStyle(val) {
+  try {
+    localStorage.setItem(CAST_STYLE_KEY, val);
+  } catch {
+    /* ignore */
+  }
+}
+
 function joinPath(dir, name) {
   const base = String(dir || '').replace(/[\\/]+$/, '');
   return base ? `${base}\\${name}` : name;
@@ -714,6 +741,7 @@ export async function openLayoutEditor(deps = {}) {
   let chatState = readStoredChatState();
   let mapShape = readStoredMapShape();
   let arenaScoreView = readStoredArenaScoreView();
+  let castStyle = readStoredCastStyle();
   let listedControls = [];
   let targets = [];
   let targetName = '';
@@ -910,16 +938,29 @@ export async function openLayoutEditor(deps = {}) {
         : Object.keys(group.variants)[0]
       : '';
   const groupVariant = (group, view = variantOf(group)) => (group?.variants ? group.variants[view] || null : null);
+  const groupStyleId = group => {
+    if (!group?.styles) return '';
+    return Object.prototype.hasOwnProperty.call(group.styles, castStyle)
+      ? castStyle
+      : group.defaultStyle || Object.keys(group.styles)[0];
+  };
+  const groupStyleItem = group => {
+    if (!group?.styles) return null;
+    return group.styles[groupStyleId(group)] || null;
+  };
+  const groupStyleKey = group => groupStyleItem(group)?.key || '';
   const groupActiveKeys = group => {
     if (group?.variants) return groupVariant(group)?.keys || group.keys;
+    if (group?.styles) return groupStyleKey(group) ? [groupStyleKey(group)] : group.keys;
     return group?.orientations ? groupOrientationKeys(group, orientOf(group)) : group.keys;
   };
   const groupActiveVisualKeys = group => {
     if (group?.variants) return groupVariant(group)?.visualKeys || groupActiveKeys(group);
+    if (group?.styles) return groupStyleKey(group) ? [groupStyleKey(group)] : group.keys;
     return groupVisualKeys(group, orientOf(group));
   };
   const groupMoveKeys = group => [
-    ...(group?.variants ? group.keys : groupActiveKeys(group)),
+    ...(group?.variants || group?.styles ? group.keys : groupActiveKeys(group)),
     ...(group.linkedKeys || [])
   ];
   /** Ключи блока, которые рисуются поверх основных окон (например, кнопка «свернуть» карты). */
@@ -987,6 +1028,9 @@ export async function openLayoutEditor(deps = {}) {
     let visual = groupActiveVisualKeys(group).filter(k => !overlays.has(k));
     if (!visual.some(k => entries.has(k))) {
       visual = groupActiveKeys(group).filter(k => !overlays.has(k));
+    }
+    if (!visual.some(k => entries.has(k)) && group?.styles) {
+      visual = group.keys.filter(k => entries.has(k) && !overlays.has(k));
     }
     for (const key of visual) {
       const entry = entries.get(key);
@@ -1143,13 +1187,16 @@ export async function openLayoutEditor(deps = {}) {
       const orient = group.orientations ? groupOrientation(group, orientOf(group)) : null;
       const variant = groupVariant(group);
       const shape = group.id === 'group:minimap' ? MAP_SHAPES[mapShape] : null;
+      const styleItem = groupStyleItem(group);
       const stageLabel = orient
         ? `${group.label} · ${orient.label}`
         : variant
           ? `${group.label} · ${variant.label}`
           : shape
             ? `${group.label} · ${shape.label}`
-            : group.label;
+            : styleItem
+              ? `${group.label} · ${styleItem.label}`
+              : group.label;
       box.title = `${stageLabel} · перетаскивайте блок целиком`;
       for (const part of bounds.parts) {
         const partEl = document.createElement('div');
@@ -1256,6 +1303,7 @@ export async function openLayoutEditor(deps = {}) {
         const orient = group.orientations ? groupOrientation(group, orientOf(group)) : null;
         const scoreVariant = groupVariant(group);
         const shape = group.id === 'group:minimap' ? MAP_SHAPES[mapShape] : null;
+        const styleItem = groupStyleItem(group);
         const overlays = groupOverlayKeys(group);
         const keys = groupActiveVisualKeys(group);
         const previewKeys = (
@@ -1266,15 +1314,29 @@ export async function openLayoutEditor(deps = {}) {
         const extra = previewKeys.length - shown.length;
         const bounds = groupBounds(group);
         const coord = bounds ? `x=${bounds.minX.toFixed(2)}% y=${bounds.minY.toFixed(2)}%` : '';
-        const variant = orient ? orient.label : scoreVariant ? scoreVariant.label : shape ? shape.label : '';
-        const countLabel = overlays.length ? `${previewKeys.length} окно + кнопка «свернуть»` : `${keys.length} окон`;
+        const variant = orient
+          ? orient.label
+          : scoreVariant
+            ? scoreVariant.label
+            : shape
+              ? shape.label
+              : styleItem
+                ? styleItem.label
+                : '';
+        const countLabel = overlays.length
+          ? `${previewKeys.length} окно + кнопка «свернуть»`
+          : group.styles
+            ? '1 иконка'
+            : `${keys.length} окон`;
         const meta = `${group.id} · ${countLabel}${variant ? ` · ${variant}` : ''}${coord ? ` · ${coord}` : ''}`;
         const controls =
           group.id === 'group:minimap'
             ? `<div class="le-ov-controls">${mapShapeControls()}</div>`
-            : group.variants
-              ? `<div class="le-ov-controls">${arenaScoreControls()}</div>`
-              : '';
+            : group.styles
+              ? `<div class="le-ov-controls">${castStyleControls()}</div>`
+              : group.variants
+                ? `<div class="le-ov-controls">${arenaScoreControls()}</div>`
+                : '';
         cards.push(`<article class="le-ov-card le-ov-card-group" data-name="${escapeHtml(group.id)}">
           <div class="le-ov-head">${escapeHtml(group.label)}</div>
           <div class="le-ov-meta">${escapeHtml(meta)}</div>
@@ -1541,7 +1603,11 @@ export async function openLayoutEditor(deps = {}) {
       if (group && bounds) {
         const keys = groupMoveKeys(group).filter(k => entries.has(k));
         const orient = group.orientations ? groupOrientation(group, orientOf(group)) : null;
-        statusEl.textContent = `${group.label}${orient ? ` · ${orient.label}` : ''} · окон в блоке: ${keys.length} · левый верх блока: x=${bounds.minX.toFixed(2)}% (${percentToPx(bounds.minX, refW).toFixed(0)} px), y=${bounds.minY.toFixed(2)}% (${percentToPx(bounds.minY, refH).toFixed(0)} px) · перетаскивайте блок целиком`;
+        const styleItem = groupStyleItem(group);
+        const keysText = styleItem
+          ? `стиль: ${styleItem.label} · полос в файле: ${keys.length}`
+          : `окон в блоке: ${keys.length}`;
+        statusEl.textContent = `${group.label}${orient ? ` · ${orient.label}` : ''} · ${keysText} · левый верх блока: x=${bounds.minX.toFixed(2)}% (${percentToPx(bounds.minX, refW).toFixed(0)} px), y=${bounds.minY.toFixed(2)}% (${percentToPx(bounds.minY, refH).toFixed(0)} px) · перетаскивайте блок целиком`;
       } else {
         statusEl.textContent = 'Блок не выбран.';
       }
@@ -1591,6 +1657,29 @@ export async function openLayoutEditor(deps = {}) {
     renderStatus();
   }
 
+  function setCastStyle(next) {
+    if (!Object.prototype.hasOwnProperty.call(CAST_STYLES, next) || castStyle === next) return;
+    castStyle = next;
+    storeCastStyle(castStyle);
+    // Все три полосы относятся к одному месту: при смене стиля выравниваем их по общей точке.
+    const group = UI_GROUPS.find(g => g.id === 'group:cast');
+    if (group) {
+      const anchor = group.keys.map(key => entries.get(key)).find(Boolean);
+      if (anchor) {
+        for (const key of group.keys) {
+          const entry = entries.get(key);
+          if (!entry) continue;
+          entry.x = anchor.x;
+          entry.y = anchor.y;
+        }
+      }
+    }
+    renderList();
+    renderStage();
+    renderStatus();
+    updateDirty();
+  }
+
   function setArenaScoreView(next) {
     if (!Object.prototype.hasOwnProperty.call(ARENA_SCORE_VIEWS, next) || arenaScoreView === next) return;
     const group = UI_GROUPS.find(g => g.id === 'group:arena-score');
@@ -1623,6 +1712,22 @@ export async function openLayoutEditor(deps = {}) {
           `<button type="button" class="le-choice-btn${mapShape === id ? ' active' : ''}" data-le-map-shape="${escapeHtml(
             id
           )}" aria-pressed="${mapShape === id ? 'true' : 'false'}">${escapeHtml(item.label)}</button>`
+      )
+      .join('')}</div>`;
+  }
+
+  function castStyleControls() {
+    const active = Object.prototype.hasOwnProperty.call(CAST_STYLES, castStyle) ? castStyle : 'cast';
+    return `<div class="le-map-shapes le-cast-styles" role="group" aria-label="Стиль полосы каста / применения">${Object.entries(
+      CAST_STYLES
+    )
+      .map(
+        ([id, item]) =>
+          `<button type="button" class="le-choice-btn${active === id ? ' active' : ''}" data-le-cast-style="${escapeHtml(
+            id
+          )}" aria-pressed="${active === id ? 'true' : 'false'}" title="${escapeHtml(
+            item.title || item.label
+          )}">${escapeHtml(item.label)}</button>`
       )
       .join('')}</div>`;
   }
@@ -1783,7 +1888,7 @@ export async function openLayoutEditor(deps = {}) {
       if (!loaded) listInfo.textContent = 'Файл не загружен.';
       else if (listTab === 'core') {
         listInfo.textContent =
-          'Основные окна и составные блоки (группа, инвентарь, панели умений, питомец, уведомления «!», мини-карта в правом верхнем углу — одна иконка, кнопка «свернуть» поверх её правого верхнего угла, нижняя панель, настройки, цель, задания, окно смерти, амулет, джинн). У блоков с гор./верт. вариантом переключайте ориентацию кнопками «Гор.» / «Верт.», у мини-карты — форму «Квадратная / Круглая». Размеры окон не меняются; у чата 3 состояния: маленький / средний / большой.';
+          'Основные окна и составные блоки (группа, инвентарь, панели умений, питомец, уведомления «!», мини-карта в правом верхнем углу — одна иконка, кнопка «свернуть» поверх её правого верхнего угла, каст/применение способности — одна полоса на выбор стиля, нижняя панель, настройки, цель, задания, окно смерти, амулет, джинн). У блоков с гор./верт. вариантом переключайте ориентацию кнопками «Гор.» / «Верт.», у мини-карты — форму «Квадратная / Круглая», у полосы каста — стиль «Подготовка / Накопление / Применение». Размеры окон не меняются; у чата 3 состояния: маленький / средний / большой.';
       } else if (listTab === 'all') {
         listInfo.textContent = `Окон в каталоге интерфейса: ${catalogNames().length}. Показано ${shown.length} из ${total}. Окна с пометкой «нет в .ini» можно добавить — ключи допишутся при сохранении.`;
       } else {
@@ -1807,7 +1912,12 @@ export async function openLayoutEditor(deps = {}) {
             k => Object.prototype.hasOwnProperty.call(sizes, k) || originals.has(k) || entries.has(k)
           ).length;
           const overlayCount = overlaySet.filter(k => group.keys.includes(k)).length;
-          const countBadge = overlayCount ? `${Math.max(0, nKeys - overlayCount)} окно + «свернуть»` : `${nKeys} окон`;
+          const styleCount = group.styles ? Object.keys(group.styles).length : 0;
+          const countBadge = overlayCount
+            ? `${Math.max(0, nKeys - overlayCount)} окно + «свернуть»`
+            : styleCount
+              ? `1 иконка · ${styleCount} стиля`
+              : `${nKeys} окон`;
           return `<div class="le-row le-row-group${checked ? ' on' : ''}" data-name="${escapeHtml(group.id)}">
             <label class="le-row-label-wrap">
               <input type="checkbox" data-le-toggle="${escapeHtml(group.id)}" ${checked ? 'checked' : ''} />
@@ -1823,9 +1933,11 @@ export async function openLayoutEditor(deps = {}) {
                 ? `${orientationControls(group)}${alignControls(group)}`
                 : group.id === 'group:minimap'
                   ? mapShapeControls()
-                  : group.variants
-                    ? arenaScoreControls()
-                    : ''
+                  : group.styles
+                    ? castStyleControls()
+                    : group.variants
+                      ? arenaScoreControls()
+                      : ''
             }
           </div>`;
         }
@@ -2437,6 +2549,13 @@ export async function openLayoutEditor(deps = {}) {
       setMapShape(shapeBtn.getAttribute('data-le-map-shape') || '');
       return;
     }
+    const castStyleBtn = /** @type {HTMLElement | null} */ (target?.closest?.('[data-le-cast-style]'));
+    if (castStyleBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      setCastStyle(castStyleBtn.getAttribute('data-le-cast-style') || '');
+      return;
+    }
     const arenaViewBtn = /** @type {HTMLElement | null} */ (target?.closest?.('[data-le-arena-view]'));
     if (arenaViewBtn) {
       e.preventDefault();
@@ -2451,6 +2570,13 @@ export async function openLayoutEditor(deps = {}) {
       e.preventDefault();
       e.stopPropagation();
       setMapShape(shapeBtn.getAttribute('data-le-map-shape') || '');
+      return;
+    }
+    const castStyleBtn = /** @type {HTMLElement | null} */ (target?.closest?.('[data-le-cast-style]'));
+    if (castStyleBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      setCastStyle(castStyleBtn.getAttribute('data-le-cast-style') || '');
       return;
     }
     const arenaViewBtn = /** @type {HTMLElement | null} */ (target?.closest?.('[data-le-arena-view]'));

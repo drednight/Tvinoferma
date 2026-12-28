@@ -167,6 +167,10 @@ describe('Layout editor: чистые функции', () => {
     expect(m.groupOf('MagicProgress1')?.id).toBe('group:cast');
     expect(m.groupOf('MagicProgress2')?.id).toBe('group:cast');
     expect(m.groupOf('MagicProgress3')?.id).toBe('group:cast');
+    expect(Object.keys(m.CAST_STYLES)).toEqual(['cast', 'charge', 'apply']);
+    expect(m.CAST_STYLES.cast.key).toBe('MagicProgress1');
+    expect(m.CAST_STYLES.charge.key).toBe('MagicProgress2');
+    expect(m.CAST_STYLES.apply.key).toBe('MagicProgress3');
     expect(m.windowLabel('Win_Pop')).toContain('Уведомления');
     expect(m.WINDOW_LABELS.Win_GroupMe1).toBeUndefined();
     expect(m.WINDOW_LABELS.Win_GroupMe2).toBeUndefined();
@@ -677,6 +681,98 @@ describe('Layout editor: открытие и сохранение', () => {
     expect(writes[0][1].changes[0].name).toBe('Win_Chat');
     // Файлы в папке Layout защищаются «только для чтения» после записи.
     expect(writes.every(([, args]) => args.protect === true)).toBe(true);
+    await handle.close();
+  });
+
+  it('полоса каста — одна иконка, стиль переключается в том же месте', async () => {
+    const m = await import('../js/modules/launcher/layoutEditor.js');
+    localStorage.setItem('tf.layoutEditor.visible.v11', JSON.stringify(['group:cast']));
+    const calls = [];
+    const invoke = vi.fn(async (cmd, args) => {
+      calls.push([cmd, args]);
+      if (cmd === 'layout_ui_sizes') {
+        return {
+          MagicProgress1: { w: 249, h: 51 },
+          MagicProgress2: { w: 249, h: 51 },
+          MagicProgress3: { w: 249, h: 51 }
+        };
+      }
+      if (cmd === 'layout_read') {
+        return {
+          path: args.path,
+          name: '2069946672.ini',
+          entries: [
+            { name: 'MagicProgress1', x: 45.078125, y: 75.5 },
+            { name: 'MagicProgress2', x: 45.078125, y: 75.5 },
+            { name: 'MagicProgress3', x: 45.078125, y: 75.5 }
+          ],
+          refWidth: 2560,
+          refHeight: 1400,
+          readOnly: false
+        };
+      }
+      if (cmd === 'layout_write')
+        return { path: args.path, changed: args.changes.length, backup: 'B', readOnly: false };
+      if (cmd === 'layout_apply') return { replaced: ['a.ini'], unchanged: [], failed: [], backupDir: 'D' };
+      throw new Error(`unexpected ${cmd}`);
+    });
+    const handle = await m.openLayoutEditor({ invoke, confirm: vi.fn().mockResolvedValue(true) });
+    const groupBox = () => document.querySelector('#le-stage .le-group-box[data-group="group:cast"]');
+    expect(groupBox()).not.toBeNull();
+    expect(groupBox().querySelectorAll('.le-group-part')).toHaveLength(1);
+    expect(groupBox().querySelector('.le-group-part[data-part="MagicProgress1"]')).not.toBeNull();
+    expect(document.querySelector('#le-list [data-name="group:cast"] .le-row-badge')?.textContent).toBe(
+      '1 иконка · 3 стиля'
+    );
+    expect(document.querySelector('#le-list [data-le-cast-style="cast"]')?.classList.contains('active')).toBe(true);
+
+    // Перетаскивание блока двигает все три полосы .ini вместе, чтобы они оставались на одном месте.
+    const stageEl = document.querySelector('#le-stage');
+    Object.defineProperty(stageEl, 'getBoundingClientRect', {
+      value: () => ({ width: 1280, height: 700, left: 0, top: 0, right: 1280, bottom: 700 })
+    });
+    const down = new Event('pointerdown', { bubbles: true, cancelable: true });
+    Object.defineProperty(down, 'button', { value: 0 });
+    Object.defineProperty(down, 'clientX', { value: 100 });
+    Object.defineProperty(down, 'clientY', { value: 100 });
+    Object.defineProperty(down, 'pointerId', { value: 1 });
+    groupBox().dispatchEvent(down);
+    const move = new Event('pointermove', { bubbles: true });
+    Object.defineProperty(move, 'clientX', { value: 60 });
+    Object.defineProperty(move, 'clientY', { value: 100 });
+    groupBox().dispatchEvent(move);
+    const up = new Event('pointerup', { bubbles: true });
+    Object.defineProperty(up, 'pointerId', { value: 1 });
+    groupBox().dispatchEvent(up);
+    document.querySelector('#le-save').click();
+    await new Promise(r => setTimeout(r, 0));
+    await new Promise(r => setTimeout(r, 0));
+    const write = calls.find(([cmd]) => cmd === 'layout_write');
+    expect(write).toBeTruthy();
+    const moved = write[1].changes.filter(c => c.name.startsWith('MagicProgress'));
+    expect(moved.map(c => c.name).sort()).toEqual(['MagicProgress1', 'MagicProgress2', 'MagicProgress3']);
+    expect(moved.every(c => c.x === moved[0].x && c.y === moved[0].y)).toBe(true);
+
+    // Смена стилизации: на сцене и в обзоре та же одна иконка и та же точка.
+    const before = { left: groupBox().style.left, top: groupBox().style.top };
+    document.querySelector('#le-list [data-le-cast-style="apply"]').click();
+    expect(localStorage.getItem('tf.layoutEditor.castStyle.v1')).toBe('apply');
+    expect(groupBox().querySelectorAll('.le-group-part')).toHaveLength(1);
+    expect(groupBox().querySelector('.le-group-part[data-part="MagicProgress3"]')).not.toBeNull();
+    expect(groupBox().style.left).toBe(before.left);
+    expect(groupBox().style.top).toBe(before.top);
+
+    document.querySelector('#le-view-toggle').click();
+    const card = document.querySelector('#le-overview .le-ov-card[data-name="group:cast"]');
+    expect(card).not.toBeNull();
+    expect(card.querySelectorAll('.le-ov-figure')).toHaveLength(1);
+    expect(card.querySelector('.le-ov-figure img')?.getAttribute('src')).toContain('MagicProgress3.png');
+    expect(card.querySelector('.le-ov-meta')?.textContent).toContain('1 иконка');
+    const chargeBtn = card.querySelector('[data-le-cast-style="charge"]');
+    expect(chargeBtn).not.toBeNull();
+    chargeBtn.click();
+    expect(localStorage.getItem('tf.layoutEditor.castStyle.v1')).toBe('charge');
+    expect(groupBox().querySelector('.le-group-part[data-part="MagicProgress2"]')).not.toBeNull();
     await handle.close();
   });
 
