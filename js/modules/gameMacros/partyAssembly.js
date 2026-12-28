@@ -60,9 +60,9 @@ function guessRole(role, points) {
   return points.find(point => pattern.test(point.name))?.id || '';
 }
 
-function knownRunningCharacters() {
+function knownRunningCharacters(partyIds = null) {
   return runningWindows()
-    .filter(row => row.known && row.charId)
+    .filter(row => row.known && row.charId && (!partyIds || partyIds.has(String(row.charId))))
     .map(row => {
       const char = (state.characters || []).find(item => String(item.id) === String(row.charId));
       return {
@@ -80,6 +80,7 @@ export function openPartyAssemblyDialog(partyId, options = {}) {
   if (!party) return;
   const cfg = config();
   const { leader, invites: others } = partyAssemblyPlan(state, party.id, cfg);
+  const partyMemberIds = new Set([leader, ...others].filter(Boolean).map(char => String(char.id)));
   const points = cfg.points || [];
   const selected = Object.fromEntries(ROLES.map(role => [role.id, guessRole(role.id, points)]));
   let running = false;
@@ -96,7 +97,7 @@ export function openPartyAssemblyDialog(partyId, options = {}) {
   const calibrationMembers = [leader, ...others].filter(Boolean);
   // Проверка перед запуском по последнему списку окон: кого сейчас нет — будет приглашён
   // без автоматического подтверждения.
-  const runningRows = knownRunningCharacters();
+  const runningRows = knownRunningCharacters(partyMemberIds);
   const runningIds = new Set(runningRows.map(row => row.charId));
   const leaderRunning = !!leader && runningIds.has(leader.id);
   const missing = others.filter(char => !runningIds.has(char.id));
@@ -162,7 +163,7 @@ export function openPartyAssemblyDialog(partyId, options = {}) {
           ${
             runningRows.length
               ? `<p class="muted">Запущенные окна: ${runningRows.map(row => escapeHtml(row.nick)).join(', ')}.</p>`
-              : '<p class="muted">Запущенных игровых окон не найдено. Запустите игру и нажмите «Обновить окна».</p>'
+              : '<p class="muted">Запущенных окон этой пати не найдено. Запустите игру и нажмите «Обновить окна».</p>'
           }
         </div>`
         }
@@ -206,6 +207,13 @@ export function openPartyAssemblyDialog(partyId, options = {}) {
       <label class="pa-delay" title="Короткие шаги внутри окна автоматически ускоряются относительно базовой паузы">Базовая пауза между шагами, мс:
         <input class="input setting-num" type="number" min="150" max="5000" step="50" value="500" data-delay />
       </label>
+      <label class="pa-consent">
+        <input type="checkbox" data-batch checked />
+        Сначала пригласить всех, потом подтверждать
+      </label>
+      <label class="pa-delay">Задержка перед следующим окном, мс:
+        <input class="input setting-num" type="number" min="0" max="1000" step="10" value="120" data-accept-delay />
+      </label>
       <label class="pa-delay">Клики у получателей:
         <select class="select" data-background>
           <option value="">С переключением окон (надёжнее)</option>
@@ -247,17 +255,14 @@ export function openPartyAssemblyDialog(partyId, options = {}) {
   const leaderWindowAvailable = () => {
     const id = selectedLeaderId();
     if (!id) return false;
-    return knownRunningCharacters().some(row => row.charId === id);
+    return knownRunningCharacters(partyMemberIds).some(row => row.charId === id);
   };
   const syncRunAvailability = () => {
     const chosen = readPoints();
     const leaderOk = leaderWindowAvailable();
-    const runningNow = new Set(knownRunningCharacters().map(row => row.charId));
-    const hasOwnTargets = (state.characters || []).some(
-      char =>
-        String(char.id) !== String(selectedLeaderId()) &&
-        others.some(item => String(item.id) === String(char.id)) &&
-        runningNow.has(String(char.id))
+    const runningNow = new Set(knownRunningCharacters(partyMemberIds).map(row => row.charId));
+    const hasOwnTargets = others.some(
+      item => String(item.id) !== String(selectedLeaderId()) && runningNow.has(String(item.id))
     );
     const neededRoles = [...LEADER_ROLES, ...(hasOwnTargets ? MEMBER_ROLES : [])];
     const pointsOk = neededRoles.every(role => !!chosen[role]);
@@ -322,7 +327,7 @@ export function openPartyAssemblyDialog(partyId, options = {}) {
   const refreshWindowsBox = () => {
     const box = q('[data-running-box]');
     if (!box) return;
-    const rowsNow = knownRunningCharacters();
+    const rowsNow = knownRunningCharacters(partyMemberIds);
     const leaderId = String(leader?.id || '');
     const leaderNow = rowsNow.some(row => row.charId === leaderId);
     const current = leaderSelect()?.value || '';
@@ -345,7 +350,7 @@ export function openPartyAssemblyDialog(partyId, options = {}) {
           ${
             rowsNow.length
               ? `<p class="muted">Запущенные окна: ${rowsNow.map(row => escapeHtml(row.nick)).join(', ')}.</p>`
-              : '<p class="muted">Запущенных игровых окон не найдено. Запустите игру и нажмите «Обновить окна».</p>'
+              : '<p class="muted">Запущенных окон этой пати не найдено. Запустите игру и нажмите «Обновить окна».</p>'
           }
         </div>`;
     syncRunAvailability();
@@ -588,7 +593,7 @@ export function openPartyAssemblyDialog(partyId, options = {}) {
       if (!leaderCharId) throw new Error('Не выбрано ведущее окно: назначьте ПЛ или запустите игру.');
       if (!leaderWindowAvailable())
         throw new Error('Ведущее окно не запущено. Запустите игру или выберите запущенное окно в списке.');
-      const runningNow = new Set(knownRunningCharacters().map(row => row.charId));
+      const runningNow = new Set(knownRunningCharacters(partyMemberIds).map(row => row.charId));
       const hasOwnTargets = others.some(item => runningNow.has(String(item.id)) && String(item.id) !== leaderCharId);
       const neededRoles = [...LEADER_ROLES, ...(hasOwnTargets ? MEMBER_ROLES : [])];
       const missingRoles = neededRoles.filter(role => !chosen[role]);
@@ -600,6 +605,9 @@ export function openPartyAssemblyDialog(partyId, options = {}) {
       // совпадали с тем, что видно в окне.
       await saveGroups();
       const delayMs = Number(q('[data-delay]').value) || 500;
+      const acceptDelayValue = String(q('[data-accept-delay]')?.value ?? '').trim();
+      const acceptSwitchMs = acceptDelayValue === '' ? NaN : Number(acceptDelayValue);
+      const batch = q('[data-batch]')?.checked !== false;
       const background = q('[data-background]').value === '1';
       const reopenParty = q('[data-reopen]').checked;
       running = true;
@@ -616,6 +624,8 @@ export function openPartyAssemblyDialog(partyId, options = {}) {
       const result = await runPartyAssembly(party.id, {
         points: chosen,
         delayMs,
+        ...(Number.isFinite(acceptSwitchMs) ? { acceptSwitchMs } : {}),
+        batch,
         background,
         reopenParty,
         leaderCharId,

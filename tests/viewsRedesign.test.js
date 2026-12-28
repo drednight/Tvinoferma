@@ -132,10 +132,10 @@ describe('вкладка «Пати»', () => {
     expect(cards[0].getAttribute('style')).toContain('--pt-h:');
   });
 
-  it('в карточке: число людей и онлайн, монеты, запуск x/y, стопка значков', () => {
+  it('в карточке: число людей и кто в игре, монеты, запуск x/y, стопка значков', () => {
     const card = document.querySelector('.pt-card[data-party-name="Alpha Strike"]');
     expect(card.querySelector('.pt-sub').textContent).toContain('2 чел.');
-    expect(card.querySelector('.pt-sub').textContent).toContain('онлайн 1');
+    expect(card.querySelector('.pt-sub').textContent).toContain('в игре: никого');
     expect(card.querySelector('.pt-coins').textContent).toContain('150');
     expect(card.querySelector('.launch-party-action-btn').textContent.replace(/\s+/g, ' ')).toContain('1/2');
     expect(card.querySelectorAll('.pt-stack .pt-ava').length).toBe(2);

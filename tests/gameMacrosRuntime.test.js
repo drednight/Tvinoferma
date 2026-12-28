@@ -2085,6 +2085,80 @@ describe('сборка всей пати и сохранённые группы 
       .map(([, args]) => args.text);
     expect(texts).toEqual(['Beta']);
   });
+
+  it('сначала приглашает всех, затем подтверждает окна по порядку с мини-задержкой и статусом', async () => {
+    vi.useFakeTimers();
+    const originalSetTimeout = globalThis.setTimeout;
+    const timerDelays = [];
+    globalThis.setTimeout = (fn, delay, ...rest) => {
+      timerDelays.push(delay);
+      return originalSetTimeout(fn, delay, ...rest);
+    };
+    try {
+      state.parties = [{ id: 'p', name: 'Пати' }];
+      state.characters = [
+        { id: 'a', nick: 'Alpha', class: 'Жрец', partyIds: ['p'], partyOrder: { p: 1 } },
+        { id: 'b', nick: 'Beta', class: 'Воин', partyIds: ['p'], partyOrder: { p: 2 } },
+        { id: 'c', nick: 'Gamma', class: 'Лучник', partyIds: ['p'], partyOrder: { p: 3 } }
+      ];
+      state.settings.gameMacros.leaders = { p: 'a' };
+      state.settings.gameMacros.points = points;
+      state.settings.gameMacros.nickGroups = [{ id: 'g', name: 'Друзья', enabled: true, nicks: ['Внешний'] }];
+      const beta = { ...client, pid: 20, hwnd: 200, startedAt: 2000, title: 'Beta — Воин' };
+      const gamma = { ...client, pid: 30, hwnd: 300, startedAt: 3000, title: 'Gamma — Лучник' };
+      invoke.mockImplementation(async (command, args) => {
+        if (command === 'launcher_running_details') return [client, beta, gamma];
+        if (command === 'game_macro_action' && args.action === 'client-info')
+          return { width: 1920, height: 1080, dpi: 96 };
+        return null;
+      });
+      const notices = [];
+      const onChange = () => notices.push(runtime.snapshot().notice);
+      window.addEventListener('tf-game-macros-changed', onChange);
+      const pending = runtime.runPartyAssembly('p', {
+        points: pointIds,
+        delayMs: 300,
+        acceptSwitchMs: 137
+      });
+      await vi.advanceTimersByTimeAsync(10000);
+      const result = await pending;
+      window.removeEventListener('tf-game-macros-changed', onChange);
+
+      expect(result.invited).toBe(3);
+      expect(result.autoAccepted).toBe(2);
+      expect(result.inviteOnly).toEqual(['Внешний']);
+      const actions = invoke.mock.calls
+        .filter(
+          ([command, args]) =>
+            command === 'game_macro_action' && ['focus', 'click', 'key', 'text'].includes(args?.action)
+        )
+        .map(([, args]) => [args.target.pid, args.action, args.point?.id || args.text || args.key]);
+      expect(actions.filter(([, action]) => action === 'text').map(([, , text]) => text)).toEqual([
+        'Beta',
+        'Gamma',
+        'Внешний'
+      ]);
+      const lastInviteIndex = actions.map(([, action]) => action).lastIndexOf('text');
+      const firstMemberIndex = actions.findIndex(([pid]) => pid !== 10);
+      expect(lastInviteIndex).toBeLessThan(firstMemberIndex);
+      expect(actions.filter(([pid]) => pid !== 10)).toEqual([
+        [20, 'focus', null],
+        [20, 'click', 'p4'],
+        [20, 'click', 'p5'],
+        [30, 'focus', null],
+        [30, 'click', 'p4'],
+        [30, 'click', 'p5']
+      ]);
+      expect(notices).toContain('подтверждение 1/2: Beta');
+      expect(notices).toContain('подтверждение 2/2: Gamma');
+      // Задержка acceptSwitchMs применяется после фокуса окна-получателя перед кликом:
+      // 137 мс = 50 + 50 + 37 — по одному разу на каждого из двух получателей.
+      expect(timerDelays.filter(delay => delay === 37)).toHaveLength(2);
+    } finally {
+      globalThis.setTimeout = originalSetTimeout;
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('сборка пати по точкам из Layout и живому составу Warden', () => {

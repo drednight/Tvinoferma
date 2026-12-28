@@ -7,7 +7,6 @@ import { escapeHtml } from '../../core/utils.js';
 import { formatCoins, roundCoins } from '../../core/coins.js';
 import { openEditPartyModal } from './manager.js';
 import { openCharacterProfile } from '../characters/profileView.js';
-import { getAuthView } from '../sync/authStatus.js';
 import {
   charactersInMainParty,
   isMainParty,
@@ -36,14 +35,14 @@ let showingPartyArchive = false;
 /**
  * Рассчитывает статистику для массива участников
  */
-function calculatePartyStats(members, party = null) {
-  if (!members || members.length === 0) return { totalCoins: 0, onlineCount: 0 };
+function calculatePartyStats(members, party = null, runningIds = new Set()) {
+  if (!members || members.length === 0) return { totalCoins: 0, inGameCount: 0 };
 
   // Монеты пати = персонажи, для которых она основная (дополнительные пати монеты не добавляют)
   const coinMembers = party ? charactersInMainParty(members, party.id) : members;
   const sumCoins = roundCoins(totalCoins(coinMembers));
-  const onlineCount = members.filter(c => c.isLoggedIn === true).length;
-  return { totalCoins: sumCoins, onlineCount };
+  const inGameCount = members.filter(c => runningIds.has(String(c.id))).length;
+  return { totalCoins: sumCoins, inGameCount };
 }
 
 /**
@@ -85,21 +84,21 @@ export function partyInitials(name) {
 }
 
 /** Стопка значков классов (до 5) и «+N» — быстро видно, кто в пати. */
-function avatarStackHtml(members) {
+function avatarStackHtml(members, runningIds = new Set()) {
   const shown = members.slice(0, 5);
   const rest = members.length - shown.length;
   const icons = shown
     .map(m => {
       const src = getClassIconSrc(m.class);
       const archived = state.archivedCharacters.some(char => char.id === m.id);
-      const online = !archived && m.isLoggedIn === true;
-      return `<span class="pt-ava ${online ? 'is-online' : ''} ${archived ? 'is-archived' : ''}" title="${escapeHtml(m.nick)} · ${escapeHtml(m.class || '')}${archived ? ' · в архиве' : ''}">${src ? `<img src="${src}" alt="" loading="lazy" />` : escapeHtml(Array.from(m.nick || '?')[0])}</span>`;
+      const inGame = !archived && runningIds.has(String(m.id));
+      return `<span class="pt-ava ${inGame ? 'is-online' : ''} ${archived ? 'is-archived' : ''}" title="${escapeHtml(m.nick)} · ${escapeHtml(m.class || '')}${archived ? ' · в архиве' : inGame ? ' · в игре' : ''}">${src ? `<img src="${src}" alt="" loading="lazy" />` : escapeHtml(Array.from(m.nick || '?')[0])}</span>`;
     })
     .join('');
   return `<span class="pt-stack">${icons}${rest > 0 ? `<span class="pt-ava pt-ava-more">+${rest}</span>` : ''}</span>`;
 }
 
-function memberRowHtml(m, party) {
+function memberRowHtml(m, party, runningIds = new Set()) {
   const archived = state.archivedCharacters.some(char => char.id === m.id);
   if (archived) {
     const src = getClassIconSrc(m.class);
@@ -109,8 +108,10 @@ function memberRowHtml(m, party) {
             <span class="pt-member-name"><strong>${escapeHtml(m.nick)}</strong><small class="muted">${escapeHtml(m.class || '')} · в архиве</small></span>
         </li>`;
   }
-  const authView = getAuthView(m);
-  const isOnline = m.isLoggedIn === true;
+  const inGame = runningIds.has(String(m.id));
+  const gameView = inGame
+    ? { icon: '🟢', color: '#9ece6a', title: 'В игре' }
+    : { icon: '🔴', color: '#f7768e', title: 'Не в игре' };
   const src = getClassIconSrc(m.class);
   // Порядок задаётся перетаскиванием: ручка слева, номер показывает место в очереди запуска
   const index = (party ? charactersInPartyOrdered(state.characters, party.id) : []).indexOf(m);
@@ -121,10 +122,10 @@ function memberRowHtml(m, party) {
   return `
         <li class="pt-member party-member-row" data-char-id="${m.id}"${party ? ` data-party-id="${escapeHtml(party.id)}"` : ''}>
             ${handle}
-            <span class="pt-ava ${isOnline ? 'is-online' : ''}">${src ? `<img src="${src}" alt="" loading="lazy" />` : escapeHtml(Array.from(m.nick || '?')[0])}</span>
+            <span class="pt-ava ${inGame ? 'is-online' : ''}">${src ? `<img src="${src}" alt="" loading="lazy" />` : escapeHtml(Array.from(m.nick || '?')[0])}</span>
             <span class="pt-member-name"><strong>${escapeHtml(m.nick)}${party && state.settings.gameMacros?.leaders?.[party.id] === m.id ? ' <span title="ПЛ для управления окнами">👑</span>' : ''}</strong><small class="muted">${escapeHtml(m.class || '')}</small></span>
             ${party && !isMainParty(m, party.id) ? '<span class="pt-badge" title="Для этого персонажа это дополнительная пати: его монеты считаются в основной">доп.</span>' : ''}
-            <span class="pt-dot" style="color:${authView.color}" title="${isOnline ? 'Онлайн' : 'Оффлайн'}">${authView.icon}</span>
+            <span class="pt-dot" style="color:${gameView.color}" title="${gameView.title}">${gameView.icon}</span>
             <button class="pt-open open-profile-btn" data-char-id="${m.id}" type="button">Открыть</button>
         </li>`;
 }
@@ -134,7 +135,13 @@ function partyCardHtml(name, members) {
   const party = partyByName(state.parties, name);
   const activeMembers = members.filter(m => !state.archivedCharacters.some(char => char.id === m.id));
   const archivedCount = members.length - activeMembers.length;
-  const stats = calculatePartyStats(activeMembers, party);
+  const runningIds = new Set(
+    runningWindows()
+      .filter(r => r.known && r.charId)
+      .map(r => String(r.charId))
+  );
+  const runningMembers = activeMembers.filter(m => runningIds.has(String(m.id)));
+  const stats = calculatePartyStats(activeMembers, party, runningIds);
   const mainCount = party ? charactersInMainParty(activeMembers, party.id).length : activeMembers.length;
   const activeCountLabel =
     party && mainCount !== activeMembers.length
@@ -147,17 +154,13 @@ function partyCardHtml(name, members) {
   // вход без него не запускает (см. preflight), и пользователь удивлялся, где делся персонаж.
   // Кнопку из-за нуля не блокируем: она открывает экран проверки, где всё показано и всё чинится.
   const launchReady = activeMembers.filter(m => !launchBlocker(m)).length;
-  const onlinePct = activeMembers.length ? Math.round((stats.onlineCount / activeMembers.length) * 100) : 0;
+  const onlinePct = activeMembers.length ? Math.round((runningMembers.length / activeMembers.length) * 100) : 0;
   const dragAttrs = isDraggable ? `draggable="true" data-drag-name="${escapeHtml(name)}"` : '';
   const style = partyStyleVars(name, party);
   // Кнопка «🔖» (подписать окна) нужна, только когда у пати реально есть запущенные окна:
   // подписывать нечего, а лишняя кнопка в карточке только шумит.
-  const runningIds = new Set(
-    runningWindows()
-      .filter(r => r.known)
-      .map(r => r.charId)
-  );
-  const hasRunning = !!party && activeMembers.some(m => runningIds.has(m.id));
+  const hasRunning = !!party && runningMembers.length > 0;
+  const inGameNames = runningMembers.map(m => m.nick).join(', ');
   // Сборка пати нужна, только когда функция включена, назначен ПЛ и есть кого приглашать.
   const partyLeaderId = state.settings.gameMacros?.leaders?.[party?.id] || '';
   const canAssemble = PARTY_ASSEMBLY_ENABLED && !!party && !!partyLeaderId && activeMembers.length > 1;
@@ -194,14 +197,14 @@ function partyCardHtml(name, members) {
                 <span class="pt-badge-icon" aria-hidden="true">${isDraggable ? escapeHtml(partyInitials(name)) : '∅'}</span>
                 <div class="pt-title">
                     <h3 title="${escapeHtml(name)}">${escapeHtml(name)}${state.settings.gameMacros?.leaders?.[party?.id] && activeMembers.some(c => c.id === state.settings.gameMacros.leaders[party.id]) ? ' <span title="В пати назначен ПЛ для управления окнами">👑</span>' : ''}</h3>
-                    <span class="pt-sub">${countLabel}${activeMembers.length ? ` · онлайн ${stats.onlineCount}` : ''}${partyHotkey ? ` · <kbd title="Горячая клавиша сборки пати">⌨ ${escapeHtml(partyHotkey)}</kbd>` : ''}</span>
+                    <span class="pt-sub">${countLabel}${activeMembers.length ? ` · в игре: ${inGameNames ? escapeHtml(inGameNames) : 'никого'}` : ''}${partyHotkey ? ` · <kbd title="Горячая клавиша сборки пати">⌨ ${escapeHtml(partyHotkey)}</kbd>` : ''}</span>
                 </div>
                 <div class="pt-coins" title="Монеты считаются по основной пати персонажей">${stats.totalCoins > 0 ? `${formatCoins(stats.totalCoins)} <svg class="ic" aria-hidden="true"><use href="#i-coin"/></svg>` : ''}</div>
                 <span class="toggle-arrow pt-arrow" aria-hidden="true"></span>
             </header>
             <div class="pt-glance">
-                ${members.length ? avatarStackHtml(members) : '<span class="muted pt-empty-note">Пока никого</span>'}
-                <div class="pt-online" title="Онлайн: ${stats.onlineCount} из ${activeMembers.length} активных"><span style="width:${onlinePct}%"></span></div>
+                ${members.length ? avatarStackHtml(members, runningIds) : '<span class="muted pt-empty-note">Пока никого</span>'}
+                <div class="pt-online" title="В игре: ${runningMembers.length} из ${activeMembers.length} активных"><span style="width:${onlinePct}%"></span></div>
             </div>
             ${liveTeamHtml}
             <div class="pt-actions">
@@ -217,7 +220,7 @@ function partyCardHtml(name, members) {
             </div>
             <div class="party-body-wrapper pt-body">
                 <div class="pt-body-inner">
-                    ${members.length ? `<ul class="pt-members">${members.map(m => memberRowHtml(m, party)).join('')}</ul>` : '<p class="muted pt-empty">Группа пуста. Добавьте персонажей кнопкой ⚙ или через режим «Выбрать» на вкладке «Персонажи».</p>'}
+                    ${members.length ? `<ul class="pt-members">${members.map(m => memberRowHtml(m, party, runningIds)).join('')}</ul>` : '<p class="muted pt-empty">Группа пуста. Добавьте персонажей кнопкой ⚙ или через режим «Выбрать» на вкладке «Персонажи».</p>'}
                 </div>
             </div>
         </article>`;

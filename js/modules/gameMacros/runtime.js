@@ -870,7 +870,7 @@ function partyLeaderRow(rows, char) {
  * проходит через обычный `executeLegacy`, где одна команда применяется к списку окон.
  *
  * @param {string} partyId
- * @param {{ points: Record<string,string>, delayMs?: number }} setup
+ * @param {{ points: Record<string,string>, delayMs?: number, batch?: boolean, acceptSwitchMs?: number }} setup
  */
 /**
  * Проверка сборки пати без нажатий: окна, точки под текущую геометрию, кого пропустим.
@@ -1032,6 +1032,8 @@ export async function startPartyAssembly(partyId, options = {}) {
       ...(options.delayMs ? { delayMs: options.delayMs } : {}),
       ...(options.background ? { background: true } : {}),
       ...(options.reopenParty ? { reopenParty: true } : {}),
+      ...(options.batch !== undefined ? { batch: options.batch } : {}),
+      ...(options.acceptSwitchMs !== undefined ? { acceptSwitchMs: options.acceptSwitchMs } : {}),
       ...(options.leaderCharId ? { leaderCharId: options.leaderCharId } : {})
     });
     return { ok: true, ...result };
@@ -1165,9 +1167,14 @@ export async function runPartyAssembly(partyId, setup = {}) {
     return { invited: 0, autoAccepted: 0, confirmed: 0, skipped, inviteOnly: [], alreadyInParty: names, elapsedMs: 0 };
   }
   const delayMs = Math.max(150, Math.min(5000, Math.round(Number(setup.delayMs) || 500)));
-  const focusMs = Math.max(120, Math.round(delayMs * 0.8));
   const inputMs = Math.max(90, Math.round(delayMs * 0.45));
   const actionMs = Math.max(140, Math.round(delayMs * 0.6));
+  const parsedAcceptSwitchMs = Number(setup.acceptSwitchMs);
+  const acceptSwitchMs = Math.max(
+    0,
+    Math.min(1000, Math.round(Number.isFinite(parsedAcceptSwitchMs) ? parsedAcceptSwitchMs : 120))
+  );
+  const batch = setup.batch !== false;
   const memberClick = setup.background ? 'click-background' : 'click';
   const progress = text => {
     notice = text;
@@ -1272,80 +1279,85 @@ export async function runPartyAssembly(partyId, setup = {}) {
       await wait(actionMs);
     };
 
-    for (const item of ownWithWindow) {
+    const totalInvites = ownWithWindow.length + inviteOnly.length;
+    let inviteIndex = 0;
+    const inviteEntry = async (item, own) => {
+      await checkpoint();
+      const member = own ? item.row : null;
+      const label = member?.nick || item.nick;
+      currentStep = `приглашение ${label}`;
+      progress(`Сборка пати: приглашение ${label} (${inviteIndex + 1}/${totalInvites})…`);
+      if (own) log(`Приглашение: ${member.nick || member.pid}.`);
+      else log(`Приглашение без автоподтверждения: ${item.nick} (${item.reason}).`);
+      await inviteNick(item.nick);
+      invited += 1;
+      inviteIndex += 1;
+    };
+    const checkWarden = async (memberChar, nick, beforeIds) => {
+      if (!wardenTeamActive) return;
+      currentStep = `подтверждение в пати ${nick}`;
+      const check = await waitWardenConfirmation(
+        leaderChar,
+        { character: memberChar, nick, beforeIds },
+        Math.max(1200, delayMs * 2)
+      );
+      if (leaderChar.gameTeam) liveTeam = leaderChar.gameTeam;
+      if (check.confirmed) {
+        confirmed += 1;
+        log(`Warden подтвердил: ${nick} в пати.`);
+      } else {
+        unconfirmed.push(nick);
+        log(`Warden не подтвердил вступление: ${nick}.`);
+      }
+    };
+    const acceptEntry = async (item, idx) => {
+      await checkpoint();
       const member = item.row;
+      const label = member.nick || member.pid;
+      currentStep = `подтверждение ${idx + 1}/${ownWithWindow.length}: ${label}`;
+      progress(currentStep);
+      log(`Подтверждение: ${label} (${idx + 1}/${ownWithWindow.length}).`);
+      const target = memberPoints.get(member.pid);
       const memberChar = (state.characters || []).find(char => String(char.id) === String(item.charId)) || null;
       const beforeIds = liveTeam ? new Set((liveTeam.members || []).map(row => Number(row.id))) : null;
-      await checkpoint();
-      currentStep = `приглашение ${member.nick || member.pid}`;
-      progress(
-        `Сборка пати: приглашение ${member.nick || member.pid} (${invited + 1}/${ownWithWindow.length + inviteOnly.length})…`
-      );
-      log(`Приглашение: ${member.nick || member.pid}.`);
-      await inviteNick(member.nick);
-
-      const target = memberPoints.get(member.pid);
+      if (!setup.background) {
+        await act(member, 'focus');
+      }
+      if (acceptSwitchMs > 0) await wait(acceptSwitchMs);
       if (target.notify) {
-        currentStep = `открытие приглашения у ${member.nick || member.pid}`;
-        if (!setup.background) {
-          await act(member, 'focus');
-          await wait(focusMs);
-        }
         await act(member, memberClick, { point: target.notify });
         await wait(actionMs);
       }
-      currentStep = `подтверждение у ${member.nick || member.pid}`;
-      if (!setup.background && !target.notify) {
-        await act(member, 'focus');
-        await wait(focusMs);
-      }
+      await checkpoint();
       await act(member, memberClick, { point: target.accept });
       await wait(actionMs);
-      invited += 1;
       autoAccepted += 1;
-      if (wardenTeamActive) {
-        currentStep = `подтверждение в пати ${member.nick || member.pid}`;
-        const check = await waitWardenConfirmation(
-          leaderChar,
-          { character: memberChar, nick: member.nick, beforeIds },
-          Math.max(1200, delayMs * 2)
-        );
-        if (leaderChar.gameTeam) liveTeam = leaderChar.gameTeam;
-        if (check.confirmed) {
-          confirmed += 1;
-          log(`Warden подтвердил: ${member.nick || member.pid} в пати.`);
-        } else {
-          unconfirmed.push(member.nick || String(member.pid));
-          log(`Warden не подтвердил вступление: ${member.nick || member.pid}.`);
-        }
-      }
-    }
-    for (const item of inviteOnly) {
+      await checkWarden(memberChar, label, beforeIds);
+    };
+    const confirmInviteOnly = async item => {
+      if (!wardenTeamActive) return;
       const memberChar = item.charId
         ? (state.characters || []).find(char => String(char.id) === String(item.charId)) || null
         : null;
       const beforeIds = liveTeam ? new Set((liveTeam.members || []).map(row => Number(row.id))) : null;
-      await checkpoint();
-      currentStep = `приглашение ${item.nick}`;
-      progress(`Сборка пати: приглашение ${item.nick} (${invited + 1}/${ownWithWindow.length + inviteOnly.length})…`);
-      log(`Приглашение без автоподтверждения: ${item.nick} (${item.reason}).`);
-      await inviteNick(item.nick);
-      invited += 1;
-      if (wardenTeamActive) {
-        currentStep = `подтверждение в пати ${item.nick}`;
-        const check = await waitWardenConfirmation(
-          leaderChar,
-          { character: memberChar, nick: item.nick, beforeIds },
-          Math.max(1200, delayMs * 2)
-        );
-        if (leaderChar.gameTeam) liveTeam = leaderChar.gameTeam;
-        if (check.confirmed) {
-          confirmed += 1;
-          log(`Warden подтвердил: ${item.nick} в пати.`);
-        } else {
-          unconfirmed.push(item.nick);
-          log(`Warden не подтвердил вступление: ${item.nick}.`);
-        }
+      await checkWarden(memberChar, item.nick, beforeIds);
+    };
+
+    if (batch) {
+      for (const item of ownWithWindow) await inviteEntry(item, true);
+      for (const item of inviteOnly) await inviteEntry(item, false);
+      for (let i = 0; i < ownWithWindow.length; i++) {
+        await acceptEntry(ownWithWindow[i], i);
+      }
+      for (const item of inviteOnly) await confirmInviteOnly(item);
+    } else {
+      for (const item of ownWithWindow) {
+        await inviteEntry(item, true);
+        await acceptEntry(item, autoAccepted);
+      }
+      for (const item of inviteOnly) {
+        await inviteEntry(item, false);
+        await confirmInviteOnly(item);
       }
     }
     await checkpoint();

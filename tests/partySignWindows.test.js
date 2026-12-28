@@ -104,4 +104,40 @@ describe('кнопка подписи окон в карточке пати', ()
     await vi.waitFor(() => expect(mocks.signPartyWindows).toHaveBeenCalledWith('Основа'));
     expect(card.classList.contains('is-expanded')).toBe(false);
   });
+
+  it('в подписи карточки в игре только участники этой пати с запущенным окном', () => {
+    state.characters.push({
+      id: 'c',
+      nick: 'Вв',
+      class: 'Лучник',
+      partyIds: ['p1'],
+      mainPartyId: 'p1',
+      isLoggedIn: true,
+      launch: { gcPath: 'D:\\GC', gcAccount: true }
+    });
+    mocks.running = [
+      { charId: 'a', known: true, nick: 'Аа' },
+      { charId: 'c', known: true, nick: 'Вв' },
+      { charId: 'b', known: true, nick: 'Бб' },
+      { charId: 'x', known: true, nick: 'Чужой' },
+      { charId: 'a', known: false, nick: 'Нераспознанное' }
+    ];
+    renderParties();
+    const osnovaSub = cardOf('Основа').querySelector('.pt-sub').textContent;
+    expect(osnovaSub).toContain('в игре: Аа, Вв');
+    expect(osnovaSub).not.toContain('Бб');
+    expect(osnovaSub).not.toContain('Чужой');
+    expect(osnovaSub).not.toContain('Нераспознанное');
+    const farmSub = cardOf('Фарм').querySelector('.pt-sub').textContent;
+    expect(farmSub).toContain('в игре: Бб');
+    expect(farmSub).not.toContain('Аа');
+    expect(cardOf('Основа').querySelector('.pt-member[data-char-id="a"] .pt-dot').title).toBe('В игре');
+    expect(cardOf('Фарм').querySelector('.pt-member[data-char-id="b"] .pt-dot').title).toBe('В игре');
+  });
+
+  it('без запущенных окон в карточке написано «в игре: никого»', () => {
+    mocks.running = [];
+    renderParties();
+    expect(cardOf('Основа').querySelector('.pt-sub').textContent).toContain('в игре: никого');
+  });
 });
