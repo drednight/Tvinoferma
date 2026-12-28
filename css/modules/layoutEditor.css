@@ -337,6 +337,28 @@
   max-height: 300px;
   object-fit: contain;
 }
+.le-ov-figure-overlay .le-ov-shot {
+  position: relative;
+  width: 100%;
+  line-height: 0;
+}
+.le-ov-figure-overlay .le-ov-shot > img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 300px;
+  object-fit: contain;
+}
+.le-ov-figure-overlay .le-ov-overlay {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: auto;
+  max-height: none;
+  object-fit: contain;
+  object-position: right top;
+  pointer-events: none;
+}
 .le-ov-figure figcaption {
   color: #b9c8da;
   font-size: 0.66rem;
@@ -509,6 +531,13 @@
   background: transparent;
   pointer-events: none;
 }
+.le-group-part.le-group-overlay {
+  overflow: visible;
+  border-color: transparent;
+  background: transparent;
+  border-radius: 0;
+  z-index: 3;
+}
 .le-part-preview {
   position: absolute;
   inset: 0;
@@ -519,6 +548,14 @@
   opacity: 1;
   pointer-events: none;
   user-select: none;
+}
+.le-part-preview-map {
+  object-fit: fill;
+  object-position: center;
+}
+.le-group-overlay .le-part-preview {
+  object-fit: contain;
+  object-position: right top;
 }
 .le-box-preview {
   position: absolute;

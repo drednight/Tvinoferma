@@ -398,7 +398,9 @@ export const UI_GROUPS = [
   {
     id: 'group:minimap',
     label: 'Мини-карта (правый верхний угол) — радар, кнопки и «свернуть»',
-    keys: ['Win_Map', 'Win_HideMap']
+    keys: ['Win_Map', 'Win_HideMap'],
+    // «Свернуть» — не отдельная иконка в блоке, а кнопка поверх правого верхнего угла карты.
+    overlays: [{ key: 'Win_HideMap' }]
   },
   {
     id: 'group:genie',
@@ -920,6 +922,8 @@ export async function openLayoutEditor(deps = {}) {
     ...(group?.variants ? group.keys : groupActiveKeys(group)),
     ...(group.linkedKeys || [])
   ];
+  /** Ключи блока, которые рисуются поверх основных окон (например, кнопка «свернуть» карты). */
+  const groupOverlayKeys = group => (group?.overlays || []).map(o => o.key).filter(Boolean);
 
   /** Добавить отмеченные окна из каталога, если их ключей ещё нет в .ini. */
   function seedVisibleEntries() {
@@ -979,9 +983,10 @@ export async function openLayoutEditor(deps = {}) {
     let maxX = -Infinity;
     let maxY = -Infinity;
     const parts = [];
-    let visual = groupActiveVisualKeys(group);
+    const overlays = new Set(groupOverlayKeys(group));
+    let visual = groupActiveVisualKeys(group).filter(k => !overlays.has(k));
     if (!visual.some(k => entries.has(k))) {
-      visual = groupActiveKeys(group);
+      visual = groupActiveKeys(group).filter(k => !overlays.has(k));
     }
     for (const key of visual) {
       const entry = entries.get(key);
@@ -1158,6 +1163,33 @@ export async function openLayoutEditor(deps = {}) {
         const partPreview = previewKeyFor(part.key);
         if (WINDOW_PREVIEWS.has(partPreview)) {
           const preview = document.createElement('img');
+          preview.className = `le-part-preview${part.key === 'Win_Map' ? ' le-part-preview-map' : ''}`;
+          preview.src = `/assets/layout-previews/${encodeURIComponent(partPreview)}.png`;
+          preview.alt = '';
+          preview.draggable = false;
+          partEl.appendChild(preview);
+        }
+        box.appendChild(partEl);
+      }
+      // Кнопка «свернуть» у мини-карты прижата к правому верхнему углу карты и лежит поверх неё.
+      for (const key of groupOverlayKeys(group)) {
+        const entry = entries.get(key);
+        if (!entry) continue;
+        const info = sizeOf(key) || { w: 140, h: 40, box: null };
+        const rect = info.box || { x: 0, y: 0, w: info.w, h: info.h };
+        const wPct = (rect.w / refW) * 100;
+        const hPct = (rect.h / refH) * 100;
+        const partEl = document.createElement('div');
+        partEl.className = 'le-group-part le-group-overlay';
+        partEl.dataset.part = key;
+        partEl.style.right = '0';
+        partEl.style.top = '0';
+        partEl.style.width = `${(wPct / bounds.width) * 100}%`;
+        partEl.style.height = `${(hPct / bounds.height) * 100}%`;
+        partEl.title = `${titleOf(key)} (${key}) · поверх карты, двигается вместе с блоком`;
+        const partPreview = previewKeyFor(key);
+        if (WINDOW_PREVIEWS.has(partPreview)) {
+          const preview = document.createElement('img');
           preview.className = 'le-part-preview';
           preview.src = `/assets/layout-previews/${encodeURIComponent(partPreview)}.png`;
           preview.alt = '';
@@ -1183,13 +1215,30 @@ export async function openLayoutEditor(deps = {}) {
     if (viewMode === 'overview') renderOverview();
   }
 
-  function previewFigure(key) {
+  function previewFigure(key, overlayKeys = []) {
     const title = titleOf(key);
     const pkey = previewKeyFor(key);
     if (WINDOW_PREVIEWS.has(pkey)) {
-      return `<figure class="le-ov-figure"><img src="/assets/layout-previews/${encodeURIComponent(pkey)}.png" alt="" /><figcaption>${escapeHtml(
-        title
-      )} <span>(${escapeHtml(key)})</span></figcaption></figure>`;
+      const overlays = overlayKeys.filter(k => WINDOW_PREVIEWS.has(previewKeyFor(k)));
+      if (!overlays.length) {
+        return `<figure class="le-ov-figure"><img src="/assets/layout-previews/${encodeURIComponent(pkey)}.png" alt="" /><figcaption>${escapeHtml(
+          title
+        )} <span>(${escapeHtml(key)})</span></figcaption></figure>`;
+      }
+      const baseInfo = sizeOf(key);
+      const overlayHtml = overlays
+        .map(k => {
+          const ovInfo = sizeOf(k);
+          const widthStyle = baseInfo && ovInfo ? ` style="width:${((ovInfo.w / baseInfo.w) * 100).toFixed(2)}%"` : '';
+          return `<img class="le-ov-overlay" src="/assets/layout-previews/${encodeURIComponent(
+            previewKeyFor(k)
+          )}.png" alt="" title="${escapeHtml(titleOf(k))}"${widthStyle} />`;
+        })
+        .join('');
+      const keysLabel = [key, ...overlays].map(escapeHtml).join(' · ');
+      return `<figure class="le-ov-figure le-ov-figure-overlay"><div class="le-ov-shot"><img src="/assets/layout-previews/${encodeURIComponent(
+        pkey
+      )}.png" alt="" />${overlayHtml}</div><figcaption>${escapeHtml(title)} <span>(${keysLabel})</span></figcaption></figure>`;
     }
     return `<div class="le-ov-placeholder">${escapeHtml(title)}<small>${escapeHtml(key)} · превью нет</small></div>`;
   }
@@ -1207,17 +1256,19 @@ export async function openLayoutEditor(deps = {}) {
         const orient = group.orientations ? groupOrientation(group, orientOf(group)) : null;
         const scoreVariant = groupVariant(group);
         const shape = group.id === 'group:minimap' ? MAP_SHAPES[mapShape] : null;
+        const overlays = groupOverlayKeys(group);
         const keys = groupActiveVisualKeys(group);
-        const previewKeys = group.variants
-          ? [...new Set(Object.values(group.variants).flatMap(v => v.visualKeys || v.keys))]
-          : keys;
+        const previewKeys = (
+          group.variants ? [...new Set(Object.values(group.variants).flatMap(v => v.visualKeys || v.keys))] : keys
+        ).filter(k => !overlays.includes(k));
         const withPreview = previewKeys.filter(k => WINDOW_PREVIEWS.has(previewKeyFor(k)));
         const shown = withPreview.length ? withPreview : previewKeys.slice(0, 4);
         const extra = previewKeys.length - shown.length;
         const bounds = groupBounds(group);
         const coord = bounds ? `x=${bounds.minX.toFixed(2)}% y=${bounds.minY.toFixed(2)}%` : '';
         const variant = orient ? orient.label : scoreVariant ? scoreVariant.label : shape ? shape.label : '';
-        const meta = `${group.id} · ${keys.length} окон${variant ? ` · ${variant}` : ''}${coord ? ` · ${coord}` : ''}`;
+        const countLabel = overlays.length ? `${previewKeys.length} окно + кнопка «свернуть»` : `${keys.length} окон`;
+        const meta = `${group.id} · ${countLabel}${variant ? ` · ${variant}` : ''}${coord ? ` · ${coord}` : ''}`;
         const controls =
           group.id === 'group:minimap'
             ? `<div class="le-ov-controls">${mapShapeControls()}</div>`
@@ -1228,7 +1279,7 @@ export async function openLayoutEditor(deps = {}) {
           <div class="le-ov-head">${escapeHtml(group.label)}</div>
           <div class="le-ov-meta">${escapeHtml(meta)}</div>
           ${controls}
-          <div class="le-ov-body">${shown.map(previewFigure).join('')}${
+          <div class="le-ov-body">${shown.map((key, i) => previewFigure(key, i === 0 ? overlays : [])).join('')}${
             extra > 0 ? `<div class="le-ov-placeholder">+ ещё ${extra} окон в блоке</div>` : ''
           }</div>
         </article>`);
@@ -1732,7 +1783,7 @@ export async function openLayoutEditor(deps = {}) {
       if (!loaded) listInfo.textContent = 'Файл не загружен.';
       else if (listTab === 'core') {
         listInfo.textContent =
-          'Основные окна и составные блоки (группа, инвентарь, панели умений, питомец, уведомления «!», мини-карта в правом верхнем углу, нижняя панель, настройки, цель, задания, окно смерти, амулет, джинн). У блоков с гор./верт. вариантом переключайте ориентацию кнопками «Гор.» / «Верт.», у мини-карты — форму «Квадратная / Круглая». Размеры окон не меняются; у чата 3 состояния: маленький / средний / большой.';
+          'Основные окна и составные блоки (группа, инвентарь, панели умений, питомец, уведомления «!», мини-карта в правом верхнем углу — одна иконка, кнопка «свернуть» поверх её правого верхнего угла, нижняя панель, настройки, цель, задания, окно смерти, амулет, джинн). У блоков с гор./верт. вариантом переключайте ориентацию кнопками «Гор.» / «Верт.», у мини-карты — форму «Квадратная / Круглая». Размеры окон не меняются; у чата 3 состояния: маленький / средний / большой.';
       } else if (listTab === 'all') {
         listInfo.textContent = `Окон в каталоге интерфейса: ${catalogNames().length}. Показано ${shown.length} из ${total}. Окна с пометкой «нет в .ini» можно добавить — ключи допишутся при сохранении.`;
       } else {
@@ -1751,14 +1802,17 @@ export async function openLayoutEditor(deps = {}) {
         const group = UI_GROUPS.find(g => g.id === n);
         if (group) {
           const checked = visible.has(group.id);
+          const overlaySet = groupOverlayKeys(group);
           const nKeys = group.keys.filter(
             k => Object.prototype.hasOwnProperty.call(sizes, k) || originals.has(k) || entries.has(k)
           ).length;
+          const overlayCount = overlaySet.filter(k => group.keys.includes(k)).length;
+          const countBadge = overlayCount ? `${Math.max(0, nKeys - overlayCount)} окно + «свернуть»` : `${nKeys} окон`;
           return `<div class="le-row le-row-group${checked ? ' on' : ''}" data-name="${escapeHtml(group.id)}">
             <label class="le-row-label-wrap">
               <input type="checkbox" data-le-toggle="${escapeHtml(group.id)}" ${checked ? 'checked' : ''} />
               <span class="le-row-main">
-                <span class="le-row-name">${escapeHtml(group.label)}<span class="le-row-badge">${nKeys} окон</span>${
+                <span class="le-row-name">${escapeHtml(group.label)}<span class="le-row-badge">${escapeHtml(countBadge)}</span>${
                   group.orientations ? '<span class="le-row-badge">гор./верт.</span>' : ''
                 }</span>
                 <span class="le-row-key">${escapeHtml(group.id)} · двигается одним блоком</span>

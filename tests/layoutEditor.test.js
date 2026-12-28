@@ -512,13 +512,22 @@ describe('Layout editor: открытие и сохранение', () => {
     const handle = await m.openLayoutEditor({ invoke, confirm: vi.fn().mockResolvedValue(true) });
     const groupBox = () => document.querySelector('#le-stage .le-group-box[data-group="group:minimap"]');
     expect(groupBox()).not.toBeNull();
-    expect(groupBox().querySelector('.le-group-part[data-part="Win_Map"]')).not.toBeNull();
-    expect(groupBox().querySelector('.le-group-part[data-part="Win_HideMap"]')).not.toBeNull();
-    expect(groupBox().querySelector('.le-group-part[data-part="Win_Map"] img')?.getAttribute('src')).toContain(
-      'Win_Map_square.png'
-    );
+    const mapPart = groupBox().querySelector('.le-group-part[data-part="Win_Map"]');
+    const hidePart = groupBox().querySelector('.le-group-part[data-part="Win_HideMap"]');
+    expect(mapPart).not.toBeNull();
+    expect(hidePart).not.toBeNull();
+    expect(hidePart.classList.contains('le-group-overlay')).toBe(true);
+    // Границы блока считаются только по карте: «свернуть» лежит поверх правого верхнего угла.
+    expect(parseFloat(groupBox().style.left) + parseFloat(groupBox().style.width)).toBeCloseTo(100, 5);
+    expect(parseFloat(hidePart.style.right)).toBe(0);
+    expect(parseFloat(hidePart.style.top)).toBe(0);
+    expect(mapPart.querySelector('img')?.getAttribute('src')).toContain('Win_Map_square.png');
+    expect(mapPart.querySelector('img')?.classList.contains('le-part-preview-map')).toBe(true);
     expect(document.querySelector('#le-stage [data-name="Win_Map"]')).toBeNull();
     expect(document.querySelector('#le-stage [data-name="Win_HideMap"]')).toBeNull();
+    expect(document.querySelector('#le-list [data-name="group:minimap"] .le-row-badge')?.textContent).toBe(
+      '1 окно + «свернуть»'
+    );
 
     const roundBtn = document.querySelector('#le-list [data-le-map-shape="round"]');
     expect(roundBtn).not.toBeNull();
@@ -528,6 +537,18 @@ describe('Layout editor: открытие и сохранение', () => {
       'Win_Map_round.png'
     );
     expect(document.querySelector('#le-list [data-le-map-shape="round"]').classList.contains('active')).toBe(true);
+
+    // В обзоре мини-карта — одна карточка-иконка, «свернуть» поверх её правого верхнего угла.
+    document.querySelector('#le-view-toggle').click();
+    const mapCard = document.querySelector('#le-overview .le-ov-card[data-name="group:minimap"]');
+    expect(mapCard).not.toBeNull();
+    expect(mapCard.querySelectorAll('.le-ov-figure')).toHaveLength(1);
+    expect(mapCard.querySelector('.le-ov-figure img')?.getAttribute('src')).toContain('Win_Map_round.png');
+    const overlay = mapCard.querySelector('.le-ov-overlay');
+    expect(overlay?.getAttribute('src')).toContain('Win_HideMap.png');
+    expect(parseFloat(overlay?.style.width || '')).toBeGreaterThan(0);
+    expect(mapCard.querySelector('.le-ov-meta')?.textContent).toContain('1 окно + кнопка «свернуть»');
+    document.querySelector('#le-view-toggle').click();
 
     // «Отметить все» / «Снять все» работают по текущему списку.
     const checkAll = document.querySelector('#le-check-all');
