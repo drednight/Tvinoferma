@@ -261,9 +261,8 @@ export const UI_GROUPS = [
   },
   {
     id: 'group:inventory',
-    label: 'Инвентарь / экипировка',
-    keys: ['Win_InventoryF', 'Win_InventoryM', 'Win_Inventory'],
-    linkedKeys: ['Win_Bag']
+    label: 'Инвентарь / экипировка (сумка)',
+    keys: ['Win_InventoryF', 'Win_InventoryM', 'Win_Inventory', 'Win_Bag']
   },
   {
     id: 'group:quickbar9',
@@ -437,7 +436,6 @@ export function groupVisualKeys(group, orientation = 'H') {
 export const DEFAULT_VISIBLE = [
   'group:team',
   'group:inventory',
-  'Win_Bag',
   'Win_ArrangeTeam',
   'Tmpl_Msgbox',
   'Win_Chat',

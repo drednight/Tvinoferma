@@ -62,6 +62,8 @@ describe('Layout editor: чистые функции', () => {
     expect(m.groupOf('Win_QuickbarPetV')?.id).toBe('group:pet');
     expect(m.groupOf('Win_InventoryF')?.id).toBe('group:inventory');
     expect(m.groupOf('Win_InventoryM')?.id).toBe('group:inventory');
+    expect(m.groupOf('Win_Bag')?.id).toBe('group:inventory');
+    expect(m.groupOf('Win_Inventory')?.keys).toContain('Win_Bag');
     expect(m.groupOf('Win_PrgsHP')).toBeNull();
     expect(m.groupOf('Win_PrgsMP')).toBeNull();
     expect(m.groupOf('Win_ELF')?.id).toBe('group:genie');
@@ -115,6 +117,7 @@ describe('Layout editor: чистые функции', () => {
 
     expect(m.DEFAULT_VISIBLE).toContain('group:team');
     expect(m.DEFAULT_VISIBLE).toContain('group:inventory');
+    expect(m.DEFAULT_VISIBLE).not.toContain('Win_Bag');
     expect(m.DEFAULT_VISIBLE).toContain('group:pet');
     expect(m.DEFAULT_VISIBLE).toContain('group:mainbar');
     expect(m.DEFAULT_VISIBLE).toContain('group:settings');
@@ -136,7 +139,7 @@ describe('Layout editor: чистые функции', () => {
     expect(m.DEFAULT_VISIBLE).not.toContain('Win_CWindowMain');
     expect(m.DEFAULT_VISIBLE).not.toContain('Win_Skill');
     expect(m.DEFAULT_VISIBLE).not.toContain('Win_FindTeam');
-    expect(m.DEFAULT_VISIBLE).toContain('Win_Bag');
+    expect(m.DEFAULT_VISIBLE).not.toContain('Win_Bag');
     expect(m.DEFAULT_VISIBLE).toContain('Win_ChatSmall');
     expect(m.DEFAULT_VISIBLE).toContain('Win_ChatBig');
     expect(m.DEFAULT_VISIBLE).toContain('Win_SysModeQuickBar');
