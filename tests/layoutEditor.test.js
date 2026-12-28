@@ -81,6 +81,12 @@ describe('Layout editor: чистые функции', () => {
     expect(m.groupOf('Win_QuestMinionEvent')?.id).toBe('group:questtrace');
     expect(m.groupOf('Win_Pop')?.id).toBe('group:notify');
     expect(m.groupOf('Win_Poplist')?.id).toBe('group:notify');
+    expect(m.groupOf('Win_Pop')?.keys).toEqual(['Win_Pop', 'Win_Poplist']);
+    expect(m.WINDOW_LABELS.Win_AcrossServerMatchMain).toBeUndefined();
+    expect(m.WINDOW_LABELS.Win_AcrossServerMatchQue).toBeUndefined();
+    expect(m.WINDOW_LABELS.Win_AcrossServerMatchChoose_SuLlist).toBeUndefined();
+    expect(m.groupOf('Win_AcrossServerMatchMain')).toBeNull();
+    expect(m.groupOf('Win_AcrossServerMatchQue')).toBeNull();
     expect(m.groupOf('Win_Map')?.id).toBe('group:minimap');
     expect(m.groupOf('Win_HideMap')?.id).toBe('group:minimap');
     expect(m.groupOf('Win_Map')?.keys).toEqual(['Win_Map', 'Win_HideMap']);
@@ -773,6 +779,76 @@ describe('Layout editor: открытие и сохранение', () => {
     chargeBtn.click();
     expect(localStorage.getItem('tf.layoutEditor.castStyle.v1')).toBe('charge');
     expect(groupBox().querySelector('.le-group-part[data-part="MagicProgress2"]')).not.toBeNull();
+    await handle.close();
+  });
+
+  it('уведомления «!» ставятся друг под другом: иконки сверху, список снизу', async () => {
+    const m = await import('../js/modules/launcher/layoutEditor.js');
+    localStorage.setItem('tf.layoutEditor.visible.v11', JSON.stringify(['group:notify']));
+    const calls = [];
+    const invoke = vi.fn(async (cmd, args) => {
+      calls.push([cmd, args]);
+      if (cmd === 'layout_ui_sizes') {
+        return {
+          Win_Pop: { w: 158, h: 103 },
+          Win_Poplist: { w: 210, h: 100 }
+        };
+      }
+      if (cmd === 'layout_read') {
+        return {
+          path: args.path,
+          name: '2069946672.ini',
+          // Исходно в старых раскладках список стоит слева от иконок на той же высоте.
+          entries: [
+            { name: 'Win_Pop', x: 46.914063, y: 13.142858 },
+            { name: 'Win_Poplist', x: 38.710938, y: 13.142858 }
+          ],
+          refWidth: 2560,
+          refHeight: 1400,
+          readOnly: false
+        };
+      }
+      if (cmd === 'layout_write')
+        return { path: args.path, changed: args.changes.length, backup: 'B', readOnly: false };
+      if (cmd === 'layout_apply') return { replaced: ['a.ini'], unchanged: [], failed: [], backupDir: 'D' };
+      throw new Error(`unexpected ${cmd}`);
+    });
+    const handle = await m.openLayoutEditor({ invoke, confirm: vi.fn().mockResolvedValue(true) });
+    const groupBox = () => document.querySelector('#le-stage .le-group-box[data-group="group:notify"]');
+    const popPart = groupBox().querySelector('.le-group-part[data-part="Win_Pop"]');
+    const listPart = groupBox().querySelector('.le-group-part[data-part="Win_Poplist"]');
+    expect(popPart).not.toBeNull();
+    expect(listPart).not.toBeNull();
+    // Оба окна выровнены по левому краю, список начинается под иконками.
+    expect(parseFloat(popPart.style.left)).toBeCloseTo(0, 5);
+    expect(parseFloat(listPart.style.left)).toBeCloseTo(0, 5);
+    expect(parseFloat(listPart.style.top)).toBeGreaterThan(0);
+    expect(parseFloat(listPart.style.top) + parseFloat(listPart.style.height)).toBeCloseTo(100, 5);
+    expect(parseFloat(groupBox().style.left)).toBeCloseTo(46.9141, 3);
+    expect(parseFloat(groupBox().style.top)).toBeCloseTo(13.1429, 3);
+    expect(document.querySelector('#le-foot-info').textContent).toContain('Изменено окон: 1');
+    expect(document.querySelector('#le-reset').disabled).toBe(false);
+
+    // В обзоре порядок тоже сверху вниз: иконки, затем список приглашений.
+    document.querySelector('#le-view-toggle').click();
+    const card = document.querySelector('#le-overview .le-ov-card[data-name="group:notify"]');
+    const imgs = [...card.querySelectorAll('.le-ov-figure img')].map(img => img.getAttribute('src'));
+    expect(imgs).toHaveLength(2);
+    expect(imgs[0]).toContain('Win_Pop.png');
+    expect(imgs[1]).toContain('Win_Poplist.png');
+
+    // Сохранение записывает список под иконками, не сдвигая сами иконки.
+    document.querySelector('#le-view-toggle').click();
+    document.querySelector('#le-save').click();
+    await new Promise(r => setTimeout(r, 0));
+    await new Promise(r => setTimeout(r, 0));
+    const write = calls.find(([cmd]) => cmd === 'layout_write');
+    expect(write).toBeTruthy();
+    const listChange = write[1].changes.find(c => c.name === 'Win_Poplist');
+    expect(listChange).toBeTruthy();
+    expect(listChange.x).toBeCloseTo(46.9141, 3);
+    expect(listChange.y).toBeCloseTo(20.5, 3);
+    expect(write[1].changes.some(c => c.name === 'Win_Pop')).toBe(false);
     await handle.close();
   });
 

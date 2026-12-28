@@ -33,6 +33,16 @@ const HIDDEN_ARENA_WINDOWS = new Set([
   ...Array.from({ length: 9 }, (_, i) => `Win_ArenaTeamMate${i + 1}`)
 ]);
 
+/** Убранные из редактора окна: межсерверные локации не настраиваются. */
+const HIDDEN_LAYOUT_WINDOWS = new Set([
+  ...HIDDEN_ARENA_WINDOWS,
+  'Win_AcrossServerMatchMain',
+  'Win_AcrossServerMatchQue',
+  'Win_AcrossServerMatchSuc',
+  'Win_AcrossServerMatchVoteResult',
+  'Win_AcrossServerMatchChoose_SuLlist'
+]);
+
 export const MAP_SHAPES = {
   square: { label: 'Квадратная' },
   round: { label: 'Круглая' }
@@ -192,11 +202,6 @@ export const WINDOW_LABELS = {
   Win_ArenaResult: 'Арена · итоги боя (таблица обеих команд)',
   Win_ArenaTeamMain: 'Арена · «Мой отряд» — заголовок и список из 5 игроков',
   Win_ArenaTeamMainOther: 'Арена · «Противники» — заголовок и список из 6 игроков',
-  Win_AcrossServerMatchMain: 'Межсерверная локация · «Межсерверное событие»',
-  Win_AcrossServerMatchQue: 'Межсерверная локация · очередь межсерверного матча',
-  Win_AcrossServerMatchSuc: 'Межсерверная локация · итог / успешное завершение',
-  Win_AcrossServerMatchVoteResult: 'Межсерверная локация · результат голосования',
-  Win_AcrossServerMatchChoose_SuLlist: 'Межсерверная локация · список выбора',
   Win_ELF: 'Джинн: энергия и сила',
   Win_ELFZoom: 'Джинн: кнопка масштаба',
   Win_Mark: 'Отслеживание координат',
@@ -366,8 +371,10 @@ export const UI_GROUPS = [
   },
   {
     id: 'group:notify',
-    label: 'Уведомления «!» — иконки и список приглашений',
-    keys: ['Win_Pop', 'Win_Poplist']
+    label: 'Уведомления «!» — иконки, список приглашений (друг под другом)',
+    keys: ['Win_Pop', 'Win_Poplist'],
+    // Иконки сверху, список приглашений сразу под ними слева по той же границе.
+    stack: ['Win_Pop', 'Win_Poplist']
   },
   {
     id: 'group:cast',
@@ -393,17 +400,6 @@ export const UI_GROUPS = [
       }
     },
     seedMissing: true
-  },
-  {
-    id: 'group:cross-server',
-    label: 'Межсерверные локации — окно матча, очередь и выбор',
-    keys: [
-      'Win_AcrossServerMatchMain',
-      'Win_AcrossServerMatchQue',
-      'Win_AcrossServerMatchSuc',
-      'Win_AcrossServerMatchVoteResult',
-      'Win_AcrossServerMatchChoose_SuLlist'
-    ]
   },
   {
     id: 'group:minimap',
@@ -537,7 +533,7 @@ function readStoredVisible() {
     const set = new Set(
       arr.filter(
         x =>
-          !HIDDEN_ARENA_WINDOWS.has(x) &&
+          !HIDDEN_LAYOUT_WINDOWS.has(x) &&
           x !== 'Win_CWindowMain' &&
           x !== 'Win_QuestList' &&
           !x.startsWith('Win_QuestList') &&
@@ -547,6 +543,9 @@ function readStoredVisible() {
           x !== 'Win_Enemylist'
       )
     );
+    for (const item of [...set]) {
+      if (item.startsWith('group:') && !UI_GROUPS.some(g => g.id === item)) set.delete(item);
+    }
     if (arr.includes('Win_Map') || arr.includes('Win_HideMap')) set.add('group:minimap');
     // Старые отдельные отметки участников блока превращаем в отметку самого блока.
     for (const group of UI_GROUPS) {
@@ -1014,6 +1013,42 @@ export async function openLayoutEditor(deps = {}) {
     }
   }
 
+  /** Поставить окна составного блока друг под другом (например, уведомления: иконки сверху, список снизу). */
+  function normalizeStackGroups() {
+    if (!loaded) return false;
+    const refH = loaded.refHeight || 1080;
+    let changed = false;
+    for (const group of UI_GROUPS) {
+      if (!group.stack || group.stack.length < 2) continue;
+      const keys = group.stack.filter(k => entries.has(k));
+      if (keys.length < 2) continue;
+      const first = entries.get(keys[0]);
+      if (!first) continue;
+      let cursorY = first.y;
+      for (let i = 0; i < keys.length; i++) {
+        const key = keys[i];
+        const entry = entries.get(key);
+        const info = sizeOf(key) || { w: 140, h: 40, box: null };
+        const rect = info.box || { x: 0, y: 0, w: info.w, h: info.h };
+        if (i > 0) {
+          const targetX = first.x;
+          const targetY = roundCoord(cursorY);
+          // Если окно уже стоит под предыдущим (с допуском на округление), координаты не трогаем.
+          if (Math.abs(entry.y - targetY) > 0.05) {
+            entry.y = targetY;
+            changed = true;
+          }
+          if (Math.abs(entry.x - targetX) > 0.5) {
+            entry.x = targetX;
+            changed = true;
+          }
+        }
+        cursorY += (rect.h / refH) * 100;
+      }
+    }
+    return changed;
+  }
+
   /** Геометрия составного блока по его участникам. */
   function groupBounds(group) {
     if (!loaded) return null;
@@ -1064,11 +1099,11 @@ export async function openLayoutEditor(deps = {}) {
     }
   }
 
-  const catalogNames = () => Object.keys(sizes).filter(n => !HIDDEN_ARENA_WINDOWS.has(n));
+  const catalogNames = () => Object.keys(sizes).filter(n => !HIDDEN_LAYOUT_WINDOWS.has(n));
   const serviceNames = () => {
     const names = new Set([...originals.keys(), ...entries.keys()]);
     return [...names]
-      .filter(n => !Object.prototype.hasOwnProperty.call(sizes, n) && !HIDDEN_ARENA_WINDOWS.has(n))
+      .filter(n => !Object.prototype.hasOwnProperty.call(sizes, n) && !HIDDEN_LAYOUT_WINDOWS.has(n))
       .sort((a, b) => a.localeCompare(b));
   };
 
@@ -2193,7 +2228,7 @@ export async function openLayoutEditor(deps = {}) {
       seedInventoryVariants();
       seedVisibleEntries();
       seedVisibleGroups();
-      dirty = false;
+      dirty = normalizeStackGroups();
       renderSub();
       renderStage();
       renderList();
