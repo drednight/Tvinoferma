@@ -163,15 +163,31 @@ function cellText(td) {
     .join('\n');
 }
 
+/** Текст ячейки в одну строку: <br> и границы абзацев превращаются в пробелы. */
+function lineText(el) {
+  const c = el.cloneNode(true);
+  c.querySelectorAll('br').forEach(b => b.replaceWith(' '));
+  c.querySelectorAll('p, div, li').forEach(b => b.append(' '));
+  return norm(c.textContent);
+}
+
+/** Заголовок секции в декоративном блоке («❅ Задания марафона ❅») без значков по краям. */
+function sectionHeadingText(el) {
+  return lineText(el)
+    .replace(/^[^\p{L}\p{N}]+/u, '')
+    .replace(/[^\p{L}\p{N})»]+$/u, '')
+    .trim();
+}
+
 function cellsOf(tr) {
   return [...tr.children].filter(c => c.tagName === 'TD' || c.tagName === 'TH');
 }
 function isHeaderRow(tr) {
-  const c = cellsOf(tr).map(x => norm(x.textContent).toLowerCase());
+  const c = cellsOf(tr).map(x => lineText(x).toLowerCase());
   return (
     c.length >= 3 &&
     c.some(x => x.startsWith('задача') || x.startsWith('задание')) &&
-    c.some(x => x.startsWith('награда'))
+    c.some(x => x.startsWith('награда') || x.includes('монет') || x.includes('древн'))
   );
 }
 function isTaskTable(t) {
@@ -213,14 +229,49 @@ function parseStagePeriods(root, pub) {
   return out;
 }
 
-function parseTaskRow(tr) {
+function tableHeaderInfo(table) {
+  const header = [...table.rows].find(r => r.closest('table') === table && isHeaderRow(r));
+  if (!header) return { coinsHeader: false };
+  const cells = cellsOf(header).map(c => lineText(c).toLowerCase());
+  const reward = cells[cells.length - 1] || '';
+  return { coinsHeader: /монет|древн|\bдм\b/i.test(reward) };
+}
+
+/** Декоративный заголовок секции перед таблицей в новом оформлении новостей. */
+function tableSectionHeading(table, root) {
+  let node = table.parentElement;
+  for (let depth = 0; depth < 5 && node && node !== root; depth++, node = node.parentElement) {
+    const prev = node.previousElementSibling;
+    if (!prev || prev.querySelector('table') || prev.tagName === 'P') continue;
+    const text = sectionHeadingText(prev);
+    if (!text || text.length > 140) continue;
+    if (!/марафон|задани|этап|испытан/i.test(text)) continue;
+    return text;
+  }
+  return '';
+}
+
+/** Короткие декоративные заголовки-«плашки» вроде «❅ Зимний марафон ❅» / «❅ Задания марафона ❅». */
+function decorativeHeadingElements(root) {
+  const out = new Set();
+  for (const el of root.querySelectorAll('div')) {
+    if (el.querySelector('table') || el.querySelector('div')) continue;
+    const text = sectionHeadingText(el);
+    if (!text || text.length < 2 || text.length > 80) continue;
+    if (!/марафон|задани|этап/i.test(text)) continue;
+    out.add(el);
+  }
+  return out;
+}
+
+function parseTaskRow(tr, { coinsHeader = false } = {}) {
   const cells = cellsOf(tr);
   if (cells.length < 3) return null;
-  const name = norm(cells[0].textContent);
-  const task = norm(cells[1].textContent);
+  const name = lineText(cells[0]);
+  const task = lineText(cells[1]);
   const description = cellText(cells[1]);
-  const reward = norm(cells[cells.length - 1].textContent);
-  if (!name || isHeaderRow(tr)) return null;
+  const reward = lineText(cells[cells.length - 1]);
+  if (!name || /^всего\b/i.test(name) || isHeaderRow(tr)) return null;
   const goalsAll = [...task.matchAll(/(\d+(?:\s*\/\s*\d+)*)\s*раз/gi)];
   // «… 10/15/20 раз.» — основной вариант; бывает и без слова «раз»: «… сдать задание Старейшине 10/12/15.»
   const tail = task.match(/(\d+(?:\s*\/\s*\d+)+)\s*[.!]?\s*$/);
@@ -230,8 +281,17 @@ function parseTaskRow(tr) {
       ? nums(tail[1].replace(/\s/g, ''))
       : [];
   const coinM = reward.match(/(\d+(?:\s*\/\s*\d+)*)\s*(?:древн[а-яё]*\s*)?(?:монет[а-яё]*|дм)/i);
-  const coins = coinM ? nums(coinM[1].replace(/\s/g, '')) : [];
-  const extraText = coinM ? norm(reward.replace(coinM[0], '').replace(/^[+,;и\s]+|[+,;\s]+$/g, '')) : reward;
+  let coins = coinM ? nums(coinM[1].replace(/\s/g, '')) : [];
+  let extraText = coinM ? norm(reward.replace(coinM[0], '').replace(/^[+,;и\s]+|[+,;\s]+$/g, '')) : reward;
+  // Новый формат: в колонке «Древние монеты» стоит только число («◆ 40»).
+  if (!coinM && coinsHeader) {
+    const cleaned = norm(reward.replace(/[◆●•·]/g, ' '));
+    const numbers = cleaned.match(/\d+(?:\s*\/\s*\d+)*/g) || [];
+    if (numbers.length) {
+      coins = nums(numbers.join('/').replace(/\s/g, ''));
+      extraText = norm(cleaned.replace(/\d+(?:\s*\/\s*\d+)*/g, ' '));
+    }
+  }
   const thresholds = goals.length ? goals : [1];
   const rewards = thresholds
     .map((g, i) => ({
@@ -256,6 +316,25 @@ function parseTaskRow(tr) {
  * @param {object} meta  { title, publishedAt: 'дд.мм.гггг', newsUrl }
  * @returns {{ name, sourceUrl, newsUrl, stages, quests, debug }}
  */
+function stageHeadingName(h) {
+  const m = String(h || '').match(/^Задания марафона(?:\s+на\s+(.+))?$/i);
+  if (!m) return '';
+  return m[1] ? `Марафон на ${m[1]}` : 'Основной марафон';
+}
+
+function stageHeadingKey(h) {
+  const m = String(h || '').match(/^Задания марафона(?:\s+на\s+(.+))?$/i);
+  if (!m) return '';
+  if (!m[1]) return 'основной';
+  if (/нереид/i.test(m[1])) return 'нереида';
+  const quoted = m[1].match(/«([^»]+)»/);
+  return (
+    norm((quoted ? quoted[1] : m[1]).replace(/[^\p{L}\p{N}\s-]+/gu, ''))
+      .toLowerCase()
+      .replace(/\s+/g, '-') || ''
+  );
+}
+
 export function parseNewsHtml(html, meta = {}) {
   const doc = new DOMParser().parseFromString(`<div id="tf-news-root">${html}</div>`, 'text/html');
   const root = doc.getElementById('tf-news-root');
@@ -269,7 +348,9 @@ export function parseNewsHtml(html, meta = {}) {
   debug.push(
     sourceUrl
       ? `Страница отметок: ${sourceUrl}`
-      : 'Ссылка на страницу отметок в новости не найдена — укажите её вручную'
+      : checkLinks.length > 1
+        ? `Страниц отметок несколько: ${checkLinks.join(', ')} — выберите нужную вручную`
+        : 'Ссылка на страницу отметок в новости не найдена — укажите её вручную'
   );
 
   // Обход в порядке документа: заголовки, абзацы, таблицы заданий
@@ -282,7 +363,10 @@ export function parseNewsHtml(html, meta = {}) {
     const previous = sections.at(-1);
     if (previous && previous.heading === ctx.heading && !previous.bonus) previous.bonus = bonus;
   };
-  const els = root.querySelectorAll('h2, h3, h4, .click_spoiler, p, li, table');
+  const headingEls = decorativeHeadingElements(root);
+  const els = [...root.querySelectorAll('h2, h3, h4, .click_spoiler, p, li, table, div')].filter(
+    el => el.tagName !== 'DIV' || headingEls.has(el)
+  );
   for (const el of els) {
     if (el.closest('table') && el.tagName !== 'TABLE' && el.closest('table') !== el) {
       // текст внутри таблиц: таблицы заданий обрабатываются целиком, но бонус бывает в обычных таблицах-раскладках
@@ -296,8 +380,8 @@ export function parseNewsHtml(html, meta = {}) {
       }
       continue;
     }
-    if (/^H[2-4]$/.test(el.tagName) || el.classList.contains('click_spoiler')) {
-      const h = norm(el.textContent);
+    if (/^H[2-4]$/.test(el.tagName) || el.classList.contains('click_spoiler') || headingEls.has(el)) {
+      const h = headingEls.has(el) ? sectionHeadingText(el) : norm(el.textContent);
       if (h && h !== ctx.heading) ctx = { heading: h, range: null, bonus: null };
       continue;
     }
@@ -310,12 +394,14 @@ export function parseNewsHtml(html, meta = {}) {
       continue;
     }
     if (el.tagName === 'TABLE' && isTaskTable(el) && ![...el.querySelectorAll('table')].some(isTaskTable)) {
+      const heading = tableSectionHeading(el, root) || ctx.heading;
+      const { coinsHeader } = tableHeaderInfo(el);
       const quests = [...el.rows]
         .filter(r => r.closest('table') === el)
-        .map(parseTaskRow)
+        .map(tr => parseTaskRow(tr, { coinsHeader }))
         .filter(Boolean);
       if (!quests.length) continue;
-      sections.push({ heading: ctx.heading, range: ctx.range || introRange, bonus: ctx.bonus, quests });
+      sections.push({ heading, range: ctx.range || introRange, bonus: ctx.bonus, quests });
     }
   }
   debug.push(`Таблиц заданий: ${sections.length}`);
@@ -335,10 +421,16 @@ export function parseNewsHtml(html, meta = {}) {
       const period = periodStages[i];
       const range = s.range || period || null;
       const monthOfEnd = range ? MONTH_NOM[Number(range.endDate.slice(5, 7)) - 1] : null;
-      const key = monthInHead || (sections.length > 1 ? monthOfEnd || `этап ${i + 1}` : 'весь марафон');
+      const headingKey = stageHeadingKey(h);
+      const headingName = stageHeadingName(h);
+      const keyBase =
+        monthInHead || headingKey || (sections.length > 1 ? monthOfEnd || `этап ${i + 1}` : 'весь марафон');
+      let key = keyBase;
+      let suffix = 2;
+      while (stages.some(st => st.key === key)) key = `${keyBase}-${suffix++}`;
       const name =
         sections.length > 1
-          ? cap(h.includes(':') ? h.split(':').pop().trim() : monthInHead || h || `Этап ${i + 1}`)
+          ? cap(h.includes(':') ? h.split(':').pop().trim() : monthInHead || headingName || h || `Этап ${i + 1}`)
           : title;
       if (!range) debug.push(`Сроки для «${name}» не найдены — укажите даты вручную`);
       stages.push({
