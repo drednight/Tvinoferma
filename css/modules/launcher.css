@@ -539,3 +539,57 @@
   text-align: center;
   padding: 8px;
 }
+
+/* Выбор папки Layout: карточка с текущим путём, современным проводником и автопоиском. */
+.layout-folder-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+.layout-folder-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.layout-folder-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 280px;
+}
+.layout-folder-name {
+  font-size: 0.72rem;
+  color: var(--text-dim);
+}
+.layout-folder-path {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 0.78rem;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.layout-folder-pick.is-empty .layout-folder-path {
+  color: var(--text-dim);
+  font-family: inherit;
+}
+.layout-folder-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.layout-folder-manual summary {
+  cursor: pointer;
+  color: var(--text-dim);
+  font-size: 0.75rem;
+  user-select: none;
+}
+.layout-folder-manual input {
+  margin-top: 6px;
+  width: 100%;
+}

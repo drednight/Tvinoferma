@@ -66,6 +66,8 @@ describe('Layout: разметка и команды', () => {
       'layout-systemsettings',
       'layout-template',
       'layout-dir-btn',
+      'layout-autodetect-btn',
+      'layout-dir-view',
       'layout-systemsettings-btn',
       'layout-systemsettings-open-btn',
       'layout-template-btn',
@@ -89,6 +91,8 @@ describe('Layout: разметка и команды', () => {
       'layout_pick_folder',
       'layout_pick_file',
       'layout_pick_systemsettings',
+      'layout_probe_dir',
+      'layout_detect_paths',
       'layout_scan',
       'layout_apply',
       'layout_create_missing',
@@ -276,5 +280,77 @@ describe('Layout: кнопка «Применить»', () => {
     expect(calls).toContain('layout_apply');
     expect(document.getElementById('layout-result').textContent).toContain('заменено: 1');
     expect(confirm.mock.calls[0][0].text).toContain('systemsettings.ini');
+  });
+});
+
+describe('Layout: выбор папки через проводник и автопоиск', () => {
+  const tick = () => new Promise(r => setTimeout(r, 0));
+  function mount() {
+    document.body.innerHTML = `<div id="toast-root"></div>
+      <div id="layout-folder-pick"><code id="layout-dir-view"></code></div>
+      <input id="layout-dir" /><input id="layout-template" /><input id="layout-systemsettings" />
+      <p id="layout-summary"></p><p id="layout-result"></p>
+      <button id="layout-dir-btn"></button><button id="layout-autodetect-btn"></button>
+      <button id="layout-template-btn"></button>`;
+    state.settings.launcher.layoutDir = '';
+    state.settings.launcher.layoutTemplate = '';
+    state.settings.launcher.layoutSystemSettings = '';
+  }
+
+  it('автопоиск подставляет папку Layout, systemsettings и файл-образец', async () => {
+    mount();
+    const calls = [];
+    const invoke = async (cmd, args) => {
+      calls.push([cmd, args]);
+      if (cmd === 'layout_detect_paths')
+        return { layoutDir: 'Y:\\PW\\Perfect World\\element\\userdata\\Layout', systemSettings: '', source: 'process' };
+      if (cmd === 'layout_probe_dir')
+        return {
+          iniCount: 2,
+          systemSettings: 'Y:\\PW\\Perfect World\\element\\userdata\\systemsettings.ini',
+          template: 'Y:\\PW\\Perfect World\\element\\userdata\\Layout\\2069946672.ini'
+        };
+      if (cmd === 'layout_scan') return { targets: [], templateInDir: true };
+      return null;
+    };
+    bindLayoutPanel({ invoke, confirm: vi.fn().mockResolvedValue(true) });
+    await tick();
+    document.getElementById('layout-autodetect-btn').click();
+    await tick();
+    await tick();
+    await tick();
+    expect(calls.some(([cmd]) => cmd === 'layout_detect_paths')).toBe(true);
+    expect(state.settings.launcher.layoutDir).toBe('Y:\\PW\\Perfect World\\element\\userdata\\Layout');
+    expect(state.settings.launcher.layoutSystemSettings).toBe(
+      'Y:\\PW\\Perfect World\\element\\userdata\\systemsettings.ini'
+    );
+    expect(state.settings.launcher.layoutTemplate).toBe(
+      'Y:\\PW\\Perfect World\\element\\userdata\\Layout\\2069946672.ini'
+    );
+    expect(document.getElementById('layout-dir-view').textContent).toContain('Layout');
+  });
+
+  it('проводник получает начальную папку и применяет выбор', async () => {
+    mount();
+    state.settings.launcher.layoutDir = 'D:\\PW\\Layout';
+    let pickArgs = null;
+    const invoke = async (cmd, args) => {
+      if (cmd === 'layout_pick_folder') {
+        pickArgs = args;
+        return 'D:\\PW2\\Layout';
+      }
+      if (cmd === 'layout_probe_dir') return { iniCount: 1, systemSettings: null, template: null };
+      if (cmd === 'layout_scan') return { targets: [], templateInDir: false };
+      return null;
+    };
+    bindLayoutPanel({ invoke, confirm: vi.fn().mockResolvedValue(true) });
+    await tick();
+    document.getElementById('layout-dir-btn').click();
+    await tick();
+    await tick();
+    await tick();
+    expect(pickArgs?.initial).toBe('D:\\PW\\Layout');
+    expect(state.settings.launcher.layoutDir).toBe('D:\\PW2\\Layout');
+    expect(document.getElementById('layout-dir').value).toBe('D:\\PW2\\Layout');
   });
 });

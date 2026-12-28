@@ -3,6 +3,7 @@
 
 use crate::layout_editor::{self, LayoutChange, LayoutRead, LayoutWriteReport};
 use crate::layout_sync::{self, ApplyReport, ScanReport};
+use serde::Serialize;
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
 
@@ -22,20 +23,6 @@ fn systemsettings_presets_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let documents = app.path().document_dir().map_err(|e| e.to_string())?;
     Ok(documents.join("Твиноферма").join("systemsettings"))
 }
-
-#[cfg(windows)]
-const PICK_FOLDER_SCRIPT: &str = r#"
-Add-Type -AssemblyName System.Windows.Forms
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-$owner = New-Object System.Windows.Forms.Form
-$owner.TopMost = $true
-$dlg = New-Object System.Windows.Forms.FolderBrowserDialog
-$dlg.Description = 'Укажите папку Layout'
-$dlg.ShowNewFolderButton = $false
-if ($env:TF_INITIAL -and (Test-Path -LiteralPath $env:TF_INITIAL -PathType Container)) { $dlg.SelectedPath = $env:TF_INITIAL }
-if ($dlg.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($dlg.SelectedPath) }
-$owner.Dispose()
-"#;
 
 #[cfg(windows)]
 const PICK_FILE_SCRIPT: &str = r#"
@@ -90,17 +77,208 @@ async fn run_picker(
     Ok((!path.is_empty()).then(|| path.to_string()))
 }
 
+/// Современный проводник Windows для выбора папки (Explorer-диалог с деревом слева,
+/// адресной строкой и быстрым переходом). Старый FolderBrowserDialog из WinForms убран.
+#[cfg(windows)]
+fn pick_folder_dialog(initial: Option<&str>) -> Result<Option<String>, String> {
+    use windows::core::{HSTRING, PCWSTR};
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER,
+        COINIT_APARTMENTTHREADED,
+    };
+    use windows::Win32::UI::Shell::{
+        FileOpenDialog, IFileOpenDialog, IShellItem, SHCreateItemFromParsingName,
+        FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
+    };
+
+    struct Com(bool);
+    impl Drop for Com {
+        fn drop(&mut self) {
+            if self.0 {
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
+    let com = Com(unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok() });
+    unsafe {
+        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)
+            .map_err(|e| format!("Не удалось открыть диалог выбора папки: {e}"))?;
+        let options = dialog
+            .GetOptions()
+            .map_err(|e| format!("Не удалось прочитать настройки диалога: {e}"))?;
+        dialog
+            .SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST)
+            .map_err(|e| format!("Не удалось настроить диалог выбора папки: {e}"))?;
+        let title = HSTRING::from("Выберите папку Layout игры");
+        let _ = dialog.SetTitle(&title);
+        let ok_label = HSTRING::from("Выбрать папку");
+        let _ = dialog.SetOkButtonLabel(&ok_label);
+        if let Some(initial) = initial.map(str::trim).filter(|s| !s.is_empty()) {
+            let folder = HSTRING::from(initial);
+            let item: windows::core::Result<IShellItem> =
+                SHCreateItemFromParsingName(PCWSTR(folder.as_ptr()), None);
+            if let Ok(item) = item {
+                let _ = dialog.SetFolder(&item);
+            }
+        }
+        if let Err(error) = dialog.Show(None) {
+            // Отмена пользователем — не ошибка.
+            return if error.code().0 as u32 == 0x8007_04C7 {
+                Ok(None)
+            } else {
+                Err(format!("Диалог выбора папки завершился ошибкой: {error}"))
+            };
+        }
+        let item = dialog
+            .GetResult()
+            .map_err(|e| format!("Не удалось получить выбранную папку: {e}"))?;
+        let path = item
+            .GetDisplayName(SIGDN_FILESYSPATH)
+            .map_err(|e| format!("Не удалось получить путь выбранной папки: {e}"))?;
+        let value = path
+            .to_string()
+            .map_err(|e| format!("Не удалось прочитать путь выбранной папки: {e}"))?;
+        CoTaskMemFree(Some(path.0 as *const core::ffi::c_void));
+        drop(com);
+        Ok(Some(value))
+    }
+}
+
 /// Проводник: выбор папки Layout. `None` — окно закрыли без выбора.
 #[tauri::command]
 pub async fn layout_pick_folder(initial: Option<String>) -> Result<Option<String>, String> {
     #[cfg(windows)]
     {
-        run_picker(PICK_FOLDER_SCRIPT, initial).await
+        tauri::async_runtime::spawn_blocking(move || pick_folder_dialog(initial.as_deref()))
+            .await
+            .map_err(|e| e.to_string())?
     }
     #[cfg(not(windows))]
     {
         let _ = initial;
         Err("Выбор папки доступен только в Windows".to_string())
+    }
+}
+
+/// Что нашлось в выбранной папке Layout: число .ini, соседний systemsettings.ini и образец.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LayoutProbe {
+    pub ini_count: usize,
+    pub system_settings: Option<String>,
+    pub template: Option<String>,
+}
+
+fn probe_layout_dir_in(dir: &Path) -> Result<LayoutProbe, String> {
+    if !dir.is_dir() {
+        return Err(format!("Папка не найдена: {}", dir.display()));
+    }
+    let mut templates: Vec<(std::time::SystemTime, String)> = Vec::new();
+    let mut ini_count = 0usize;
+    for entry in std::fs::read_dir(dir)
+        .map_err(|e| format!("Не удалось прочитать папку: {e}"))?
+        .flatten()
+    {
+        let path = entry.path();
+        if !path.is_file()
+            || !path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("ini"))
+        {
+            continue;
+        }
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if name.eq_ignore_ascii_case("systemsettings.ini") {
+            continue;
+        }
+        ini_count += 1;
+        let modified = std::fs::metadata(&path)
+            .and_then(|m| m.modified())
+            .unwrap_or(std::time::UNIX_EPOCH);
+        templates.push((modified, path.display().to_string()));
+    }
+    templates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let system_settings = dir
+        .parent()
+        .map(|parent| parent.join("systemsettings.ini"))
+        .filter(|path| path.is_file())
+        .map(|path| path.display().to_string());
+    Ok(LayoutProbe {
+        ini_count,
+        system_settings,
+        template: templates.into_iter().next().map(|(_, path)| path),
+    })
+}
+
+/// Проверить выбранную папку Layout и подсказать соседний systemsettings.ini и файл-образец.
+#[tauri::command]
+pub async fn layout_probe_dir(dir: String) -> Result<LayoutProbe, String> {
+    tauri::async_runtime::spawn_blocking(move || probe_layout_dir_in(Path::new(dir.trim())))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Найденные пути Layout по запущенному клиенту игры.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetectedLayoutPaths {
+    pub layout_dir: Option<String>,
+    pub system_settings: Option<String>,
+    pub source: String,
+}
+
+/// Найти папку Layout и systemsettings.ini по запущенному процессу elementclient.
+#[tauri::command]
+pub async fn layout_detect_paths() -> DetectedLayoutPaths {
+    #[cfg(windows)]
+    {
+        if let Ok(pids) = crate::launcher::running_client_pids() {
+            for pid in pids {
+                let Some(exe) = crate::launcher::process_image_path(pid) else {
+                    continue;
+                };
+                let mut current = PathBuf::from(exe).parent().map(Path::to_path_buf);
+                while let Some(dir) = current {
+                    let is_element = dir
+                        .file_name()
+                        .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("element"));
+                    let userdata = if is_element {
+                        Some(dir.join("userdata"))
+                    } else if dir
+                        .file_name()
+                        .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("userdata"))
+                    {
+                        Some(dir.clone())
+                    } else {
+                        None
+                    };
+                    if let Some(userdata) = userdata {
+                        let layout_dir = userdata.join("Layout");
+                        let system_settings = userdata.join("systemsettings.ini");
+                        let system_settings = system_settings
+                            .is_file()
+                            .then(|| system_settings.display().to_string());
+                        if layout_dir.is_dir() {
+                            return DetectedLayoutPaths {
+                                layout_dir: Some(layout_dir.display().to_string()),
+                                system_settings,
+                                source: "process".to_string(),
+                            };
+                        }
+                    }
+                    current = dir.parent().map(Path::to_path_buf);
+                }
+            }
+        }
+    }
+    DetectedLayoutPaths {
+        layout_dir: None,
+        system_settings: None,
+        source: String::new(),
     }
 }
 
@@ -224,12 +402,7 @@ pub async fn layout_write(
 ) -> Result<LayoutWriteReport, String> {
     let backups = layout_backup_dir(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
-        layout_editor::write(
-            Path::new(path.trim()),
-            &changes,
-            protect,
-            Some(&backups),
-        )
+        layout_editor::write(Path::new(path.trim()), &changes, protect, Some(&backups))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -327,7 +500,9 @@ mod tests {
         let dir = backup_dir_in(Path::new("C:/Users/Dred/Documents"));
         assert_eq!(
             dir,
-            PathBuf::from("C:/Users/Dred/Documents").join("Твиноферма").join("layout_backups")
+            PathBuf::from("C:/Users/Dred/Documents")
+                .join("Твиноферма")
+                .join("layout_backups")
         );
     }
 }

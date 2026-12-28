@@ -417,6 +417,8 @@ pub fn run() {
             commands::layout::layout_pick_folder,
             commands::layout::layout_pick_file,
             commands::layout::layout_pick_systemsettings,
+            commands::layout::layout_probe_dir,
+            commands::layout::layout_detect_paths,
             commands::layout::layout_scan,
             commands::layout::layout_apply,
             commands::layout::layout_create_missing,

@@ -197,22 +197,95 @@ export function bindLayoutPanel(deps = {}) {
     }
   }
 
+  const syncDirView = () => {
+    const view = $('layout-dir-view');
+    if (view) view.textContent = dirInput.value.trim() || 'Папка Layout не выбрана';
+    const box = $('layout-folder-pick');
+    if (box) box.classList.toggle('is-empty', !dirInput.value.trim());
+  };
+  const dirnameOf = value => {
+    const text = String(value || '').trim();
+    const at = Math.max(text.lastIndexOf('\\'), text.lastIndexOf('/'));
+    return at > 0 ? text.slice(0, at) : '';
+  };
+  const applyProbe = async (dir, previousDir = '') => {
+    let probe;
+    try {
+      probe = await invoke('layout_probe_dir', { dir });
+    } catch {
+      probe = null;
+    }
+    if (!probe) return null;
+    const launcher = state.settings.launcher;
+    if (probe.systemSettings) {
+      launcher.layoutSystemSettings = probe.systemSettings;
+      if (sysInput) sysInput.value = probe.systemSettings;
+    }
+    const oldTemplate = String(launcher.layoutTemplate || '').trim();
+    const templateInsideOld = previousDir && oldTemplate.toLowerCase().startsWith(previousDir.toLowerCase());
+    if (probe.template && (!oldTemplate || templateInsideOld)) {
+      launcher.layoutTemplate = probe.template;
+      tplInput.value = probe.template;
+    }
+    return probe;
+  };
+  const applyDir = async (path, { detect = false } = {}) => {
+    const launcher = state.settings.launcher;
+    const previousDir = String(launcher.layoutDir || '').trim();
+    launcher.layoutDir = path;
+    dirInput.value = path;
+    syncDirView();
+    await applyProbe(path, previousDir);
+    await persist();
+    await refresh();
+    if (detect) toast(`Папка Layout найдена: ${path}`, 'success');
+  };
+
   // Изменение списка персонажей (создание, правка ID, импорт) сохраняется через persist →
   // сразу создаём новые <ID>.ini, не дожидаясь перезапуска или ручной кнопки.
   bindPersistedSync(() => {
     ensureCharacterLayouts();
   });
 
-  $('layout-dir-btn')?.addEventListener('click', () =>
-    pick('layout_pick_folder', 'layoutDir', dirInput, layoutPaths().dir)
-  );
+  syncDirView();
+  dirInput.addEventListener('input', syncDirView);
+  $('layout-dir-btn')?.addEventListener('click', async () => {
+    const { dir, template, systemSettings } = layoutPaths();
+    const initial = dir || dirnameOf(systemSettings) || dirnameOf(template);
+    try {
+      const path = await invoke('layout_pick_folder', { initial: initial || null });
+      if (path) await applyDir(path);
+    } catch (e) {
+      toast(errText(e), 'error');
+    }
+  });
+  $('layout-autodetect-btn')?.addEventListener('click', async () => {
+    try {
+      const found = await invoke('layout_detect_paths');
+      if (!found?.layoutDir) {
+        toast('Запущенная игра не найдена. Запустите клиент игры или выберите папку Layout вручную.', 'warning', 5000);
+        return;
+      }
+      await applyDir(found.layoutDir, { detect: true });
+    } catch (e) {
+      toast(errText(e), 'error');
+    }
+  });
   $('layout-template-btn')?.addEventListener('click', () =>
     pick('layout_pick_file', 'layoutTemplate', tplInput, layoutPaths().dir)
   );
   $('layout-systemsettings-btn')?.addEventListener('click', () => {
     if (sysInput) pick('layout_pick_systemsettings', 'layoutSystemSettings', sysInput, layoutPaths().dir);
   });
-  dirInput.addEventListener('change', () => refresh());
+  dirInput.addEventListener('change', async () => {
+    syncDirView();
+    const dir = dirInput.value.trim();
+    if (dir) {
+      await applyProbe(dir, '');
+      await persist();
+      await refresh();
+    }
+  });
   tplInput.addEventListener('change', () => refresh());
   sysInput?.addEventListener('change', () => refresh());
 
