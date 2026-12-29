@@ -46,15 +46,21 @@ describe('official public news extraction', () => {
     '/pin/ABC',
     '/pin/ABC%2FDEF'
   ])('rejects activation link %s', value => expect(pinCode(value)).toBeNull());
-  it('extracts every promo code from a news article whose links use pw.mail.ru', () => {
+  it('extracts both 9176 promo codes (pw.mail.ru links), Nereida-only and all-server', () => {
     const html =
       '<h1>Открыт новый сервер «Нереида»!</h1><div class="js-mediator-article">' +
-      '<p>Стартовые бонусы: <a href="https://pw.mail.ru/pin/NEREIDSTAR">NEREIDSTAR</a></p>' +
-      '<p>Подарки для всех игроков: <a href="https://pw.mail.ru/pin/PWNEREID">PWNEREID</a></p></div>';
+      '<h3>Стартовые бонусы</h3><p>Каждый, кто начнет путешествие на «Нереиде», сможет получить стартовый набор. Активируйте промокод <a href="https://pw.mail.ru/pin/NEREIDSTAR">NEREIDSTAR</a> до 23:59 мск 28 февраля 2027 года.</p>' +
+      '<h3>Подарки для всех игроков</h3><p>В честь открытия «Нереиды» все жители смогут получить подарки по промокоду <a href="https://pw.mail.ru/pin/PWNEREID">PWNEREID</a> до 23:59 мск 31 января 2027 года.</p></div>';
     expect(articleCodes(html, '9176').map(row => row.code)).toEqual(['NEREIDSTAR', 'PWNEREID']);
     expect(articleCodes(html, '9176')[0]).toMatchObject({
       sourceUrl: 'https://pwonline.ru/news.php?article=9176',
-      pinUrl: 'https://pwonline.ru/pin/NEREIDSTAR'
+      pinUrl: 'https://pwonline.ru/pin/NEREIDSTAR',
+      serverRestriction: 'Нереида',
+      expiresOn: '2027-02-28'
+    });
+    expect(articleCodes(html, '9176')[1]).toMatchObject({
+      serverRestriction: null,
+      expiresOn: '2027-01-31'
     });
   });
   it('does not discover codes in prose/scripts/nav or execute HTML', () => {

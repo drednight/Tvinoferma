@@ -17,7 +17,7 @@
     var clone=document.documentElement.cloneNode(true);
     clone.querySelectorAll('script,style,iframe,link,meta,base,noscript,img,svg,video,audio,source,object,embed').forEach(function(n){n.remove();});
     var html=clone.outerHTML;
-    if (new TextEncoder().encode(html).length>128*1024) {report(null,'news_size');return;}
+    if (new TextEncoder().encode(html).length>512*1024) {report(null,'news_size');return;}
     report({html:html},null);
   } catch (_) {report(null,'news_markup');}
 })();

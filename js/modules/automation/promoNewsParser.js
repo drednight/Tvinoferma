@@ -133,10 +133,30 @@ export function articleCodes(html, id) {
       paragraphCodes.size > 1
         ? { expiresText: 'Несколько кодов и условий — проверьте новость', expiresOn: null }
         : expiryHint((scope?.textContent || '').replace(/\s+/g, ' ').slice(0, 50000));
-    const serverMatch =
+    const scopeText = scope?.textContent || '';
+    let serverMatch =
       /(?:перевести|переводить|передать)[^.!?]{0,100}?только\s+на\s+(?:сервер\s*)?[«"]([^»"]{1,60})[»"]/i.exec(
-        scope?.textContent || ''
-      );
+        scopeText
+      ) ||
+      /(?:только|доступен|предназначен|действует)[^.!?]{0,80}?(?:для|на)\s+(?:сервер[а-я]*\s*)?[«"]([^»"]{1,60})[»"]/i.exec(
+        scopeText
+      ) ||
+      /(?:на|для)\s+сервер[а-я]*\s*[«"]([^»"]{1,60})[»"]/i.exec(scopeText);
+    // «на «Нереиде» сможет получить стартовый набор…» — сервер указан в падеже,
+    // поэтому берём имя из заголовка новости «новый сервер «Нереида»».
+    if (!serverMatch && /(?:сервер|стартов|новичк|путешествие)/i.test(scopeText + ' ' + title)) {
+      serverMatch = /(?:^|[^а-яё])на\s+[«"]([^»"]{1,60})[»"]/i.exec(scopeText);
+    }
+    let serverRestriction = null;
+    if (serverMatch) {
+      serverRestriction = serverMatch[1].trim();
+      const titleServer = /сервер[а-я]*\s*[«"]([^»"]{1,60})[»"]/i.exec(title);
+      if (
+        titleServer &&
+        titleServer[1].trim().toLowerCase().slice(0, 4) === serverRestriction.toLowerCase().slice(0, 4)
+      )
+        serverRestriction = titleServer[1].trim();
+    }
     const rewards = [];
     for (const list of scope.querySelectorAll('ul,ol')) {
       let previous = list.previousElementSibling;
@@ -171,7 +191,7 @@ export function articleCodes(html, id) {
       sourceUrl,
       pinUrl: `${SITE}/pin/${code}`,
       ...hints,
-      serverRestriction: serverMatch ? serverMatch[1].trim() : null,
+      serverRestriction,
       rewards: rewards.slice(0, 60),
       ...(old && old.expiresText !== hints.expiresText
         ? { expiresText: 'В новости несколько условий — проверьте источник', expiresOn: null }

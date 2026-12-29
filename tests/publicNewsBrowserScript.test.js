@@ -55,6 +55,23 @@ it('waits when the pathname matches but the previous article or index query is s
     history.replaceState(null, '', original);
   }
 });
+it('accepts a large real news article (>128 KiB after cleanup) and rejects only above 512 KiB', () => {
+  window.__TF_PUBLIC_PROMO_NEWS = { article: true, url: window.location.href.split('#')[0] };
+  const big = runPageScript(
+    'promo_news_public.js',
+    `<article><h1>Новость</h1><p>${'Длинный текст новости. '.repeat(9000)}<a href="https://pw.mail.ru/pin/PWNEREID">PWNEREID</a></p></article>`,
+    'TF_PUBLIC_NEWS_V1_'
+  );
+  expect(big.error).toBeNull();
+  expect(big.data.html).toContain('PWNEREID');
+  const huge = runPageScript(
+    'promo_news_public.js',
+    `<article><h1>Новость</h1><p>${'x'.repeat(600 * 1024)}</p></article>`,
+    'TF_PUBLIC_NEWS_V1_'
+  );
+  expect(huge.error).toBe('news_size');
+});
+
 it('reads actual article content without visiting its PIN links', () => {
   window.__TF_PUBLIC_PROMO_NEWS = { article: true, url: window.location.href.split('#')[0] };
   const result = runPageScript(
