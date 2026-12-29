@@ -945,6 +945,141 @@
   padding-top: 6px;
   border-top: 1px dashed var(--border);
 }
+.chest-rule-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: rgba(0, 0, 0, 0.16);
+}
+.chest-rule-tab {
+  flex: 1 1 170px;
+  justify-content: center;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+.chest-rule-tab:hover {
+  color: var(--text);
+  border-color: var(--border);
+}
+.chest-rule-tab.is-active {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--border));
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 20%, transparent) inset;
+}
+.chest-rule-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.chest-rule-personal {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--border));
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--accent) 4%, rgba(0, 0, 0, 0.12));
+}
+.chest-rule-personal-head {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.chest-rule-personal-head b {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.92rem;
+}
+.chest-rule-targets {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: 5px;
+  max-height: 190px;
+  overflow: auto;
+  padding: 2px;
+}
+.chest-rule-target {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: rgba(255, 255, 255, 0.025);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  font-size: 0.78rem;
+}
+.chest-rule-target:hover {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+.chest-rule-target-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chest-rule-target.is-active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 17%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 25%, transparent) inset;
+}
+.chest-rule-own {
+  margin-left: auto;
+  padding: 1px 5px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  color: var(--accent);
+  font-size: 0.64rem;
+  white-space: nowrap;
+}
+.chest-rule-personal-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.chest-rules-personal.is-override {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+}
+.chest-rule-badge {
+  margin-left: auto;
+  padding: 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  color: var(--muted);
+  font-size: 0.68rem;
+  white-space: nowrap;
+}
+.chest-rule-badge.is-own {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+.chest-personal-inherit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 8px;
+  font-size: 0.76rem;
+}
+.chest-rules-personal-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+.chest-rule-personal-add,
+.chest-rule-reset {
+  align-self: flex-start;
+}
 .chest-choice-head {
   display: flex;
   flex-wrap: wrap;

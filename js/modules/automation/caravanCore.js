@@ -84,17 +84,36 @@ export function rowFromPayload(char, payload, error) {
   const status =
     STATUS[payload.status] && !['cancelled', 'not_run'].includes(payload.status) ? payload.status : 'error';
   const chests = Array.isArray(payload.chests)
-    ? payload.chests.map(c => ({
-        cartId: String(c?.cartId ?? ''),
-        name: String(c?.name ?? ''),
-        until: String(c?.until ?? ''),
-        mode: c?.mode === 'one' ? 'one' : 'all',
-        rewards: Array.isArray(c?.rewards) ? c.rewards.map(String).filter(Boolean) : [],
-        image: String(c?.image ?? ''),
-        state: String(c?.state ?? 'found'),
-        error: c?.error ? String(c.error) : null,
-        items: Array.isArray(c?.items) ? c.items.map(String) : []
-      }))
+    ? payload.chests.map(c => {
+        const rewardImages =
+          c?.rewardImages && typeof c.rewardImages === 'object' && !Array.isArray(c.rewardImages)
+            ? Object.fromEntries(
+                Object.entries(c.rewardImages)
+                  .filter(
+                    ([key, value]) =>
+                      typeof key === 'string' &&
+                      key.length > 0 &&
+                      key.length <= 200 &&
+                      typeof value === 'string' &&
+                      value.length > 0 &&
+                      value.length <= 1000
+                  )
+                  .map(([key, value]) => [key, value])
+              )
+            : {};
+        return {
+          cartId: String(c?.cartId ?? ''),
+          name: String(c?.name ?? ''),
+          until: String(c?.until ?? ''),
+          mode: c?.mode === 'one' ? 'one' : 'all',
+          rewards: Array.isArray(c?.rewards) ? c.rewards.map(String).filter(Boolean) : [],
+          rewardImages,
+          image: String(c?.image ?? ''),
+          state: String(c?.state ?? 'found'),
+          error: c?.error ? String(c.error) : null,
+          items: Array.isArray(c?.items) ? c.items.map(String) : []
+        };
+      })
     : [];
   return {
     charId: char.id,
@@ -214,6 +233,7 @@ export function collectChestCards(rows) {
           image: chest.image || '',
           mode: chest.mode === 'one' ? 'one' : 'all',
           rewards: Array.isArray(chest.rewards) ? [...chest.rewards] : [],
+          rewardImages: {},
           untils: [],
           count: 0
         });
@@ -222,6 +242,9 @@ export function collectChestCards(rows) {
       card.count++;
       if (chest.until && !card.untils.includes(chest.until)) card.untils.push(chest.until);
       if (!card.image && chest.image) card.image = chest.image;
+      for (const [reward, image] of Object.entries(chest.rewardImages || {})) {
+        if (!card.rewardImages[reward]) card.rewardImages[reward] = image;
+      }
     }
   }
   return [...map.values()];

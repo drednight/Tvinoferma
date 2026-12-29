@@ -432,26 +432,19 @@ describe('сундуки: карточки с наградами и выбор �
     await wait(150);
   };
   const chestRoot = (index = 0) => document.querySelectorAll('[data-chest-rules]')[index];
-  const toggle = (kind, reward, { chest = 0, override = null } = {}) => {
+  const ruleMode = mode => $(`[data-rule-mode="${mode}"]`).click();
+  const selectChar = id => $(`[data-rule-char="${id}"]`).click();
+  const selectParty = id => $(`[data-rule-party="${id}"]`).click();
+  const toggle = (kind, reward, { chest = 0 } = {}) => {
     const root = chestRoot(chest);
-    const el = root.querySelector(
-      `[data-wish-toggle][data-wish-kind="${kind}"]${override ? `[data-wish-id="${override}"]` : ''}[data-wish-reward="${reward}"]`
-    );
+    const el = root.querySelector(`[data-wish-toggle][data-wish-kind="${kind}"][data-wish-reward="${reward}"]`);
     el.checked = true;
     el.dispatchEvent(new Event('change', { bubbles: true }));
   };
-  const addException = (chest, targetId) => {
-    document.querySelectorAll('[data-choice-add]')[chest].click();
-    const profile = chestRoot(chest).querySelector('[data-choice-profile]');
-    const target = profile.querySelector('[data-choice-field="target"]');
-    target.value = targetId;
-    target.dispatchEvent(new Event('change', { bubbles: true }));
-    return chestRoot(chest).querySelector('[data-choice-profile]');
+  const addPersonal = chest => {
+    chestRoot(chest).querySelector('[data-choice-add]').click();
   };
-  const toggleOverride = (chest, reward) => {
-    const profile = chestRoot(chest).querySelector('[data-choice-profile]');
-    toggle('override', reward, { chest, override: profile.dataset.choiceProfile });
-  };
+  const toggleOverride = (chest, reward) => toggle('override', reward, { chest });
 
   it('показывает карточку сундука: название, иконку с сайта, что внутри и иконки наград', async () => {
     await setupChoice();
@@ -481,10 +474,15 @@ describe('сундуки: карточки с наградами и выбор �
     expect(calls.every(c => c[1].choices?.['7']?.[0] === R1)).toBe(true);
   });
 
-  it('особый выбор для персонажа заменяет основной и показывает, кому что достанется', async () => {
+  it('настройка для персонажа заменяет основной выбор и показывает, кому что достанется', async () => {
     await setupChoice();
     toggle('default', R1);
-    addException(0, 'b');
+    ruleMode('character');
+    selectChar('b');
+    expect($('.chest-rule-personal-head').textContent).toContain('Настройка для персонажа');
+    expect(chestRoot(0).textContent).toContain('как основной');
+    addPersonal(0);
+    expect(chestRoot(0).textContent).toContain('свой выбор');
     toggleOverride(0, R2);
     const preview = $('.chest-rule-preview').textContent;
     expect(preview).toContain('Томик стихов: Безупречность');
@@ -499,6 +497,42 @@ describe('сундуки: карточки с наградами и выбор �
     expect(calls.find(c => c[1].charId === 'b')[1].choices['7']).toEqual([R2]);
   });
 
+  it('настройка для персонажа переключается между персонажами и возвращает к основному выбору', async () => {
+    await setupChoice();
+    toggle('default', R1);
+    ruleMode('character');
+    selectChar('b');
+    addPersonal(0);
+    toggleOverride(0, R2);
+    expect(chestRoot(0).querySelector('.chest-rule-badge').textContent).toBe('свой выбор');
+    selectChar('a');
+    expect(chestRoot(0).querySelector('.chest-rule-badge').textContent).toBe('как основной');
+    expect(chestRoot(0).textContent).toContain('Томик стихов: Безупречность');
+    selectChar('b');
+    expect(
+      chestRoot(0).querySelector(`[data-wish-toggle][data-wish-kind="override"][data-wish-reward="${R2}"]`).checked
+    ).toBe(true);
+    chestRoot(0).querySelector('[data-choice-remove]').click();
+    expect(chestRoot(0).querySelector('.chest-rule-badge').textContent).toBe('как основной');
+    expect(chestRoot(0).textContent).toContain('Томик стихов: Безупречность');
+  });
+
+  it('режим пати позволяет задать отдельный выбор для пати', async () => {
+    await setupChoice();
+    toggle('default', R1);
+    ruleMode('party');
+    selectParty('p1');
+    expect($('.chest-rule-personal-head').textContent).toContain('Настройка для пати «Основная»');
+    addPersonal(0);
+    toggleOverride(0, R2);
+    mocks.invoke.mockClear();
+    $('[data-act="real"]').click();
+    await wait(150);
+    const calls = mocks.invoke.mock.calls.filter(c => c[0] === 'open_caravan_chests');
+    expect(calls.find(c => c[1].charId === 'a')[1].choices['7']).toEqual([R2]);
+    expect(calls.find(c => c[1].charId === 'b')[1].choices['7']).toEqual([R2]);
+  });
+
   it('основной выбор разделён по сундукам: награды и исключения у каждого сундука свои', async () => {
     const R3 = 'Метеорит x 100';
     const R4 = 'Точильный камень x 5';
@@ -507,7 +541,8 @@ describe('сундуки: карточки с наградами и выбор �
       cartId: '8',
       name: 'Сундук караванщика',
       image: 'https://cdn.pwonline.ru/img/promo_items/chest_2.png',
-      rewards: [R3, R4]
+      rewards: [R3, R4],
+      rewardImages: { [R4]: 'https://cdn.pwonline.ru/img/promo_items/item_777.png' }
     };
     document.querySelectorAll('.modal-overlay').forEach(el => el.remove());
     state.characters = [
@@ -534,11 +569,18 @@ describe('сундуки: карточки с наградами и выбор �
     expect(chestRoot(0).textContent).not.toContain(R3);
     expect(chestRoot(1).textContent).toContain('Сундук караванщика');
     expect(chestRoot(1).textContent).not.toContain(R1);
+    expect(
+      chestRoot(1).querySelector('img[src="https://cdn.pwonline.ru/img/promo_items/item_777.png"]')
+    ).not.toBeNull();
     toggle('default', R1, { chest: 0 });
     toggle('default', R3, { chest: 1 });
-    addException(0, 'b');
+    ruleMode('character');
+    selectChar('b');
+    expect(chestRoot(0).textContent).toContain('Томик стихов: Безупречность');
+    expect(chestRoot(1).textContent).toContain('Метеорит');
+    addPersonal(0);
     toggleOverride(0, R2);
-    addException(1, 'b');
+    addPersonal(1);
     toggleOverride(1, R4);
     const preview = $('.chest-rule-preview').textContent;
     expect(preview).toContain('Томик стихов: Безупречность');
@@ -562,7 +604,9 @@ describe('сундуки: карточки с наградами и выбор �
 
     await setupChoice({ shared: true });
     toggle('default', R1);
-    addException(0, 'b');
+    ruleMode('character');
+    selectChar('b');
+    addPersonal(0);
     toggleOverride(0, R2);
     expect($('[data-caravan-rules]').textContent).toContain('разный выбор');
     mocks.invoke.mockClear();

@@ -128,6 +128,11 @@ export function openCaravanDialog({ ids = [] } = {}) {
   let currentRewards = []; // уникальные награды из сундуков с выбором
   let rulesState = null; // разобранный выбор и конфликты для текущей проверки
   let rules = loadRules();
+  const ruleView = {
+    mode: 'default', // default | character | party
+    characterId: [...selected][0] || '',
+    partyId: state.parties?.[0]?.id || ''
+  };
   let wishSeq =
     rules.overrides.length + Object.values(rules.chests).reduce((sum, chest) => sum + chest.overrides.length, 0) + 1;
 
@@ -278,9 +283,9 @@ export function openCaravanDialog({ ids = [] } = {}) {
     return out;
   }
 
-  function rewardChip(reward, extra = '') {
+  function rewardChip(reward, extra = '', image = '') {
     const parsed = parseRewardText(reward);
-    return `<span class="chest-reward-chip">${siteItemIconHtml('', parsed.name)}<span>${escapeHtml(parsed.name)}${
+    return `<span class="chest-reward-chip">${siteItemIconHtml(image, parsed.name)}<span>${escapeHtml(parsed.name)}${
       parsed.qty > 1 ? ` <b>×${parsed.qty}</b>` : ''
     }</span>${extra}</span>`;
   }
@@ -310,7 +315,7 @@ export function openCaravanDialog({ ids = [] } = {}) {
           </div>
           <div class="chest-card-contents">
             <span class="promo-muted">Что внутри:</span>
-            ${card.rewards.length ? card.rewards.map(reward => `<span class="chest-card-reward">${rewardChip(reward)}</span>`).join('') : '<span class="promo-muted">сайт не показал список наград</span>'}
+            ${card.rewards.length ? card.rewards.map(reward => `<span class="chest-card-reward">${rewardChip(reward, '', card.rewardImages?.[reward])}</span>`).join('') : '<span class="promo-muted">сайт не показал список наград</span>'}
           </div>
           <div class="promo-muted chest-card-accounts">Аккаунты: ${escapeHtml(nicks.join(', '))}</div>
         </article>`;
@@ -387,7 +392,7 @@ export function openCaravanDialog({ ids = [] } = {}) {
         const checked = pos !== -1;
         return `<label class="chest-wish-option${checked ? ' is-checked' : ''}">
           <input type="checkbox" data-wish-toggle ${dataAttrs} data-wish-reward="${escapeHtml(reward)}"${checked ? ' checked' : ''}>
-          ${siteItemIconHtml('', parsed.name)}
+          ${siteItemIconHtml(card.rewardImages?.[reward] || '', parsed.name)}
           <span>${escapeHtml(parsed.name)}${parsed.qty > 1 ? ` <b>×${parsed.qty}</b>` : ''}</span>
           ${checked ? `<i class="chest-wish-pos">${pos + 1}</i>` : ''}
         </label>`;
@@ -397,7 +402,7 @@ export function openCaravanDialog({ ids = [] } = {}) {
       ? `<div class="chest-wish-order"><span class="promo-muted">Порядок выбора (первая подходящая):</span>${chosen
           .map((reward, index) => {
             const parsed = parseRewardText(reward);
-            return `<span class="chest-wish-chip">${siteItemIconHtml('', parsed.name)}<span>${index + 1}. ${escapeHtml(parsed.name)}</span>
+            return `<span class="chest-wish-chip">${siteItemIconHtml(card.rewardImages?.[reward] || '', parsed.name)}<span>${index + 1}. ${escapeHtml(parsed.name)}</span>
               <button type="button" class="btn ghost small" data-wish-move="up" ${dataAttrs} data-wish-reward="${escapeHtml(reward)}"${index === 0 ? ' disabled' : ''} title="Выше">↑</button>
               <button type="button" class="btn ghost small" data-wish-move="down" ${dataAttrs} data-wish-reward="${escapeHtml(reward)}"${index === chosen.length - 1 ? ' disabled' : ''} title="Ниже">↓</button>
             </span>`;
@@ -409,47 +414,112 @@ export function openCaravanDialog({ ids = [] } = {}) {
     }</div>${order}</div>`;
   }
 
-  function overrideProfileHtml(card, item) {
-    const parties = state.parties || [];
-    const chars = [...state.characters].sort(byNick);
-    const scope = item.scope === 'party' ? 'party' : 'character';
-    const targets = scope === 'party' ? parties : chars;
-    const targetOptions = targets.length
-      ? targets
-          .map(
-            target =>
-              `<option value="${escapeHtml(target.id)}"${String(item.targetId) === String(target.id) ? ' selected' : ''}>${escapeHtml(scope === 'party' ? target.name : target.nick)}</option>`
-          )
-          .join('')
-      : '<option value="">— нет —</option>';
-    return `<div class="chest-choice-block" data-choice-profile="${escapeHtml(item.id)}">
-      <div class="chest-choice-head">
-        <b>Исключение</b>
-        <select data-choice-field="scope" aria-label="Кому исключение"><option value="character"${scope === 'character' ? ' selected' : ''}>Персонаж</option><option value="party"${scope === 'party' ? ' selected' : ''}>Пати</option></select>
-        <select data-choice-field="target" aria-label="Кого">${targetOptions}</select>
-        <button type="button" class="btn ghost small" data-choice-remove="${escapeHtml(item.id)}">Убрать</button>
-      </div>
-      ${wishlistEditorHtml(card, 'override', item.id)}
-    </div>`;
+  function choiceCardsList() {
+    return currentCards.filter(card => card.mode === 'one' && card.rewards.length > 1);
   }
 
-  function chestRulesBlockHtml(card) {
-    const cfg = chestRulesView(card);
-    const overrides = cfg.overrides.map(item => overrideProfileHtml(card, item)).join('');
-    const parsed = parseRewardText(card.name);
-    return `<div class="chest-choice-block chest-rules-card" data-chest-rules="${escapeHtml(card.key)}">
+  function activeCharacter() {
+    const chars = [...state.characters].sort(byNick);
+    let current = chars.find(item => String(item.id) === String(ruleView.characterId));
+    if (!current) {
+      current = chars.find(item => selected.has(item.id)) || chars[0] || null;
+      ruleView.characterId = current ? String(current.id) : '';
+    }
+    return current;
+  }
+
+  function activeParty() {
+    const parties = state.parties || [];
+    let current = parties.find(item => String(item.id) === String(ruleView.partyId));
+    if (!current) {
+      current = parties[0] || null;
+      ruleView.partyId = current ? String(current.id) : '';
+    }
+    return current;
+  }
+
+  function personalOverride(card, scope, targetId) {
+    return (
+      chestRulesView(card).overrides.find(item => item.scope === scope && String(item.targetId) === String(targetId)) ||
+      null
+    );
+  }
+
+  function hasPersonalOverride(scope, targetId) {
+    return choiceCardsList().some(card => !!personalOverride(card, scope, targetId));
+  }
+
+  function mainWishlistSummaryHtml(card) {
+    const available = new Set(card.rewards);
+    const chosen = normalizeWishlist(chestRulesView(card).default).filter(reward => available.has(reward));
+    if (!chosen.length) return '<span class="promo-muted">основной выбор для этого сундука не задан</span>';
+    return chosen.map(reward => rewardChip(reward, '', card.rewardImages?.[reward])).join('');
+  }
+
+  function chestMainChoiceHtml(card) {
+    return `<article class="chest-choice-block chest-rules-card" data-chest-rules="${escapeHtml(card.key)}">
       <div class="chest-choice-head">
-        <b class="chest-rule-type">${siteItemIconHtml(card.image, parsed.name)} ${escapeHtml(card.name)}</b>
+        <b class="chest-rule-type">${siteItemIconHtml(card.image, card.name)} ${escapeHtml(card.name)}</b>
         <span class="promo-muted">выбрать 1 из ${card.rewards.length}</span>
       </div>
       <div class="chest-rules-defaults">
-        <div class="chest-choice-head"><b>Основной выбор</b><span class="promo-muted">для всех, у кого нет исключения</span></div>
+        <div class="chest-choice-head"><b>Основной выбор</b><span class="promo-muted">для всех, у кого нет своей настройки</span></div>
         ${wishlistEditorHtml(card, 'default')}
       </div>
-      <div class="chest-rules-exceptions">
-        <div class="chest-choice-head"><b>Исключения</b><span class="promo-muted">для пати или персонажа</span></div>
-        ${overrides || '<p class="promo-muted">Исключений нет — выберут по основному выбору этого сундука.</p>'}
-        <button type="button" class="btn ghost small" data-choice-add data-choice-chest="${escapeHtml(card.key)}">+ Исключение для этого сундука</button>
+    </article>`;
+  }
+
+  function personalChestCardHtml(card, scope, targetId, targetName) {
+    const item = personalOverride(card, scope, targetId);
+    const targetLabel = scope === 'party' ? 'пати' : 'персонажа';
+    const body = item
+      ? `<div class="chest-rules-personal-body">
+          ${wishlistEditorHtml(card, 'override', item.id)}
+          <button type="button" class="btn ghost small chest-rule-reset" data-choice-remove="${escapeHtml(item.id)}">↩ Вернуть как в основном</button>
+        </div>`
+      : `<div class="chest-personal-inherit"><span class="promo-muted">Как в основном:</span>${mainWishlistSummaryHtml(card)}</div>
+         <button type="button" class="btn secondary small chest-rule-personal-add" data-choice-add data-choice-chest="${escapeHtml(card.key)}" data-choice-scope="${scope}" data-choice-target="${escapeHtml(targetId)}">✨ Настроить для ${targetLabel} «${escapeHtml(targetName)}»</button>`;
+    return `<article class="chest-choice-block chest-rules-card chest-rules-personal${item ? ' is-override' : ''}" data-chest-rules="${escapeHtml(card.key)}">
+      <div class="chest-choice-head">
+        <b class="chest-rule-type">${siteItemIconHtml(card.image, card.name)} ${escapeHtml(card.name)}</b>
+        <span class="chest-rule-badge${item ? ' is-own' : ''}">${item ? 'свой выбор' : 'как основной'}</span>
+      </div>
+      ${body}
+    </article>`;
+  }
+
+  function personalSetupHtml(scope) {
+    const isParty = scope === 'party';
+    const targets = isParty ? state.parties || [] : [...state.characters].sort(byNick);
+    if (!targets.length)
+      return `<p class="promo-muted">${isParty ? 'Нет пати — создайте пати, чтобы задать ей отдельный выбор.' : 'Нет персонажей.'}</p>`;
+    const active = isParty ? activeParty() : activeCharacter();
+    if (!active) return '<p class="promo-muted">Не удалось выбрать цель.</p>';
+    const attr = isParty ? 'data-rule-party' : 'data-rule-char';
+    const targetName = String(isParty ? active.name : active.nick);
+    const picker = `<div class="chest-rule-targets" aria-label="${isParty ? 'Пати' : 'Персонаж'}">${targets
+      .map(target => {
+        const id = String(target.id);
+        const current = id === String(active.id);
+        const own = hasPersonalOverride(scope, id);
+        const label = String(isParty ? target.name : target.nick);
+        return `<button type="button" class="chest-rule-target${current ? ' is-active' : ''}" ${attr}="${escapeHtml(id)}">
+          ${isParty ? '<span aria-hidden="true">🛡</span>' : classIconHtml(target)}
+          <span class="chest-rule-target-name">${escapeHtml(label)}</span>
+          ${own ? '<small class="chest-rule-own">свои</small>' : ''}
+        </button>`;
+      })
+      .join('')}</div>`;
+    return `<div class="chest-rule-personal">
+      <div class="chest-rule-personal-head">
+        <b>${isParty ? `🛡 Настройка для пати «${escapeHtml(targetName)}»` : `${classIconHtml(active)} Настройка для персонажа «${escapeHtml(targetName)}»`}</b>
+        <span class="promo-muted">${isParty ? 'Выберите пати и настройте награды по сундукам' : 'Выберите персонажа и настройте его награды по сундукам'}</span>
+      </div>
+      ${picker}
+      <div class="chest-rule-personal-cards">
+        ${choiceCardsList()
+          .map(card => personalChestCardHtml(card, scope, active.id, targetName))
+          .join('')}
       </div>
     </div>`;
   }
@@ -505,10 +575,28 @@ export function openCaravanDialog({ ids = [] } = {}) {
     if (!currentCards.length) return '';
     rulesState = evaluateRules();
     const parts = [inventoryHtml()];
-    const choiceCards = currentCards.filter(card => card.mode === 'one' && card.rewards.length > 1);
+    const choiceCards = choiceCardsList();
     if (!choiceCards.length) {
       return `${parts[0]}<p class="promo-muted">Сундуков с выбором одной награды нет — все найденные сундуки выдадут награды целиком.</p>`;
     }
+    if (!['default', 'character', 'party'].includes(ruleView.mode)) ruleView.mode = 'default';
+    const modes = [
+      ['default', '🌐 Основной выбор'],
+      ['character', '👤 Для персонажа'],
+      ['party', '🛡 Для пати']
+    ];
+    const tabs = `<div class="chest-rule-tabs" role="tablist" aria-label="Настройка наград">
+      ${modes
+        .map(
+          ([mode, label]) =>
+            `<button type="button" class="btn chest-rule-tab${ruleView.mode === mode ? ' is-active' : ''}" data-rule-mode="${mode}" role="tab" aria-selected="${ruleView.mode === mode}">${label}</button>`
+        )
+        .join('')}
+    </div>`;
+    const panel =
+      ruleView.mode === 'default'
+        ? `<div class="chest-rule-panel">${choiceCards.map(chestMainChoiceHtml).join('')}</div>`
+        : `<div class="chest-rule-panel">${personalSetupHtml(ruleView.mode)}</div>`;
     const preview = choiceCards
       .map(card => {
         const entries = rulesState.byCard.get(card.key) || [];
@@ -530,7 +618,7 @@ export function openCaravanDialog({ ids = [] } = {}) {
         const lines = [...byReward.entries()]
           .map(
             ([reward, nicks]) =>
-              `<li>${rewardChip(reward)} — ${escapeHtml(nicks.join(', '))} <span class="promo-muted">(${nicks.length} акк.)</span></li>`
+              `<li>${rewardChip(reward, '', card.rewardImages?.[reward])} — ${escapeHtml(nicks.join(', '))} <span class="promo-muted">(${nicks.length} акк.)</span></li>`
           )
           .join('');
         return `<div class="chest-rule-preview-type">
@@ -542,8 +630,9 @@ export function openCaravanDialog({ ids = [] } = {}) {
       .join('');
     parts.push(`<section class="chest-choice-setup">
       <h4>Что выбирать из сундуков</h4>
-      <p class="promo-muted">Настройки каждого сундука отдельно: отметьте желаемые награды этого сундука в порядке приоритета и при необходимости добавьте свои исключения для пати или персонажа. Приложение возьмёт первую подходящую награду из списка этого сундука; новые сундуки подхватятся сами.</p>
-      ${choiceCards.map(chestRulesBlockHtml).join('')}
+      <p class="promo-muted">У каждого сундука свой основной выбор. Для отдельных персонажей и пати можно открыть отдельную настройку и выбрать награды этого сундука под конкретного персонажа или пати. Приложение возьмёт первую подходящую награду из списка; новые сундуки подхватятся сами.</p>
+      ${tabs}
+      ${panel}
       ${
         rulesState.issues.length
           ? `<div class="chest-rule-issues">${rulesState.issues.map(issue => `<div class="promo-warn">⚠ ${escapeHtml(issue.text)}</div>`).join('')}</div>`
@@ -867,26 +956,6 @@ export function openCaravanDialog({ ids = [] } = {}) {
       refreshRulesUI();
       return;
     }
-    if (t.matches('[data-choice-field]')) {
-      const chestBlock = t.closest('[data-chest-rules]');
-      const card = choiceCardByKey(chestBlock?.dataset.chestRules || '');
-      const profileBlock = t.closest('[data-choice-profile]');
-      if (!card || !profileBlock) return;
-      const cfg = ensureChestRules(card);
-      const item = cfg.overrides.find(entry => entry.id === String(profileBlock.dataset.choiceProfile || ''));
-      if (!item) return;
-      const field = t.dataset.choiceField;
-      if (field === 'scope') {
-        item.scope = t.value === 'party' ? 'party' : 'character';
-        const targets = item.scope === 'party' ? state.parties || [] : [...state.characters].sort(byNick);
-        item.targetId = String(targets[0]?.id ?? '');
-      } else if (field === 'target') {
-        item.targetId = String(t.value ?? '');
-      }
-      saveRules(rules);
-      refreshRulesUI();
-      return;
-    }
     if (t.matches('[data-id]')) {
       if (t.checked) selected.add(t.dataset.id);
       else selected.delete(t.dataset.id);
@@ -894,24 +963,43 @@ export function openCaravanDialog({ ids = [] } = {}) {
     }
   });
   dlg.body.addEventListener('click', e => {
+    const modeButton = e.target.closest('[data-rule-mode]');
+    if (modeButton) {
+      ruleView.mode = modeButton.dataset.ruleMode;
+      refreshRulesUI();
+      return;
+    }
+    const charButton = e.target.closest('[data-rule-char]');
+    if (charButton) {
+      ruleView.characterId = charButton.dataset.ruleChar;
+      ruleView.mode = 'character';
+      refreshRulesUI();
+      return;
+    }
+    const partyButton = e.target.closest('[data-rule-party]');
+    if (partyButton) {
+      ruleView.partyId = partyButton.dataset.ruleParty;
+      ruleView.mode = 'party';
+      refreshRulesUI();
+      return;
+    }
     const add = e.target.closest('[data-choice-add]');
     if (add) {
       const chestKey = add.dataset.choiceChest || add.closest('[data-chest-rules]')?.dataset.chestRules || '';
       const card = choiceCardByKey(chestKey);
-      if (!card) return;
-      const chars = [...state.characters].sort(byNick);
-      const target = chars.find(c => selected.has(c.id)) || chars[0];
-      if (target) {
-        const cfg = ensureChestRules(card);
-        cfg.overrides.push({
-          id: `wish${Date.now().toString(36)}-${wishSeq++}`,
-          scope: 'character',
-          targetId: String(target.id),
-          rewards: []
-        });
-        saveRules(rules);
-        refreshRulesUI();
-      }
+      const scope = add.dataset.choiceScope === 'party' ? 'party' : 'character';
+      const targetId = String(add.dataset.choiceTarget || '');
+      if (!card || !targetId) return;
+      const cfg = ensureChestRules(card);
+      if (cfg.overrides.some(item => item.scope === scope && String(item.targetId) === targetId)) return;
+      cfg.overrides.push({
+        id: `wish${Date.now().toString(36)}-${wishSeq++}`,
+        scope,
+        targetId,
+        rewards: []
+      });
+      saveRules(rules);
+      refreshRulesUI();
       return;
     }
     const remove = e.target.closest('[data-choice-remove]');

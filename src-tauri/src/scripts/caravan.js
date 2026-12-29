@@ -33,6 +33,34 @@
       .replace(/\s*[xх×]\s*/g, 'x')
       .replace(/\s+/g, '');
   }
+  function itemKey(s) {
+    return squash(s)
+      .toLowerCase()
+      .replace(/ё/g, 'е')
+      .replace(/\s*[xх×]\s*\d+\s*$/i, '')
+      .trim();
+  }
+  function absUrl(raw) {
+    raw = String(raw || '').trim();
+    if (!raw) return '';
+    try {
+      return new URL(raw.indexOf('//') === 0 ? 'https:' + raw : raw, window.location.href).href;
+    } catch (_) {
+      return '';
+    }
+  }
+  var pageItemImages = {};
+  function collectItemImages() {
+    pageItemImages = {};
+    TF.qa('caravan.image').forEach(function (img) {
+      var url = absUrl(img.getAttribute('src'));
+      if (!url) return;
+      var name = squash(img.getAttribute('alt') || img.getAttribute('title') || '');
+      var key = itemKey(name);
+      if (!key || pageItemImages[key]) return;
+      pageItemImages[key] = url;
+    });
+  }
   function cartIdOf(url) {
     var m = TF.match('caravan.cartId', String(url || ''));
     return m ? m[1] : '';
@@ -74,19 +102,21 @@
         if (text && rewards.indexOf(text) === -1) rewards.push(text.substring(0, 160));
       });
       var img = TF.q('caravan.image', cont);
-      if (img) {
-        var raw = String(img.getAttribute('src') || '').trim();
-        if (raw) {
-          try { image = new URL(raw, window.location.href).href; } catch (_) { image = ''; }
-        }
-      }
+      if (img) image = absUrl(img.getAttribute('src'));
     }
+    var kept = rewards.slice(0, 50);
+    var rewardImages = {};
+    kept.forEach(function (reward) {
+      var mapped = pageItemImages[itemKey(reward)];
+      if (mapped) rewardImages[reward] = mapped;
+    });
     return {
       cartId: cartIdOf(link.getAttribute('href') || link.href),
       name: name,
       until: until,
       mode: choiceMode,
-      rewards: rewards.slice(0, 50),
+      rewards: kept,
+      rewardImages: rewardImages,
       image: image
     };
   }
@@ -131,6 +161,7 @@
         TF.has(textOf(heading), ['transfer.titleText', 'transfer.emptyTitle']) && TF.has(textOf(content), 'transfer.emptyText');
       var loaded = emptyCart || !!TF.q('transfer.form');
       if (!loaded) { report(pending(), 'pending'); return; }
+      collectItemImages();
       var chests = [];
       var seen = {};
       var other = 0;

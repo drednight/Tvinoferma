@@ -60,6 +60,25 @@ describe('caravan.js: чтение инвентаря (scan, только чте
     expect(document.querySelectorAll('input:checked')).toHaveLength(0);
   });
 
+  it('берёт иконки наград с сайта по названию предмета (и без количества)', () => {
+    const html = editDom(list(), doc => {
+      const coupon = [...doc.querySelectorAll('img')].find(img => img.getAttribute('alt') === 'Купон «Гнев Джонса»');
+      coupon.setAttribute('src', '//cdn.pwonline.ru/img/promo_items/item_545327541.png');
+      const cont = doc.querySelector('.img_item_cont');
+      const book = doc.createElement('img');
+      book.setAttribute('alt', 'Томик стихов: Безупречность');
+      book.setAttribute('src', '//cdn.pwonline.ru/img/promo_items/item_1001.png');
+      cont.appendChild(book);
+    });
+    const r = run(html);
+    const bag = r.data.chests.find(c => c.cartId === '43930759');
+    expect(bag.rewardImages).toMatchObject({
+      'Купон «Гнев Джонса»': 'https://cdn.pwonline.ru/img/promo_items/item_545327541.png',
+      'Томик стихов: Безупречность x 20': 'https://cdn.pwonline.ru/img/promo_items/item_1001.png'
+    });
+    expect(bag.rewardImages['Томик стихов: Неуязвимость x 20']).toBeUndefined();
+  });
+
   it('в инвентаре нет сундуков → пустой список, но страница прочитана', () => {
     const html = editDom(list(), doc => {
       doc.querySelectorAll('.chest_input_block').forEach(b => b.remove());

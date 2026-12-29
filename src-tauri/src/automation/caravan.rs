@@ -57,6 +57,8 @@ struct Chest {
     /// `all` — забрать все награды, `one` — выбрать одну из списка.
     mode: &'static str,
     rewards: Vec<String>,
+    /// Иконки наград, найденные на той же странице сайта по названию предмета.
+    reward_images: HashMap<String, String>,
     /// Картинка сундука с сайта (проверяется ещё в JS/UI).
     image: String,
 }
@@ -107,6 +109,25 @@ fn classify_scan(res: Wait) -> Result<Scan, (&'static str, String)> {
                             break;
                         }
                     }
+                    let mut reward_images: HashMap<String, String> = HashMap::new();
+                    if let Some(map) = c["rewardImages"].as_object() {
+                        for (reward, image) in map.iter().take(50) {
+                            let reward: String = reward.trim().chars().take(160).collect();
+                            let image: String = image
+                                .as_str()
+                                .unwrap_or("")
+                                .trim()
+                                .chars()
+                                .take(500)
+                                .collect();
+                            if !reward.is_empty()
+                                && !image.is_empty()
+                                && rewards.contains(&reward)
+                            {
+                                reward_images.insert(reward, image);
+                            }
+                        }
+                    }
                     let image: String = c["image"]
                         .as_str()
                         .unwrap_or("")
@@ -120,6 +141,7 @@ fn classify_scan(res: Wait) -> Result<Scan, (&'static str, String)> {
                         until: c["until"].as_str().unwrap_or("").to_string(),
                         mode,
                         rewards,
+                        reward_images,
                         image,
                     });
                 }
@@ -204,6 +226,7 @@ fn chest_json(c: &Chest, state: &str, error: Option<&str>, items: &[String]) -> 
         "until": c.until,
         "mode": c.mode,
         "rewards": c.rewards,
+        "rewardImages": c.reward_images,
         "image": c.image,
         "state": state,
         "error": error,
@@ -756,6 +779,11 @@ mod tests {
             "until": "20:09 03.04.2027",
             "mode": "one",
             "rewards": ["Томик A", "Купон B", "Томик A", ""],
+            "rewardImages": {
+                "Томик A": "https://cdn.pwonline.ru/img/promo_items/item_1.png",
+                "Лишний": "https://cdn.pwonline.ru/img/promo_items/item_2.png",
+                "Купон B": 5
+            },
             "image": "https://cdn.pwonline.ru/img/promo_items/chest_1.png"
         }]});
         let s = classify_scan(ok(page)).unwrap();
@@ -763,6 +791,12 @@ mod tests {
         assert_eq!(c.name, "Подарочный мешок");
         assert_eq!(c.mode, "one");
         assert_eq!(c.rewards, vec!["Томик A".to_string(), "Купон B".to_string()]);
+        assert_eq!(
+            c.reward_images.get("Томик A").map(String::as_str),
+            Some("https://cdn.pwonline.ru/img/promo_items/item_1.png")
+        );
+        assert!(!c.reward_images.contains_key("Лишний"));
+        assert!(!c.reward_images.contains_key("Купон B"));
         assert_eq!(c.image, "https://cdn.pwonline.ru/img/promo_items/chest_1.png");
     }
 

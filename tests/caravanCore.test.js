@@ -80,6 +80,28 @@ describe('rowFromPayload', () => {
     const r = rowFromPayload(ch, payload({ found: 'x', opened: -3, other: null, chests: 'нет' }));
     expect([r.found, r.opened, r.other, r.chests]).toEqual([0, 0, 0, []]);
   });
+
+  it('переносит иконки наград с сайта и отбрасывает мусорные значения', () => {
+    const r = rowFromPayload(
+      ch,
+      payload({
+        chests: [
+          {
+            ...chest(),
+            rewards: ['Метеорит x 5', 'Купон'],
+            rewardImages: {
+              'Метеорит x 5': 'https://cdn.pwonline.ru/img/promo_items/item_1.png',
+              '': 'https://cdn.pwonline.ru/img/promo_items/item_2.png',
+              Купон: 5
+            }
+          }
+        ]
+      })
+    );
+    expect(r.chests[0].rewardImages).toEqual({
+      'Метеорит x 5': 'https://cdn.pwonline.ru/img/promo_items/item_1.png'
+    });
+  });
 });
 
 describe('подписи и статусы', () => {
