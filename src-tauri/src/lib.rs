@@ -458,6 +458,7 @@ pub fn run() {
             launcher::launcher_capture_client,
             launcher::launcher_ocr_client_nick,
             party_click::party_click_watch,
+            party_click::party_click_cursor,
             game_macros::game_macro_overlay,
             game_macros::game_macro_navigate,
             game_macros::game_macro_overlay_fold,

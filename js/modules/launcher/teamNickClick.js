@@ -39,13 +39,13 @@ function notifyFocusFailure() {
   toast('Не удалось переключиться на окно персонажа: запустите Твиноферму от администратора', 'error');
 }
 
-async function handlePartyClick(payload) {
-  if (!enabled() || busy) return;
+async function handlePartyClick(payload, { requireEnabled = true } = {}) {
+  if ((requireEnabled && !enabled()) || busy) return false;
   const pid = Number(payload?.pid);
   const x = Number(payload?.x);
   const y = Number(payload?.y);
-  if (!Number.isInteger(pid) || pid <= 0 || !Number.isFinite(x) || !Number.isFinite(y)) return;
-  if (Date.now() - lastSwitchAt < SWITCH_DEBOUNCE_MS) return;
+  if (!Number.isInteger(pid) || pid <= 0 || !Number.isFinite(x) || !Number.isFinite(y)) return false;
+  if (Date.now() - lastSwitchAt < SWITCH_DEBOUNCE_MS) return false;
 
   busy = true;
   try {
@@ -60,16 +60,30 @@ async function handlePartyClick(payload) {
     const candidates = buildNickCandidates(freshRows, state.characters || [], wardenGameNicknames());
     const match = resolveTeamNickClick(result, candidates);
     // Клик по нику в собственном окне (своей строке группы) ничего переключать не должен.
-    if (!match || match.pid === pid) return;
+    if (!match || match.pid === pid) return false;
     const ok = await focusClient(match.pid);
     if (ok) lastSwitchAt = Date.now();
     else notifyFocusFailure();
+    return !!ok;
   } catch (error) {
     // OCR может быть недоступен (нет языкового пакета) или окно закрылось между кликом и снимком.
     console.debug('[TEAM NICK] click ignored:', String(error?.message || error));
+    return false;
   } finally {
     busy = false;
   }
+}
+
+/** Переключиться на персонажа, чей ник/панель находится под курсором в активном окне группы. */
+export async function switchPartyNickUnderCursor() {
+  if (!isTauri()) return false;
+  const { invoke } = await import('@tauri-apps/api/core');
+  const payload = await invoke('party_click_cursor');
+  if (!payload) {
+    toast('Наведите курсор на ник или панель участника в окне группы', 'warning');
+    return false;
+  }
+  return handlePartyClick(payload, { requireEnabled: false });
 }
 
 /** Однократная инициализация слушателя и хука по текущей настройке. */

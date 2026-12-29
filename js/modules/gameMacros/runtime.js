@@ -305,14 +305,11 @@ async function applyConfig() {
         .filter(([partyId, chord]) => chord && (state.parties || []).some(party => party.id === partyId))
         .map(([partyId, chord]) => ({ id: `party-assembly:${partyId}`, chord }))
     : [];
-  const focusBinding =
-    c.focusCharacterHotkey && (state.characters || []).some(char => String(char.id) === String(c.focusCharacterId))
-      ? [{ id: 'focus-character', chord: c.focusCharacterHotkey }]
-      : [];
+  const panelBinding = c.partyPanelHotkey ? [{ id: 'party-panel-hotkey', chord: c.partyPanelHotkey }] : [];
   const bindings = c.enabled
     ? [
         { id: 'stop', chord: 'CTRL+ALT+PAUSE' },
-        ...focusBinding,
+        ...panelBinding,
         ...partyBindings,
         ...c.commands.filter(row => row.hotkey && commandReady(c, row)).map(row => ({ id: row.id, chord: row.hotkey }))
       ]
@@ -604,26 +601,6 @@ const act = async (row, action, extra = {}) => {
     );
   return result;
 };
-export async function focusCharacter(charId = config().focusCharacterId) {
-  if (busy) throw new Error('Дождитесь окончания команды.');
-  const id = String(charId || '');
-  if (!id) throw new Error('В настройках повтора не выбран персонаж для переключения.');
-  if (!(state.characters || []).some(char => String(char.id) === id))
-    throw new Error('Персонаж для переключения окна не найден.');
-  const rows = await listMacroWindows();
-  const row = resolveFocusCharacterRow(state, id, rows);
-  busy = true;
-  cancelled = false;
-  void broadcast();
-  try {
-    await act(row, 'focus');
-    log(`Окно переключено: ${row.nick || row.charId}.`);
-    return true;
-  } finally {
-    busy = false;
-    void broadcast();
-  }
-}
 export async function saveProfile(name) {
   if (busy) throw new Error('Дождитесь окончания команды.');
   busy = true;
@@ -2683,8 +2660,10 @@ export async function initGameMacros() {
   await listen('game-macro-hotkey', event => {
     const id = String(event.payload);
     if (id === 'stop') stop();
-    else if (id === 'focus-character') {
-      void focusCharacter().catch(error => log(macroErrorText(error), 'Переключение окна', true));
+    else if (id === 'party-panel-hotkey') {
+      void import('../launcher/teamNickClick.js')
+        .then(module => module.switchPartyNickUnderCursor())
+        .catch(error => log(macroErrorText(error), 'Переключение окна', true));
     } else if (id.startsWith('party-assembly:') && PARTY_ASSEMBLY_ENABLED) {
       const partyId = id.slice('party-assembly:'.length);
       if (!partyId) {

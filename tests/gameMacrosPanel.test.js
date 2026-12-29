@@ -394,21 +394,18 @@ it('requires explicit per-save consent for experimental keyboard global input', 
   await vi.waitFor(() => expect(state.settings.gameMacros.mirrorKeyboardGlobalInput).toBe(true));
 });
 
-it('assigns any key or chord to switch to the selected character window from repeat settings', async () => {
+it('assigns any key or chord to switch to the character whose group panel is under the cursor', async () => {
   document.querySelector('[data-gm-repeat-config]').click();
-  const fieldset = document.querySelector('[data-repeat-focus]');
+  const fieldset = document.querySelector('[data-repeat-team-panel]');
   expect(fieldset).not.toBeNull();
-  expect(fieldset.querySelector('legend').textContent).toContain('Переключение на окно персонажа');
-  const char = fieldset.querySelector('[data-gm-focus-char]');
-  expect([...char.options].map(option => option.value)).toEqual(['', 'a']);
-  const hotkey = fieldset.querySelector('[data-gm-focus-hotkey]');
+  expect(fieldset.querySelector('legend').textContent).toContain('из панели группы');
+  expect(fieldset.querySelector('[data-gm-team-nick-click]').checked).toBe(true);
+  const hotkey = fieldset.querySelector('[data-gm-team-panel-hotkey]');
   expect(fieldset.querySelector('.gm-key-tools button')).not.toBeNull();
-  char.value = 'a';
   hotkey.value = 'ctrl+alt+f9';
   hotkey.dispatchEvent(new Event('change', { bubbles: true }));
   document.querySelector('.modal-footer .primary').click();
-  await vi.waitFor(() => expect(state.settings.gameMacros.focusCharacterHotkey).toBe('CTRL+ALT+F9'));
-  expect(state.settings.gameMacros.focusCharacterId).toBe('a');
+  await vi.waitFor(() => expect(state.settings.gameMacros.partyPanelHotkey).toBe('CTRL+ALT+F9'));
 });
 
 it('offers per-command point preview and all-points preview on the selected character', async () => {

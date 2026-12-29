@@ -171,59 +171,6 @@ function partyCardHtml(name, members) {
   const partyLeaderId = state.settings.gameMacros?.leaders?.[party?.id] || '';
   const canAssemble = PARTY_ASSEMBLY_ENABLED && !!party && !!partyLeaderId && activeMembers.length > 1;
   const partyHotkey = (party && state.settings.gameMacros?.partyHotkeys?.[party.id]) || '';
-  // Живой состав группы из игры (Warden): показываем последний подтверждённый состав
-  // того персонажа пати, у которого он есть; ПЛ приоритетнее остальных.
-  const teamHolder =
-    activeMembers
-      .filter(member => member.gameTeam && Array.isArray(member.gameTeam.members))
-      .sort((a, b) => {
-        const aLeader = a.id === partyLeaderId ? 1 : 0;
-        const bLeader = b.id === partyLeaderId ? 1 : 0;
-        if (aLeader !== bLeader) return bLeader - aLeader;
-        return String(b.gameTeam.updatedAt || '').localeCompare(String(a.gameTeam.updatedAt || ''));
-      })[0] || null;
-  const liveTeam = teamHolder?.gameTeam || null;
-  const partyMemberByTeamMember = member => {
-    if (!member) return null;
-    const byAppId = member.appCharacterId
-      ? activeMembers.find(char => String(char.id) === String(member.appCharacterId))
-      : null;
-    if (byAppId) return byAppId;
-    const gameId = Number(member.id);
-    const byGameId = Number.isFinite(gameId)
-      ? activeMembers.find(char => Number(char.gameCharacterId) === gameId)
-      : null;
-    if (byGameId) return byGameId;
-    const key = String(member.nick || '')
-      .trim()
-      .toLocaleLowerCase('ru-RU');
-    if (!key) return null;
-    const matches = activeMembers.filter(
-      char =>
-        String(char.nick || '')
-          .trim()
-          .toLocaleLowerCase('ru-RU') === key
-    );
-    return matches.length === 1 ? matches[0] : null;
-  };
-  const liveTeamLabels = liveTeam
-    ? liveTeam.members
-        .map(member => {
-          const matched = partyMemberByTeamMember(member);
-          if (!matched) return null;
-          const realNick = wardenNicks.byChar.get(String(matched.id));
-          const nick = realNick || member.nick || matched.nick || `#${member.id}`;
-          return member.id === liveTeam.leaderId ? `★ ${nick}` : nick;
-        })
-        .filter(Boolean)
-    : [];
-  const liveTeamHtml =
-    liveTeam && liveTeamLabels.length
-      ? `<div class="pt-live-team" title="Состав группы в игре по записи Warden"><span>🎮 В игре:</span> <b>${escapeHtml(
-          liveTeamLabels.join(', ')
-        )}</b></div>`
-      : '';
-
   return `
         <article class="party-card-modern pt-card ${isExpanded ? 'is-expanded' : ''} ${isDraggable ? '' : 'is-none'}" data-party-name="${escapeHtml(name)}" style="${style}">
             <header class="party-card-header pt-head ${isDraggable ? 'draggable-area' : ''}" data-party-name="${escapeHtml(name)}" ${dragAttrs}>
@@ -239,7 +186,6 @@ function partyCardHtml(name, members) {
                 ${members.length ? avatarStackHtml(members, runningIds) : '<span class="muted pt-empty-note">Пока никого</span>'}
                 <div class="pt-online" title="В игре: ${runningMembers.length} из ${activeMembers.length} активных"><span style="width:${onlinePct}%"></span></div>
             </div>
-            ${liveTeamHtml}
             <div class="pt-actions">
                 <button class="pt-btn pt-btn-launch launch-party-action-btn" type="button" data-party-name="${escapeHtml(name)}" ${activeMembers.length ? '' : 'disabled'}
                         title="${launchReady ? 'Запустить всю пати по очереди: уже запущенные окна пропускаются (GameCenter выбирается по большинству участников)' : activeMembers.length ? `Готовы к запуску: ${launchReady} из ${activeMembers.length}. Остальным нужен GameCenter и запомненный вход — проблемные окна будут пропущены, причина в журнале` : 'В пати нет активных персонажей'}">

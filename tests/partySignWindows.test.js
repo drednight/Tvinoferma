@@ -185,16 +185,7 @@ describe('кнопка подписи окон в карточке пати', ()
     expect(mocks.focusClient).not.toHaveBeenCalled();
   });
 
-  it('живой состав в игре у каждой пати показывает только участников этой пати', () => {
-    state.parties.push({ id: 'p3', name: 'Третья', order: 3 });
-    state.characters.push({
-      id: 'c',
-      nick: 'Вв',
-      class: 'Лучник',
-      partyIds: ['p3'],
-      mainPartyId: 'p3',
-      gameCharacterId: 3
-    });
+  it('не дублирует состав игры отдельной нижней строкой в карточке пати', () => {
     const team = {
       leaderId: 1,
       updatedAt: '2026-12-28T10:00:00.000Z',
@@ -203,20 +194,10 @@ describe('кнопка подписи окон в карточке пати', ()
         { id: 2, nick: 'Бб', appCharacterId: 'b' }
       ]
     };
-    state.characters[0].gameCharacterId = 1;
-    state.characters[1].gameCharacterId = 2;
     state.characters[0].gameTeam = team;
     state.characters[1].gameTeam = team;
-    state.characters[2].gameTeam = team;
     renderParties();
-
-    const osnovaLive = cardOf('Основа').querySelector('.pt-live-team')?.textContent || '';
-    expect(osnovaLive).toContain('Аа');
-    expect(osnovaLive).not.toContain('Бб');
-    const farmLive = cardOf('Фарм').querySelector('.pt-live-team')?.textContent || '';
-    expect(farmLive).toContain('Бб');
-    expect(farmLive).not.toContain('Аа');
-    // В пати, где участников из этой игры нет, чужой состав не показывается
-    expect(cardOf('Третья').querySelector('.pt-live-team')).toBeNull();
+    expect(document.querySelector('.pt-live-team')).toBeNull();
+    expect(cardOf('Основа').textContent).not.toContain('🎮 В игре:');
   });
 });

@@ -14,7 +14,7 @@ mod imp {
     use std::thread::JoinHandle;
     use std::time::Duration;
     use tauri::{AppHandle, Emitter};
-    use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+    use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
     use windows::Win32::Graphics::Gdi::ScreenToClient;
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::Threading::GetCurrentThreadId;
@@ -23,12 +23,52 @@ mod imp {
     const CLIENT_CLASS: &str = "ElementClient Window";
 
     #[derive(Clone, Copy)]
-    struct ClickEvent {
-        pid: u32,
-        x: i32,
-        y: i32,
-        width: i32,
-        height: i32,
+    pub struct ClickEvent {
+        pub pid: u32,
+        pub x: i32,
+        pub y: i32,
+        pub width: i32,
+        pub height: i32,
+    }
+
+    /// Позиция курсора внутри активного игрового окна — для переключения по горячей клавише
+    /// на панель/ник участника без клика мышью.
+    pub fn cursor_event() -> Option<ClickEvent> {
+        unsafe {
+            let hwnd: HWND = GetForegroundWindow();
+            if hwnd.0.is_null() {
+                return None;
+            }
+            let mut class = [0u16; 64];
+            let len = GetClassNameW(hwnd, &mut class);
+            if len <= 0 || !String::from_utf16_lossy(&class[..len as usize]).eq(CLIENT_CLASS) {
+                return None;
+            }
+            let mut point = POINT::default();
+            GetCursorPos(&mut point).ok()?;
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            let mut rect = RECT::default();
+            if pid == 0
+                || GetClientRect(hwnd, &mut rect).is_err()
+                || rect.right <= 0
+                || rect.bottom <= 0
+                || !ScreenToClient(hwnd, &mut point).as_bool()
+                || point.x < 0
+                || point.y < 0
+                || point.x >= rect.right
+                || point.y >= rect.bottom
+            {
+                return None;
+            }
+            Some(ClickEvent {
+                pid,
+                x: point.x,
+                y: point.y,
+                width: rect.right,
+                height: rect.bottom,
+            })
+        }
     }
 
     thread_local! {
@@ -199,8 +239,19 @@ mod imp {
 
 #[cfg(not(windows))]
 mod imp {
+    #[derive(Clone, Copy)]
+    pub struct ClickEvent {
+        pub pid: u32,
+        pub x: i32,
+        pub y: i32,
+        pub width: i32,
+        pub height: i32,
+    }
     pub fn set_enabled(_app: tauri::AppHandle, _enabled: bool) -> Result<bool, String> {
         Ok(false)
+    }
+    pub fn cursor_event() -> Option<ClickEvent> {
+        None
     }
     pub fn shutdown() {}
 }
@@ -218,4 +269,18 @@ pub async fn party_click_watch(app: tauri::AppHandle, enabled: bool) -> Result<b
     tauri::async_runtime::spawn_blocking(move || set_enabled(app, enabled))
         .await
         .map_err(|e| e.to_string())?
+}
+
+/// Позиция курсора в активном окне игры для переключения по горячей клавише.
+#[tauri::command]
+pub fn party_click_cursor() -> Result<Option<serde_json::Value>, String> {
+    Ok(imp::cursor_event().map(|event| {
+        serde_json::json!({
+            "pid": event.pid,
+            "x": event.x,
+            "y": event.y,
+            "width": event.width,
+            "height": event.height
+        })
+    }))
 }

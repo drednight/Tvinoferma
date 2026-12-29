@@ -136,13 +136,7 @@ const repeatSettingsHtml = c =>
     )
     .join(
       ''
-    )}</select><small>При включённом повторе мыши кнопки передаются остальным проверенным клиентам только пока зажаты ровно выбранные модификаторы (Win не учитывается). Без модификатора клики остаются только в активном окне, исходный клик не блокируется. Передача кнопки запоминается до отпускания: клавишу можно отпустить раньше кнопки. Клавиатурный повтор не меняется, а служебные модификаторы не копируются клавиатурой. При совпадении с «Мышь только в активном окне» приоритет у активного окна; «ЛКМ только твинам» сохраняет приоритет для своего жеста.</small></label></fieldset><fieldset class="gm-repeat-device" data-repeat-focus><legend>🎯 Переключение на окно персонажа</legend><p>Нажмите назначенную клавишу в любом распознанном игровом окне — откроется окно выбранного персонажа. Работает при включённом переключателе «Сочетания клавиш».</p><label class="gm-field">Персонаж<select data-gm-focus-char><option value="">Выберите персонажа</option>${(
-    state.characters || []
-  )
-    .map(char => option(char.id, `${char.nick}${char.class ? ` — ${char.class}` : ''}`, c.focusCharacterId))
-    .join(
-      ''
-    )}</select></label><label class="gm-field">Клавиша или сочетание<input class="input" data-gm-focus-hotkey value="${esc(c.focusCharacterHotkey || '')}" placeholder="F8 или CTRL+ALT+F8"><small>Можно одну клавишу или любое поддерживаемое сочетание. Кнопка «Полная клавиатура» ниже помогает выбрать клавишу.</small></label></fieldset></div>`;
+    )}</select><small>При включённом повторе мыши кнопки передаются остальным проверенным клиентам только пока зажаты ровно выбранные модификаторы (Win не учитывается). Без модификатора клики остаются только в активном окне, исходный клик не блокируется. Передача кнопки запоминается до отпускания: клавишу можно отпустить раньше кнопки. Клавиатурный повтор не меняется, а служебные модификаторы не копируются клавиатурой. При совпадении с «Мышь только в активном окне» приоритет у активного окна; «ЛКМ только твинам» сохраняет приоритет для своего жеста.</small></label></fieldset><fieldset class="gm-repeat-device" data-repeat-team-panel><legend>🎯 Переключение на окно персонажа из панели группы</legend><p>Клик по нику или панели участника в игровом окне группы переключает на окно этого персонажа. Можно назначить клавишу или сочетание: наведите курсор на ник/панель в окне группы и нажмите её — откроется окно этого персонажа.</p><label class="gm-field"><input type="checkbox" data-gm-team-nick-click ${state.settings?.launcher?.switchOnTeamNickClick !== false ? 'checked' : ''}> Переключать по клику на ник / панель в группе<small>Ник определяется по области вокруг курсора (OCR Windows), поэтому порядок строк в группе не важен. Клик самой игры не блокируется.</small></label><label class="gm-field">Клавиша или сочетание для переключения под курсором<input class="input" data-gm-team-panel-hotkey value="${esc(c.partyPanelHotkey || '')}" placeholder="F8 или CTRL+ALT+F8"><small>Любая клавиша или поддерживаемое сочетание. Работает при включённом переключателе «Сочетания клавиш».</small></label></fieldset></div>`;
 export function mountGameMacros(host) {
   if (!host) return;
   activeHost = host;
@@ -329,8 +323,7 @@ export function mountGameMacros(host) {
       'mirrorTwinsModifier',
       'mirrorActiveModifier',
       'mirrorGateModifier',
-      'focusCharacterId',
-      'focusCharacterHotkey'
+      'partyPanelHotkey'
     ];
     const opened = config();
     const revision = JSON.stringify(keys.map(key => opened[key]));
@@ -361,21 +354,15 @@ export function mountGameMacros(host) {
           toast('Подтвердите экспериментальный глобальный ввод мыши.', 'error');
           return false;
         }
-        const focusCharacterId = value('[data-gm-focus-char]');
-        const focusHotkeyRaw = value('[data-gm-focus-hotkey]').trim();
-        const focusCharacterHotkey = focusHotkeyRaw ? chord(focusHotkeyRaw) : '';
-        if (focusHotkeyRaw && !focusCharacterHotkey) {
+        const panelHotkeyRaw = value('[data-gm-team-panel-hotkey]').trim();
+        const partyPanelHotkey = panelHotkeyRaw ? chord(panelHotkeyRaw) : '';
+        if (panelHotkeyRaw && !partyPanelHotkey) {
           toast('Пример сочетания: F8 или CTRL+ALT+F8.', 'error');
           return false;
         }
-        if (focusCharacterId && !focusCharacterHotkey) {
-          toast('Назначьте клавишу или сочетание для переключения на окно персонажа.', 'error');
-          return false;
-        }
-        if (focusCharacterHotkey && !focusCharacterId) {
-          toast('Выберите персонажа для переключения окна.', 'error');
-          return false;
-        }
+        const teamNickClick = modal.querySelector('[data-gm-team-nick-click]')?.checked !== false;
+        const previousLauncher = state.settings.launcher;
+        const previousTeamNickClick = previousLauncher?.switchOnTeamNickClick !== false;
         try {
           await save({
             mirrorKeyboardGlobalInput: keyboardGlobalInput,
@@ -386,9 +373,19 @@ export function mountGameMacros(host) {
             mirrorTwinsModifier: value('[data-gm-twins-modifier]'),
             mirrorActiveModifier: value('[data-gm-active-modifier]'),
             mirrorGateModifier: value('[data-gm-gate-modifier]'),
-            focusCharacterId,
-            focusCharacterHotkey
+            partyPanelHotkey
           });
+          if (previousTeamNickClick !== teamNickClick) {
+            state.settings.launcher = { ...(previousLauncher || {}), switchOnTeamNickClick: teamNickClick };
+            try {
+              await persist();
+            } catch (error) {
+              state.settings.launcher = previousLauncher;
+              throw error;
+            }
+            const module = await import('../launcher/teamNickClick.js');
+            await module.syncTeamNickClick().catch(() => {});
+          }
         } catch (error) {
           toast(error?.message || 'Не удалось сохранить настройки повтора.', 'error');
           return false;
@@ -405,12 +402,12 @@ export function mountGameMacros(host) {
     mouseGlobalInput?.addEventListener('change', () => {
       if (mouseConsentRow) mouseConsentRow.hidden = !mouseGlobalInput.checked;
     });
-    const focusHotkey = modal?.querySelector('[data-gm-focus-hotkey]');
-    if (focusHotkey) {
+    const panelHotkey = modal?.querySelector('[data-gm-team-panel-hotkey]');
+    if (panelHotkey) {
       const tools = document.createElement('div');
       tools.className = 'gm-key-tools';
-      tools.append(keyboardButton(focusHotkey));
-      focusHotkey.closest('label')?.after(tools);
+      tools.append(keyboardButton(panelHotkey));
+      panelHotkey.closest('label')?.after(tools);
     }
   };
   host.querySelector('[data-gm-multi-trial]').onclick = () =>

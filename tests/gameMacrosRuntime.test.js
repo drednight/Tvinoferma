@@ -453,22 +453,12 @@ describe('window switch and in-game point preview', () => {
       )
     ).toBe(false);
   });
-  it('registers a direct character-switch chord in repeat settings and focuses that window', async () => {
-    state.characters.push({ id: 'b', nick: 'Beta', partyIds: ['p'] });
-    const beta = { ...client, pid: 20, startedAt: 2000, hwnd: 200, title: 'Beta — Воин' };
-    invoke.mockImplementation(async command => (command === 'launcher_running_details' ? [client, beta] : null));
+  it('registers the group-panel hotkey that switches to the character under the cursor', async () => {
     state.settings.gameMacros.enabled = true;
-    state.settings.gameMacros.focusCharacterId = 'b';
-    state.settings.gameMacros.focusCharacterHotkey = 'CTRL+ALT+F9';
+    state.settings.gameMacros.partyPanelHotkey = 'CTRL+ALT+F9';
     await runtime.configure();
     const bindings = invoke.mock.calls.filter(([command]) => command === 'game_macro_bindings').at(-1)[1].bindings;
-    expect(bindings).toContainEqual({ id: 'focus-character', chord: 'CTRL+ALT+F9' });
-    await runtime.focusCharacter();
-    expect(
-      invoke.mock.calls
-        .filter(([command, args]) => command === 'game_macro_action' && args.action === 'focus')
-        .map(([, args]) => args.target.pid)
-    ).toEqual([20]);
+    expect(bindings).toContainEqual({ id: 'party-panel-hotkey', chord: 'CTRL+ALT+F9' });
   });
   it('shows command points only on the selected character and can show all compatible points', async () => {
     state.characters.push({ id: 'b', nick: 'Beta', partyIds: ['p'] });

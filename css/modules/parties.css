@@ -224,22 +224,6 @@
   border-radius: 3px;
 }
 
-.pt-live-team {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 6px;
-  padding: 0 14px 8px 17px;
-  font-size: 0.76rem;
-  color: var(--text-dim);
-  min-width: 0;
-}
-.pt-live-team b {
-  color: var(--text);
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-
 .pt-actions {
   display: flex;
   gap: var(--gap-sm);
