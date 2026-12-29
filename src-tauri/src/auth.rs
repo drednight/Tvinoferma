@@ -200,7 +200,13 @@ pub async fn check_login_status_http(
                 None
             };
             log_account_match(&app, &scope, account_match);
-            if status == "offline" && reason.as_deref() == Some("not_logged_in") {
+            if status == "online" {
+                // Проверка в видимом окне тоже должна обновлять банк кук:
+                // иначе фоновые скрипты продолжат брать старую сессию.
+                if let Some(window) = app.get_webview_window(&window_label(&char_id)) {
+                    save_session_cookies(&app, &window, &char_id, &scope).await;
+                }
+            } else if status == "offline" && reason.as_deref() == Some("not_logged_in") {
                 forget_session_cookies(&app, &char_id, &scope).await;
             }
             let mut payload = serde_json::json!({

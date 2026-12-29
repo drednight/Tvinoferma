@@ -6,7 +6,7 @@ import { persist } from '../../core/storage.js';
 import { escapeHtml } from '../../core/utils.js';
 import { formatCoins, needsCoinRecheck } from '../../core/coins.js';
 import { formatGameMoney } from '../../core/gameMoney.js';
-import { normalizeMailState, mailBadgeHtml, mailPanelHtml } from './mail.js';
+import { normalizeMailState, mailBadgeHtml } from './mail.js';
 import { toast, showModal, closeModal, confirmModal, openActionMenu } from '../../core/ui.js';
 import { renderParties } from '../parties/index.js';
 
@@ -68,9 +68,6 @@ import { partyColorCss } from '../parties/color.js';
 // Персонажи, видимые после фильтров (для «выбрать все»)
 let visibleIds = [];
 let showingCharacterArchive = false;
-// Раскрытые блоки почты в карточках и открытые письма переживают перерисовку сводки Warden.
-const expandedMailCards = new Set();
-const openMailLetters = new Set();
 
 const EYE_SVG_OPEN = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>`;
 const EYE_SVG_CLOSED = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>`;
@@ -867,11 +864,8 @@ function generateCardHTML(char, { archived = false } = {}) {
          <span>💰 Серебро <b class="card-wallet-silver">${formatGameMoney(char.gameSilver)}</b></span>
        </div>`
     : '';
-  const charId = String(char.id ?? '');
   const mail = normalizeMailState(char.mail);
-  const mailExpanded = !!charId && expandedMailCards.has(charId);
-  const mailBadge = mailBadgeHtml(mail, mailExpanded);
-  const mailPanel = mailExpanded ? mailPanelHtml(mail, charId, openMailLetters) : '';
+  const mailBadge = mailBadgeHtml(mail);
 
   // Предупреждение о балансе: видно сразу на карточке, а не только в профиле
   const coinWarn = needsCoinRecheck(char)
@@ -961,7 +955,6 @@ function generateCardHTML(char, { archived = false } = {}) {
            <span class="badge coins card-coins"><span aria-hidden="true"><svg class="ic" aria-hidden="true"><use href="#i-coin"/></svg></span><strong>${coinsDisplay}</strong></span>
            <div class="card-tags tag-list">${tagsHtml}</div>
         </div>
-        ${mailPanel}
 
         <div class="card-body">
            <div class="card-stats">
@@ -1263,40 +1256,8 @@ export async function openWelcome() {
 }
 
 function bindCharacterEvents(container, { archived = false } = {}) {
-  if (!container.dataset.mailLetterBound) {
-    container.dataset.mailLetterBound = 'true';
-    // Событие toggle не всплывает — ловим на фазе захвата, чтобы сохранить раскрытые письма.
-    container.addEventListener(
-      'toggle',
-      e => {
-        const details = e.target;
-        if (!details || details.tagName !== 'DETAILS') return;
-        const key = details.dataset?.mailLetter;
-        if (!key) return;
-        if (details.open) openMailLetters.add(key);
-        else openMailLetters.delete(key);
-      },
-      true
-    );
-  }
   container.onclick = async e => {
     const target = e.target;
-
-    const mailToggle = target.closest('.card-mail-toggle');
-    if (mailToggle) {
-      e.stopPropagation();
-      const id = mailToggle.closest('[data-char-id]')?.dataset.charId;
-      if (id) {
-        if (expandedMailCards.has(id)) expandedMailCards.delete(id);
-        else expandedMailCards.add(id);
-        renderFilteredGrid();
-      }
-      return;
-    }
-    if (target.closest('.card-mail-panel')) {
-      e.stopPropagation();
-      return;
-    }
 
     const restoreBtn = target.closest('.restore-character-action');
     if (restoreBtn) {
@@ -1551,7 +1512,7 @@ function renderBulkBar() {
     <button class="btn secondary small" data-bulk="promo" ${dis}>🎁 Промокод</button>
     <button class="btn secondary small" data-bulk="transfer" ${dis}>📦 Передать предметы</button>
     <button class="btn secondary small" data-bulk="shop" ${dis} title="Активация подарков: покупка за Древние монеты"><svg class="ic" aria-hidden="true"><use href="#i-coin"/></svg> Подарки</button>
-    <button class="btn secondary small" data-bulk="caravan" ${dis} title="Сундук караванщика: открыть сундуки в инвентаре">🧰 Сундук</button>
+    <button class="btn secondary small" data-bulk="caravan" ${dis} title="Сундуки и награды: открыть сундуки и выбрать награды">🧰 Сундук</button>
     <button class="btn secondary small" data-bulk="launch" ${dis} title="Запустить игру для выбранных по очереди">▶ Запустить</button>
     <button class="btn secondary small" data-bulk="tag-add" ${dis}>🏷 Добавить тег</button>
     <button class="btn secondary small" data-bulk="tag-remove" ${dis}>🏷 Убрать тег</button>

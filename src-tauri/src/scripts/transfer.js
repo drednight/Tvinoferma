@@ -264,8 +264,8 @@
       // Всё ещё страница передачи: диалог сайта мог остаться неподтверждённым — подтверждаем один раз
       confirmModal();
       var err = pageError();
-      if (err) { report(err, 'unknown'); return; }
-      if (TF.q('transfer.form')) { report(document.readyState === 'complete' ? 'complete' : 'loading', 'pending'); return; }
+      if (err) { report(err, 'rejected'); return; }
+      if (TF.q('transfer.form') || TF.isIntermediate()) { report(document.readyState === 'complete' ? 'complete' : 'loading', 'pending'); return; }
       report(bodyText.substring(0, 240), 'unknown');
       return;
     }

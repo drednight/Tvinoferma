@@ -1,13 +1,6 @@
-// Почта персонажа: нормализация сводки Warden и отображение в карточке.
+// Почта персонажа: нормализация сводки Warden и уведомление в карточке.
 import { describe, expect, it } from 'vitest';
-import {
-  formatMailTime,
-  mailBadgeHtml,
-  mailPanelHtml,
-  mailStateKey,
-  mailStatus,
-  normalizeMailState
-} from '../js/modules/characters/mail.js';
+import { mailBadgeHtml, mailStateKey, mailStatus, normalizeMailState } from '../js/modules/characters/mail.js';
 import { normalizeState } from '../js/core/state.js';
 
 const mail = (over = {}) => ({
@@ -44,8 +37,9 @@ const mail = (over = {}) => ({
 
 describe('почта: нормализация и состояние', () => {
   it('приводит сводку из Rust/state.json к стабильному виду и переживает normalizeState', () => {
-    const normalized = normalizeMailState(mail({ hasMail: undefined, has_mail: true }));
+    const normalized = normalizeMailState(mail({ hasMail: undefined, has_mail: true, snapshot_stale: true }));
     expect(normalized.hasMail).toBe(true);
+    expect(normalized.snapshotStale).toBe(true);
     expect(normalized.mails[0]).toMatchObject({
       index: 0,
       subject: 'Активка',
@@ -65,72 +59,25 @@ describe('почта: нормализация и состояние', () => {
     expect(mailStateKey(state.characters[0].mail)).toBe(mailStateKey(normalized));
   });
 
-  it('на маленькой карточке показывает «Письма: N» и отдельно состояние заполненного ящика', () => {
-    expect(mailStatus(mail({ count: 3 }))).toMatchObject({ kind: 'new', label: 'Письма: 3' });
-    expect(mailStatus(mail({ count: 40, full: true }))).toMatchObject({ kind: 'full', label: 'Письма: 40' });
-    expect(mailStatus(mail({ count: null, hasMail: true }))).toMatchObject({ kind: 'new', label: 'Есть письма' });
-    expect(mailStatus(mail({ count: 0, hasMail: false, mails: [] }))).toMatchObject({
-      kind: 'empty',
-      label: 'Писем: 0'
-    });
+  it('оставляет только уведомление «Есть почта» или «Почта заполнена», без количества', () => {
+    expect(mailStatus(mail({ count: 3 }))).toMatchObject({ kind: 'new', label: 'Есть почта' });
+    expect(mailStatus(mail({ count: 40, full: true }))).toMatchObject({ kind: 'full', label: 'Почта заполнена' });
+    expect(mailStatus(mail({ count: null, hasMail: true }))).toMatchObject({ kind: 'new', label: 'Есть почта' });
+    expect(mailStatus(mail({ count: 0, hasMail: false, mails: [] }))).toBeNull();
+    expect(mailStatus(mail({ known: false }))).toBeNull();
 
     const badge = mailBadgeHtml(mail({ count: 3 }));
-    expect(badge).toContain('data-mail-toggle');
-    expect(badge).toContain('Письма: 3');
+    expect(badge).toContain('data-mail-badge');
+    expect(badge).toContain('Есть почта');
     expect(badge).toContain('is-new');
-    expect(mailBadgeHtml(mail({ count: 40, full: true }))).toContain('is-full');
-  });
-
-  it('в раскрытой панели показывает количество, темы, отправителей, время, текст, вложения и действия', () => {
-    const html = mailPanelHtml(mail(), 'char-a', new Set(['char-a:0:1796498464']));
-    expect(html).toContain('Писем: 2');
-    expect(html).toContain('Активка');
-    expect(html).toContain('Овервайты');
-    expect(html).toContain('Crаg_Hack');
-    expect(html).toContain('05.12.2026');
-    expect(html).toContain('Текст письма');
-    expect(html).toContain('#42765 × 25');
-    expect(html).toContain('Текст письма не записан: в записи не было GETMAIL (4205)');
-    expect(html).toContain('Удалено');
-    expect(html).toContain('Старое письмо');
-    expect(html).toContain('Сохранено');
-    expect(html).toContain('open');
-  });
-
-  it('если почту не открывали, честно пишет, что количество и список пока неизвестны', () => {
-    const html = mailPanelHtml(
-      normalizeMailState({ known: true, count: null, hasMail: true, full: true, mails: [], events: [] }),
-      'a'
-    );
-    expect(html).toContain('Количество пока неизвестно');
-    expect(html).toContain('Ящик заполнен');
-    expect(html).toContain('Список писем появится');
-  });
-
-  it('время письма выводится по Москве', () => {
-    expect(formatMailTime(1_796_498_464)).toBe('05.12.2026 22:21');
-    expect(formatMailTime(0)).toBe('—');
-  });
-
-  it('HTML экранирует тему, отправителя и текст письма', () => {
-    const html = mailPanelHtml(
-      mail({
-        mails: [
-          {
-            index: 0,
-            subject: '<b>Тема</b>',
-            sender: '<img src=x>',
-            time: 1_796_498_464,
-            opened: true,
-            body: '<script>alert(1)</script>',
-            attachments: []
-          }
-        ]
-      }),
-      'a'
-    );
-    expect(html).not.toContain('<script>alert(1)</script>');
-    expect(html).not.toContain('<b>Тема</b>');
-    expect(html).toContain('&lt;b&gt;Тема&lt;/b&gt;');
+    expect(badge).not.toContain('data-mail-toggle');
+    expect(badge).not.toContain('Письма: 3');
+    expect(badge).not.toContain('card-mail-chevron');
+    expect(badge).toContain('assets/icons/mail/mail-new.webp');
+    const fullBadge = mailBadgeHtml(mail({ count: 40, full: true }));
+    expect(fullBadge).toContain('is-full');
+    expect(fullBadge).toContain('Почта заполнена');
+    expect(fullBadge).toContain('assets/icons/mail/mail-full.webp');
+    expect(mailBadgeHtml(mail({ count: 0, hasMail: false, mails: [] }))).toBe('');
   });
 });

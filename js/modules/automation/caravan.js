@@ -22,14 +22,50 @@ import {
   summarize,
   summaryText,
   taskLevel,
-  isRerunnable
+  isRerunnable,
+  chestTypeKey,
+  collectChestCards,
+  collectChoiceRewards,
+  parseRewardText,
+  normalizeWishlist,
+  resolveAccountChoice
 } from './caravanCore.js';
+import { siteItemIconHtml } from './siteItemIcon.js';
 import { runCaravanBatch } from './caravanRunner.js';
 import { chipsHtml, noteHtml, progressHtml, sectionHtml, setProgress } from './scriptUi.js';
 import { makeScriptReport } from './scriptReport.js';
 import { openScriptStatistics } from './scriptReportView.js';
 
 const byNick = (a, b) => String(a.nick).localeCompare(String(b.nick), 'ru');
+const RULES_KEY = 'tf_chest_wishlist_v2';
+
+function loadRules() {
+  try {
+    const raw = JSON.parse(window.localStorage?.getItem(RULES_KEY) || '{}');
+    return {
+      default: normalizeWishlist(raw?.default),
+      overrides: Array.isArray(raw?.overrides)
+        ? raw.overrides
+            .filter(item => item && ['character', 'party'].includes(item.scope) && typeof item.targetId === 'string')
+            .map(item => ({
+              id: String(item.id || ''),
+              scope: item.scope,
+              targetId: String(item.targetId),
+              rewards: normalizeWishlist(item.rewards)
+            }))
+        : []
+    };
+  } catch {
+    return { default: [], overrides: [] };
+  }
+}
+function saveRules(rules) {
+  try {
+    window.localStorage?.setItem(RULES_KEY, JSON.stringify(rules));
+  } catch {
+    /* квота/браузерный режим: правила останутся на время окна */
+  }
+}
 
 const cellHtml = row => {
   if (!row) return '<span class="promo-muted">⏳ в очереди</span>';
@@ -66,9 +102,14 @@ export function openCaravanDialog({ ids = [] } = {}) {
   let lastChars = [];
   let lastDry = false;
   let lastReports = []; // включает прошлые попытки текущего повтора
+  let currentCards = []; // карточки всех найденных сундуков из последней проверки
+  let currentRewards = []; // уникальные награды из сундуков с выбором
+  let rulesState = null; // разобранный выбор и конфликты для текущей проверки
+  let rules = loadRules();
+  let wishSeq = rules.overrides.length + 1;
 
   const dlg = openOverlay({
-    title: '🧰 Сундук караванщика',
+    title: '🧰 Сундуки и награды',
     wide: true,
     onClose: () => {
       if (running) {
@@ -125,8 +166,10 @@ export function openCaravanDialog({ ids = [] } = {}) {
         icon: '🧰',
         title: 'Что сделает это окно',
         text:
-          'Для каждого выбранного персонажа приложение зайдёт на сайт, откроет инвентарь, найдёт «Сундуки караванщика», ' +
-          'отметит в них все предметы и нажмёт «Перевести». Другие сундуки (например, «Подарочный мешок») не трогаются. ' +
+          'Для каждого выбранного персонажа приложение зайдёт на сайт, откроет инвентарь, найдёт сундуки-контейнеры ' +
+          'и откроет их. Где написано «вы получите» — заберёт все награды, где нужно выбрать одну — возьмёт первую ' +
+          'подходящую из списка желаний. Это только открытие сундуков на сайте: в игру награды передаются отдельно ' +
+          'в окне «Передача предметов». Открываются сундуки только у отмеченных персонажей — чтобы кого-то пропустить, снимите его галочку. ' +
           'Персонажи одного аккаунта делят один инвентарь — достаточно выбрать одного из них.'
       })}
       ${sectionHtml('Персонажи', {
@@ -144,8 +187,8 @@ export function openCaravanDialog({ ids = [] } = {}) {
     dlg.foot.innerHTML = `
       <span class="sd-foot-spacer"></span>
       <button class="btn ghost" data-act="close">✕ Закрыть</button>
-      <button class="btn primary" data-act="dry" title="Откроет инвентарь и посчитает «Сундуки караванщика», но ничего не откроет и не нажмёт">🔍 Проверить сайт</button>
-      <button class="btn secondary" data-act="start" title="Откроет инвентарь, найдёт «Сундуки караванщика», отметит все предметы и нажмёт «Перевести»">📦 Открыть сундуки</button>`;
+      <button class="btn primary" data-act="dry" title="Откроет инвентарь и покажет сундуки и награды, но ничего не откроет и не нажмёт">🔍 Проверить сайт</button>
+      <button class="btn secondary" data-act="start" title="Откроет инвентарь и сундуки по выбранным правилам">📦 Открыть сундуки</button>`;
     updateCount();
     dlg.foot.querySelector('[data-act=start]').disabled = true;
 
@@ -157,7 +200,7 @@ export function openCaravanDialog({ ids = [] } = {}) {
           const rows = new Map(lastRows.map(row => [row.charId, row]));
           const chars = state.characters.filter(char => ids.has(char.id)).sort(byNick);
           if (!chars.length) return '<p class="muted">Выберите персонажей слева.</p>';
-          return `<p class="promo-muted">Количество — по последней проверке сайта в этом окне. До проверки оно неизвестно; у персонажей одного аккаунта инвентарь общий.</p><div data-caravan-progress></div><div class="promo-scroll"><table class="promo-table caravan-plan-table"><thead><tr><th>Персонаж</th><th>Сундуки караванщика</th><th>Состояние</th><th data-caravan-quantity-head hidden>Перевести / открыть, шт.</th></tr></thead><tbody>${chars
+          return `<p class="promo-muted">Количество — по последней проверке сайта в этом окне. До проверки оно неизвестно; у персонажей одного аккаунта инвентарь общий.</p><div data-caravan-progress></div><div class="promo-scroll"><table class="promo-table caravan-plan-table"><thead><tr><th>Персонаж</th><th>Сундуки</th><th>Состояние</th><th data-caravan-quantity-head hidden>Перевести / открыть, шт.</th></tr></thead><tbody>${chars
             .map(char => {
               const row = rows.get(char.id);
               const count =
@@ -186,6 +229,267 @@ export function openCaravanDialog({ ids = [] } = {}) {
     updateCount();
   }
 
+  /* ------------------- сундуки и выбор наград --------------------- */
+
+  function accountMap(chars) {
+    const map = {};
+    for (const row of lastRows) if (row.accountKey) map[row.charId] = 'chest:' + row.accountKey;
+    return map;
+  }
+
+  function scannedGroups(chars = lastChars) {
+    return groupAccounts(chars, accountMap(chars));
+  }
+
+  function chestsForGroup(group) {
+    const seen = new Set();
+    const out = [];
+    for (const member of group.members) {
+      const row = lastRows.find(r => r.charId === member.id);
+      for (const chest of row?.chests || []) {
+        if (!chest.cartId || seen.has(chest.cartId)) continue;
+        seen.add(chest.cartId);
+        out.push(chest);
+      }
+    }
+    return out;
+  }
+
+  function rewardChip(reward, extra = '') {
+    const parsed = parseRewardText(reward);
+    return `<span class="chest-reward-chip">${siteItemIconHtml('', parsed.name)}<span>${escapeHtml(parsed.name)}${
+      parsed.qty > 1 ? ` <b>×${parsed.qty}</b>` : ''
+    }</span>${extra}</span>`;
+  }
+
+  function inventoryHtml() {
+    if (!currentCards.length) return '';
+    const groups = scannedGroups();
+    const cards = currentCards
+      .map(card => {
+        const cardGroups = groups.filter(group =>
+          chestsForGroup(group).some(chest => chestTypeKey(chest) === card.key)
+        );
+        const count = cardGroups.reduce(
+          (n, group) => n + chestsForGroup(group).filter(chest => chestTypeKey(chest) === card.key).length,
+          0
+        );
+        const nicks = cardGroups.map(group => group.members.map(member => member.nick).join(' / '));
+        const until = card.untils?.[0] ? ` · до ${card.untils[0]}` : '';
+        const modeNote = card.mode === 'one' ? `выбрать 1 из ${card.rewards.length}` : 'выдаются все награды';
+        return `<article class="chest-card">
+          <div class="chest-card-head">
+            ${siteItemIconHtml(card.image, card.name)}
+            <div class="chest-card-title">
+              <b>${escapeHtml(card.name)}</b>
+              <small class="promo-muted">${escapeHtml(`${modeNote}${count > 1 ? ` · ${count} шт.` : ''}${until}`)}</small>
+            </div>
+          </div>
+          <div class="chest-card-contents">
+            <span class="promo-muted">Что внутри:</span>
+            ${card.rewards.length ? card.rewards.map(reward => `<span class="chest-card-reward">${rewardChip(reward)}</span>`).join('') : '<span class="promo-muted">сайт не показал список наград</span>'}
+          </div>
+          <div class="promo-muted chest-card-accounts">Аккаунты: ${escapeHtml(nicks.join(', '))}</div>
+        </article>`;
+      })
+      .join('');
+    return `<section class="chest-inventory"><h4>Какие сундуки есть</h4><div class="chest-card-list">${cards}</div></section>`;
+  }
+
+  function getWishlist(scope) {
+    if (scope === 'default') {
+      rules.default = normalizeWishlist(rules.default);
+      return rules.default;
+    }
+    const index = Number(String(scope).slice(1));
+    const item = rules.overrides[index];
+    if (!item) return null;
+    item.rewards = normalizeWishlist(item.rewards);
+    return item.rewards;
+  }
+
+  function wishlistEditorHtml(scope) {
+    const selected = normalizeWishlist(getWishlist(scope) || []);
+    const options = currentRewards
+      .map(reward => {
+        const parsed = parseRewardText(reward);
+        const pos = selected.indexOf(reward);
+        const checked = pos !== -1;
+        return `<label class="chest-wish-option${checked ? ' is-checked' : ''}">
+          <input type="checkbox" data-wish-toggle="${escapeHtml(scope)}" data-wish-reward="${escapeHtml(reward)}"${checked ? ' checked' : ''}>
+          ${siteItemIconHtml('', parsed.name)}
+          <span>${escapeHtml(parsed.name)}${parsed.qty > 1 ? ` <b>×${parsed.qty}</b>` : ''}</span>
+          ${checked ? `<i class="chest-wish-pos">${pos + 1}</i>` : ''}
+        </label>`;
+      })
+      .join('');
+    const order = selected.length
+      ? `<div class="chest-wish-order"><span class="promo-muted">Порядок выбора (первая подходящая):</span>${selected
+          .map((reward, index) => {
+            const parsed = parseRewardText(reward);
+            return `<span class="chest-wish-chip">${siteItemIconHtml('', parsed.name)}<span>${index + 1}. ${escapeHtml(parsed.name)}</span>
+              <button type="button" class="btn ghost small" data-wish-move="up" data-wish-scope="${escapeHtml(scope)}" data-wish-reward="${escapeHtml(reward)}"${index === 0 ? ' disabled' : ''} title="Выше">↑</button>
+              <button type="button" class="btn ghost small" data-wish-move="down" data-wish-scope="${escapeHtml(scope)}" data-wish-reward="${escapeHtml(reward)}"${index === selected.length - 1 ? ' disabled' : ''} title="Ниже">↓</button>
+            </span>`;
+          })
+          .join('')}</div>`
+      : '<p class="promo-muted">Пока ничего не выбрано — отметьте хотя бы одну награду.</p>';
+    return `<div class="chest-wish-editor"><div class="chest-wish-options">${
+      options || '<p class="promo-muted">В найденных сундуках нет наград с выбором.</p>'
+    }</div>${order}</div>`;
+  }
+
+  function overrideProfileHtml(item, index) {
+    const parties = state.parties || [];
+    const chars = [...state.characters].sort(byNick);
+    const scope = item.scope === 'party' ? 'party' : 'character';
+    const targets = scope === 'party' ? parties : chars;
+    const targetOptions = targets.length
+      ? targets
+          .map(
+            target =>
+              `<option value="${escapeHtml(target.id)}"${String(item.targetId) === String(target.id) ? ' selected' : ''}>${escapeHtml(scope === 'party' ? target.name : target.nick)}</option>`
+          )
+          .join('')
+      : '<option value="">— нет —</option>';
+    return `<div class="chest-choice-block" data-choice-profile="${index}">
+      <div class="chest-choice-head">
+        <b>Особый выбор</b>
+        <select data-choice-field="scope" aria-label="Кому особый выбор"><option value="character"${scope === 'character' ? ' selected' : ''}>Персонаж</option><option value="party"${scope === 'party' ? ' selected' : ''}>Пати</option></select>
+        <select data-choice-field="target" aria-label="Кого">${targetOptions}</select>
+        <button type="button" class="btn ghost small" data-choice-remove="${index}">Убрать</button>
+      </div>
+      ${wishlistEditorHtml('o' + index)}
+    </div>`;
+  }
+
+  /** Разобрать выбор наград для всех просканированных аккаунтов. */
+  function evaluateRules() {
+    const cards = currentCards.filter(card => card.mode === 'one' && card.rewards.length > 1);
+    const groups = scannedGroups();
+    const byCard = new Map(cards.map(card => [card.key, []]));
+    const choices = new Map();
+    const issues = [];
+    for (const group of groups) {
+      const chests = chestsForGroup(group);
+      const nicks = group.members.map(member => member.nick).join(', ');
+      for (const card of cards) {
+        if (!chests.some(chest => chestTypeKey(chest) === card.key)) continue;
+        const res = resolveAccountChoice(
+          rules,
+          card.rewards,
+          group.members.map(member => ({
+            id: member.id,
+            nick: member.nick,
+            partyIds: member.partyIds || []
+          }))
+        );
+        byCard.get(card.key).push({ group, card, ...res });
+        if (res.conflict) {
+          const details = res.results
+            .map(r => {
+              if (r.conflict) return `${r.nick}: конфликт особого выбора`;
+              return r.reward ? `${r.nick}: ${r.reward}` : `${r.nick}: нет подходящей награды`;
+            })
+            .join('; ');
+          issues.push({
+            kind: 'conflict',
+            text: `«${card.name}»: у ${nicks} один аккаунт, но разный выбор (${details}) — нужна одна награда на аккаунт`
+          });
+        } else if (res.missing) {
+          issues.push({
+            kind: 'missing',
+            text: `«${card.name}»: для ${nicks} нет выбранной награды из списка желаний`
+          });
+        } else if (res.reward) {
+          choices.set(`${group.siteKey}|${card.key}`, res.reward);
+        }
+      }
+    }
+    return { byCard, groups, choices, issues };
+  }
+
+  function rulesSectionHtml() {
+    if (!currentCards.length) return '';
+    rulesState = evaluateRules();
+    const parts = [inventoryHtml()];
+    if (!currentRewards.length) {
+      return `${inventoryHtml()}<p class="promo-muted">Сундуков с выбором одной награды нет — все найденные сундуки выдадут награды целиком.</p>`;
+    }
+    const overrides = rules.overrides.map((item, index) => overrideProfileHtml(item, index)).join('');
+    const preview = currentCards
+      .filter(card => card.mode === 'one' && card.rewards.length > 1)
+      .map(card => {
+        const entries = rulesState.byCard.get(card.key) || [];
+        const byReward = new Map();
+        const bad = [];
+        for (const entry of entries) {
+          const nicks = entry.group.members.map(member => member.nick).join(' / ');
+          if (entry.conflict) {
+            bad.push(`«${card.name}»: ${nicks} — разный выбор у одного аккаунта`);
+            continue;
+          }
+          if (entry.missing) {
+            bad.push(`«${card.name}»: ${nicks} — нет подходящей награды в списке желаний`);
+            continue;
+          }
+          if (!byReward.has(entry.reward)) byReward.set(entry.reward, []);
+          byReward.get(entry.reward).push(nicks);
+        }
+        const lines = [...byReward.entries()]
+          .map(
+            ([reward, nicks]) =>
+              `<li>${rewardChip(reward)} — ${escapeHtml(nicks.join(', '))} <span class="promo-muted">(${nicks.length} акк.)</span></li>`
+          )
+          .join('');
+        return `<div class="chest-rule-preview-type">
+          <div class="chest-rule-preview-title">${siteItemIconHtml(card.image, card.name)} ${escapeHtml(card.name)}</div>
+          ${lines ? `<ul class="chest-rule-preview-list">${lines}</ul>` : ''}
+          ${bad.map(line => `<div class="promo-warn">⚠ ${escapeHtml(line)}</div>`).join('')}
+        </div>`;
+      })
+      .join('');
+    parts.push(`<section class="chest-choice-setup">
+      <h4>Что выбирать из сундуков</h4>
+      <p class="promo-muted">Отметьте желаемые награды в порядке приоритета. Для каждого сундука приложение возьмёт первую подходящую награду из списка — названия сундуков настраивать не нужно, новые сундуки подхватятся сами. Особый выбор можно задать для пати или персонажа.</p>
+      <div class="chest-choice-block">
+        <div class="chest-choice-head"><b>Основной выбор</b><span class="promo-muted">для всех, у кого нет особого выбора</span></div>
+        ${wishlistEditorHtml('default')}
+      </div>
+      ${overrides}
+      <button type="button" class="btn ghost small" data-choice-add>+ Особый выбор для пати или персонажа</button>
+      ${
+        rulesState.issues.length
+          ? `<div class="chest-rule-issues">${rulesState.issues.map(issue => `<div class="promo-warn">⚠ ${escapeHtml(issue.text)}</div>`).join('')}</div>`
+          : ''
+      }
+      <div class="chest-rule-preview"><b>Что получат аккаунты</b>${
+        preview || '<p class="promo-muted">Нет сундуков с выбором.</p>'
+      }</div>
+    </section>`);
+    return parts.join('');
+  }
+
+  function refreshRulesUI() {
+    const host = dlg.body.querySelector('[data-caravan-rules]');
+    if (!host) return;
+    host.innerHTML = rulesSectionHtml();
+  }
+
+  function choicesForGroup(group, state) {
+    const out = {};
+    for (const chest of chestsForGroup(group)) {
+      if (chest.mode !== 'one') continue;
+      if (chest.rewards.length === 1) {
+        out[chest.cartId] = [chest.rewards[0]];
+        continue;
+      }
+      const reward = state.choices.get(`${group.siteKey}|${chestTypeKey(chest)}`);
+      if (reward) out[chest.cartId] = [reward];
+    }
+    return out;
+  }
+
   /* --------------------------- запуск ---------------------------- */
 
   async function start(chars, { dry = false, historyReports = [] } = {}) {
@@ -197,7 +501,7 @@ export function openCaravanDialog({ ids = [] } = {}) {
     dlg.body.querySelectorAll('[data-caravan-limit],[name=caravan-amount]').forEach(input => {
       input.disabled = true;
     });
-    const task = startTask(`🧰 Сундук караванщика${dry ? ' (только подсчёт)' : ''}: ${chars.length} перс.`, {
+    const task = startTask(`🧰 Сундуки и награды${dry ? ' (только подсчёт)' : ''}: ${chars.length} перс.`, {
       total: chars.length,
       cancelable: true
     });
@@ -212,6 +516,19 @@ export function openCaravanDialog({ ids = [] } = {}) {
     task.watch(...chars.map(c => `char:${c.id}`));
     await task.ready?.();
     task.setStep(`${chars.length} перс., по ${browserSlots.max} одновременно, повторов до ${retries}`);
+
+    let choicesByChar = {};
+    if (!dry) {
+      currentCards = collectChestCards(lastRows);
+      currentRewards = collectChoiceRewards(currentCards);
+      rulesState = currentRewards.length ? evaluateRules() : null;
+      if (rulesState) {
+        for (const char of chars) {
+          const group = rulesState.groups.find(g => g.members.some(m => m.id === char.id));
+          if (group) choicesByChar[char.id] = choicesForGroup(group, rulesState);
+        }
+      }
+    }
     renderRunning(chars, signal, dry);
 
     let rows;
@@ -222,6 +539,7 @@ export function openCaravanDialog({ ids = [] } = {}) {
         dryRun: dry,
         limits: openAll ? undefined : limits,
         accountKeys: Object.fromEntries(lastRows.filter(r => r.accountKey).map(r => [r.charId, r.accountKey])),
+        choicesByChar,
         signal,
         task,
         invokeFn: invoke,
@@ -343,8 +661,14 @@ export function openCaravanDialog({ ids = [] } = {}) {
     }
     lastRows.forEach(updatePlanRow);
     dlg.body.querySelector('.caravan-plan-outcome')?.remove();
+    if (lastDry) {
+      currentCards = collectChestCards(lastRows);
+      currentRewards = collectChoiceRewards(currentCards);
+    }
+    rulesState = lastDry && currentRewards.length ? evaluateRules() : null;
     const outcome = document.createElement('section');
     outcome.className = 'caravan-plan-outcome';
+    const hasOpened = !lastDry && lastRows.some(row => Number(row.opened) > 0);
     outcome.innerHTML = `
       ${resultChips(s, lastDry)}
       ${
@@ -352,10 +676,16 @@ export function openCaravanDialog({ ids = [] } = {}) {
           ? `<section class="caravan-open-settings"><h4>Сколько сундуков открыть</h4><label><input type="radio" name="caravan-amount" value="all" ${openAll ? 'checked' : ''}> Открыть все найденные</label><label><input type="radio" name="caravan-amount" value="count" ${openAll ? '' : 'checked'}> Указать количество по аккаунтам</label></section>`
           : ''
       }
-      ${lastDry ? '<p class="promo-muted">Ничего не открыто и не нажато. Если сундуки найдены — можно открывать по-настоящему.</p>' : ''}
+      ${
+        lastDry
+          ? '<p class="promo-muted">Ничего не открыто и не нажато. Если сундуки найдены — можно открывать по-настоящему. Это только открытие сундуков на сайте; передача наград в игру — отдельно в «Передаче предметов».</p>'
+          : '<p class="promo-muted">Сундуки открыты на сайте. Награды теперь можно передать в игру в окне «Передача предметов».</p>'
+      }
+      ${lastDry ? '<div class="caravan-rules-host" data-caravan-rules></div>' : ''}
       ${s.unknown ? '<p class="promo-warn">❓ Результат не подтверждён: кнопка могла быть нажата. Проверьте инвентарь на сайте; автоматически такие строки не повторяются.</p>' : ''}
       ${s.partial ? '<p class="promo-warn">⚠ Часть сундуков осталась в инвентаре: «Повторить» откроет только их.</p>' : ''}`;
     dlg.body.querySelector('.sp-main').append(outcome);
+    if (lastDry) refreshRulesUI();
     const found = lastDry && s.found > 0;
     const quantityHead = dlg.body.querySelector('[data-caravan-quantity-head]');
     if (quantityHead) quantityHead.hidden = !found;
@@ -376,13 +706,19 @@ export function openCaravanDialog({ ids = [] } = {}) {
       <button class="btn ghost" data-act="back">← К списку</button>
       <button class="btn secondary" data-act="report">📋 Таблица действий</button>
       <span class="sd-foot-spacer"></span>
-      ${found ? '<button class="btn primary" data-act="real">📦 Открыть найденные сундуки</button>' : ''}
+      ${
+        hasOpened
+          ? '<button class="btn primary" data-act="to-transfer">➡ Перейти к передаче предметов</button>'
+          : found
+            ? '<button class="btn primary" data-act="real">📦 Открыть найденные сундуки</button>'
+            : ''
+      }
       ${
         lastDry
           ? '<button class="btn secondary" data-act="dry-again">👁 Ещё раз</button>'
           : `<button class="btn secondary" data-act="retry" ${s.rerun ? '' : 'disabled'}>🔁 Повторить${s.rerun ? ` (${s.rerun})` : ''}</button>`
       }
-      <button class="btn ${found ? 'ghost' : 'primary'}" data-act="close">Закрыть</button>`;
+      <button class="btn ${found || hasOpened ? 'ghost' : 'primary'}" data-act="close">Закрыть</button>`;
 
     layoutScriptWorkspace(dlg);
   }
@@ -427,6 +763,37 @@ export function openCaravanDialog({ ids = [] } = {}) {
   dlg.body.addEventListener('change', e => {
     const t = e.target;
     if (updateAmount(t)) return;
+    if (t.matches('[data-wish-toggle]')) {
+      const scope = t.dataset.wishToggle;
+      const reward = t.dataset.wishReward;
+      const list = getWishlist(scope);
+      if (!list) return;
+      if (t.checked) {
+        if (!list.includes(reward)) list.push(reward);
+      } else {
+        const index = list.indexOf(reward);
+        if (index !== -1) list.splice(index, 1);
+      }
+      saveRules(rules);
+      refreshRulesUI();
+      return;
+    }
+    if (t.matches('[data-choice-field]')) {
+      const block = t.closest('[data-choice-profile]');
+      const item = rules.overrides[Number(block?.dataset.choiceProfile)];
+      if (!item) return;
+      const field = t.dataset.choiceField;
+      if (field === 'scope') {
+        item.scope = t.value === 'party' ? 'party' : 'character';
+        const targets = item.scope === 'party' ? state.parties || [] : [...state.characters].sort(byNick);
+        item.targetId = String(targets[0]?.id ?? '');
+      } else if (field === 'target') {
+        item.targetId = String(t.value ?? '');
+      }
+      saveRules(rules);
+      refreshRulesUI();
+      return;
+    }
     if (t.matches('[data-id]')) {
       if (t.checked) selected.add(t.dataset.id);
       else selected.delete(t.dataset.id);
@@ -434,9 +801,60 @@ export function openCaravanDialog({ ids = [] } = {}) {
     }
   });
   dlg.body.addEventListener('click', e => {
+    const add = e.target.closest('[data-choice-add]');
+    if (add) {
+      const chars = [...state.characters].sort(byNick);
+      const target = chars.find(c => selected.has(c.id)) || chars[0];
+      if (target) {
+        rules.overrides.push({
+          id: `wish${Date.now().toString(36)}-${wishSeq++}`,
+          scope: 'character',
+          targetId: String(target.id),
+          rewards: []
+        });
+        saveRules(rules);
+        refreshRulesUI();
+      }
+      return;
+    }
+    const remove = e.target.closest('[data-choice-remove]');
+    if (remove) {
+      const index = Number(remove.dataset.choiceRemove);
+      if (Number.isInteger(index) && index >= 0) {
+        rules.overrides.splice(index, 1);
+        saveRules(rules);
+        refreshRulesUI();
+      }
+      return;
+    }
+    const move = e.target.closest('[data-wish-move]');
+    if (move) {
+      const list = getWishlist(move.dataset.wishScope);
+      const reward = move.dataset.wishReward;
+      if (list) {
+        const index = list.indexOf(reward);
+        const next = move.dataset.wishMove === 'up' ? index - 1 : index + 1;
+        if (index !== -1 && next >= 0 && next < list.length) {
+          [list[index], list[next]] = [list[next], list[index]];
+          saveRules(rules);
+          refreshRulesUI();
+        }
+      }
+      return;
+    }
     const q = e.target.closest('[data-q]');
     if (q) quickSelect(q.dataset.q);
   });
+
+  function rulesBrief() {
+    if (!rulesState || !currentCards.length) return '';
+    const parts = [];
+    for (const card of currentCards.filter(item => item.mode === 'one' && item.rewards.length > 1)) {
+      const rewards = [...new Set((rulesState.byCard.get(card.key) || []).map(entry => entry.reward).filter(Boolean))];
+      if (rewards.length) parts.push(`«${card.name}»: ${rewards.join(', ')}`);
+    }
+    return parts.join('; ');
+  }
 
   /** Подтверждение перед настоящим запуском: сундуки открываются необратимо. */
   let confirming = false;
@@ -444,9 +862,12 @@ export function openCaravanDialog({ ids = [] } = {}) {
     if (confirming || running) return false;
     confirming = true;
     try {
+      const brief = rulesBrief();
       return await confirmModal({
-        title: 'Открыть сундуки караванщика?',
-        text: `Персонажей: ${chars.length}. ${openAll ? 'Открыть все сундуки (до 500 за запуск).' : `Количество: ${chars.map(c => `${c.nick}: ${limits[c.id]}`).join(', ')}.`} В каждом «Сундуке караванщика» будут отмечены все предметы и нажато «Перевести». Действие необратимо. Другие сундуки не трогаются.`,
+        title: 'Открыть сундуки на сайте?',
+        text:
+          `Персонажей: ${chars.length}. ${openAll ? 'Открыть все найденные сундуки (до 500 за запуск).' : `Количество: ${chars.map(c => `${c.nick}: ${limits[c.id]}`).join(', ')}.`} ` +
+          `${brief ? `Награды: ${brief}. ` : ''}В сундуках будут отмечены выбранные награды и нажато «Перевести» — сундуки откроются на сайте, награды попадут в список передачи. Передача в игру выполняется отдельно в окне «Передача предметов».`,
         okText: `Открыть сундуки (${chars.length})`,
         danger: true
       });
@@ -492,6 +913,13 @@ export function openCaravanDialog({ ids = [] } = {}) {
       return;
     }
     if (act === 'real') {
+      currentCards = collectChestCards(lastRows);
+      currentRewards = collectChoiceRewards(currentCards);
+      rulesState = currentRewards.length ? evaluateRules() : null;
+      if (rulesState?.issues?.length) {
+        toast(rulesState.issues[0].text, 'warning');
+        return;
+      }
       const found = accountRepresentatives(lastChars).filter(
         c => (lastRows.find(r => r.charId === c.id)?.found || 0) > 0
       );
@@ -510,6 +938,13 @@ export function openCaravanDialog({ ids = [] } = {}) {
         return;
       }
       if (!running && (await confirmRun(chars))) await start(chars);
+      return;
+    }
+    if (act === 'to-transfer') {
+      const ids = lastChars.map(char => char.id);
+      dlg.close();
+      const { openTransferDialog } = await import('./transfer.js');
+      openTransferDialog({ ids });
       return;
     }
     if (act === 'retry') {

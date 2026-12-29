@@ -531,14 +531,14 @@ describe('transfer.js: result (история передачи)', () => {
     ).toBe('pending');
   });
 
-  it('страница передачи осталась без изменений → pending; сообщение об ошибке → unknown с текстом; нет входа → not_logged_in', () => {
+  it('страница передачи осталась без изменений → pending; сообщение об ошибке → rejected с текстом; нет входа → not_logged_in', () => {
     expect(run(fixture('site-promoitems.html'), 'result', {}).error).toBe('pending');
     const err = editDom(fixture('site-promoitems.html'), d =>
       d
         .querySelector('#content_top')
         .insertAdjacentHTML('afterend', '<div id="content_body"><div class="m_error">Что-то пошло не так</div></div>')
     );
-    expect(run(err, 'result', {})).toEqual({ data: 'Что-то пошло не так', error: 'unknown' });
+    expect(run(err, 'result', {})).toEqual({ data: 'Что-то пошло не так', error: 'rejected' });
     expect(run(fixture('site-warning.html'), 'result', {}).error).toBe('not_logged_in');
   });
 
@@ -576,6 +576,15 @@ describe('transfer.js: result (история передачи)', () => {
     expect(r.data).toMatchObject({ state: 'warning', onlyServer: '' });
     expect(r.data.message).toContain('передача сейчас недоступна');
     expect(run(fixture('site-warning.html'), 'result', {}).error).toBe('not_logged_in');
+  });
+
+  it('промежуточная страница переадресации после нажатия → pending, а не unknown', () => {
+    const r = run(
+      '<html><head><title>Подождите</title></head><body><p>Перенаправление…</p></body></html>',
+      'result',
+      {}
+    );
+    expect(r.error).toBe('pending');
   });
 
   it('подтверждение сайта осталось на экране → «Да» нажимается один раз', () => {

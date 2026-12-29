@@ -53,8 +53,8 @@ beforeEach(async () => {
 describe('форма «Сундук караванщика»', () => {
   it('заголовок, объяснение, онлайн выбраны; без выбора кнопки заблокированы', () => {
     openCaravanDialog();
-    expect($('.tf-dialog-title').textContent).toContain('Сундук караванщика');
-    expect($('.tf-dialog').textContent).toContain('«Сундуки караванщика»');
+    expect($('.tf-dialog-title').textContent).toContain('Сундуки и награды');
+    expect($('.tf-dialog').textContent).toContain('сундуки-контейнеры');
     expect($('[data-act="start"]').textContent).toContain('Открыть сундуки');
     expect($('[data-act="dry"]').textContent).toContain('Проверить сайт');
     expect($('[data-act="start"]').disabled).toBe(true);
@@ -151,6 +151,9 @@ describe('запуск', () => {
     expect(calls.every(c => c[1].dryRun === false)).toBe(true);
     expect($('.tf-dialog').textContent).toContain('Открыто сундуков: 2');
     expect($('.tf-dialog-sub').textContent).toContain('Открыто сундуков: 4');
+    expect($('[data-act="to-transfer"]').textContent).toContain('Перейти к передаче');
+    expect($('[data-act="to-transfer"]').textContent).toContain('предметов');
+    expect($('.tf-dialog').textContent).toContain('Передача предметов');
   });
 
   it('отказ в подтверждении — ничего не запускается', async () => {
@@ -392,14 +395,128 @@ it('does not open any inventory without a site account binding, even when chests
   expect(mocks.toast).toHaveBeenCalledWith(expect.stringContaining('Сайт не сообщил аккаунт'), 'warning');
 });
 
+describe('сундуки: карточки с наградами и выбор по списку желаний', () => {
+  const R1 = 'Томик стихов: Безупречность x 20';
+  const R2 = 'Купон «Гнев Джонса»';
+  const choice = {
+    cartId: '7',
+    name: 'Подарочный мешок',
+    image: 'https://cdn.pwonline.ru/img/promo_items/chest_1.png',
+    until: '20:09 03.04.2027',
+    mode: 'one',
+    rewards: [R1, R2],
+    state: 'found',
+    error: null,
+    items: []
+  };
+  const setupChoice = async ({ shared = false } = {}) => {
+    document.querySelectorAll('.modal-overlay').forEach(el => el.remove());
+    state.characters = [
+      { id: 'a', nick: 'Аа', partyIds: ['p1'] },
+      { id: 'b', nick: 'Бб', partyIds: ['p1'] }
+    ];
+    state.parties = [{ id: 'p1', name: 'Основная' }];
+    mocks.invoke.mockImplementation(async (_, a) =>
+      reply(a.charId, {
+        status: a.dryRun ? 'dry_run' : 'success',
+        dryRun: !!a.dryRun,
+        clicked: !a.dryRun,
+        opened: a.dryRun ? 0 : 1,
+        found: 1,
+        accountKey: shared ? 'c'.repeat(64) : String(a.charId).repeat(64),
+        chests: [choice]
+      })
+    );
+    openCaravanDialog({ ids: ['a', 'b'] });
+    $('[data-act="dry"]').click();
+    await wait(150);
+  };
+  const toggle = (scope, reward) => {
+    const el = document.querySelector(`[data-wish-toggle="${scope}"][data-wish-reward="${reward}"]`);
+    el.checked = true;
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+
+  it('показывает карточку сундука: название, иконку с сайта, что внутри и иконки наград', async () => {
+    await setupChoice();
+    const card = $('.chest-card');
+    expect(card).not.toBeNull();
+    expect(card.textContent).toContain('Подарочный мешок');
+    expect(card.textContent).toContain('выбрать 1 из 2');
+    expect(card.textContent).toContain('до 20:09 03.04.2027');
+    expect(card.textContent).toContain('Томик стихов: Безупречность');
+    expect(card.textContent).toContain('Купон «Гнев Джонса»');
+    const imgs = [...card.querySelectorAll('img')].map(img => img.getAttribute('src'));
+    expect(imgs).toContain('https://cdn.pwonline.ru/img/promo_items/chest_1.png');
+    expect(imgs.some(src => src.includes('poems-perfection.webp'))).toBe(true);
+    expect(imgs.some(src => src.includes('jones-blessing.webp'))).toBe(true);
+  });
+
+  it('основной выбор: отмечаем награду для всех — она уходит в choices', async () => {
+    await setupChoice();
+    toggle('default', R1);
+    expect($('.chest-rule-preview').textContent).toContain('Томик стихов: Безупречность');
+    expect($('.chest-rule-preview').textContent).toContain('Аа, Бб');
+    mocks.invoke.mockClear();
+    $('[data-act="real"]').click();
+    await wait(150);
+    const calls = mocks.invoke.mock.calls.filter(c => c[0] === 'open_caravan_chests');
+    expect(calls).toHaveLength(2);
+    expect(calls.every(c => c[1].choices?.['7']?.[0] === R1)).toBe(true);
+  });
+
+  it('особый выбор для персонажа заменяет основной и показывает, кому что достанется', async () => {
+    await setupChoice();
+    toggle('default', R1);
+    $('[data-choice-add]').click();
+    const block = $('[data-choice-profile="0"]');
+    const target = block.querySelector('[data-choice-field="target"]');
+    target.value = 'b';
+    target.dispatchEvent(new Event('change', { bubbles: true }));
+    toggle('o0', R2);
+    const preview = $('.chest-rule-preview').textContent;
+    expect(preview).toContain('Томик стихов: Безупречность');
+    expect(preview).toContain('Аа');
+    expect(preview).toContain('Купон «Гнев Джонса»');
+    expect(preview).toContain('Бб');
+    mocks.invoke.mockClear();
+    $('[data-act="real"]').click();
+    await wait(150);
+    const calls = mocks.invoke.mock.calls.filter(c => c[0] === 'open_caravan_chests');
+    expect(calls.find(c => c[1].charId === 'a')[1].choices['7']).toEqual([R1]);
+    expect(calls.find(c => c[1].charId === 'b')[1].choices['7']).toEqual([R2]);
+  });
+
+  it('без выбранной награды и при конфликте на общем аккаунте открытие не запускается', async () => {
+    await setupChoice();
+    $('[data-act="real"]').click();
+    await wait(30);
+    expect(mocks.toast).toHaveBeenCalledWith(expect.stringContaining('нет выбранной награды'), 'warning');
+    expect(mocks.invoke.mock.calls.filter(c => c[0] === 'open_caravan_chests' && !c[1].dryRun)).toHaveLength(0);
+
+    await setupChoice({ shared: true });
+    toggle('default', R1);
+    $('[data-choice-add]').click();
+    const target = $('[data-choice-profile="0"] [data-choice-field="target"]');
+    target.value = 'b';
+    target.dispatchEvent(new Event('change', { bubbles: true }));
+    toggle('o0', R2);
+    expect($('[data-caravan-rules]').textContent).toContain('разный выбор');
+    mocks.invoke.mockClear();
+    mocks.toast.mockClear();
+    $('[data-act="real"]').click();
+    await wait(50);
+    expect(mocks.toast).toHaveBeenCalledWith(expect.stringContaining('разный выбор'), 'warning');
+    expect(mocks.invoke).not.toHaveBeenCalled();
+  });
+});
+
 it('initial plan is a chest-count table, unknown before the website check and observed after returning to the list', async () => {
   mocks.invoke.mockImplementation(async (cmd, args) =>
     reply(args.charId, { status: 'dry_run', dryRun: true, clicked: false, opened: 0, found: 7 })
   );
   openCaravanDialog({ ids: ['a'] });
-  expect($('.caravan-plan-table thead').textContent).toBe(
-    'ПерсонажСундуки караванщикаСостояниеПеревести / открыть, шт.'
-  );
+  expect($('.caravan-plan-table thead').textContent).toBe('ПерсонажСундукиСостояниеПеревести / открыть, шт.');
   expect($('.caravan-plan-table tbody').textContent).toContain('Аа');
   expect($('.caravan-plan-table tbody').textContent).toContain('Не проверено');
   expect($('.caravan-plan-table tbody').textContent).not.toContain('0 шт.');

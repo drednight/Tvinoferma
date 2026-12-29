@@ -79,7 +79,7 @@ const withMail = () => ({
 });
 
 describe('почта на карточке персонажа', () => {
-  it('на маленькой карточке видно «Письма: 2», а панель раскрывается без перехода в профиль', async () => {
+  it('на карточке только значок «Есть почта», без панели и количества', async () => {
     vi.resetModules();
     vi.clearAllMocks();
     document.body.innerHTML = body;
@@ -91,26 +91,16 @@ describe('почта на карточке персонажа', () => {
     bindCharacters();
     renderCharacters();
 
-    const badge = document.querySelector('.card-mail-toggle');
+    const badge = document.querySelector('.card-mail-badge');
     expect(badge).not.toBeNull();
-    expect(badge.textContent).toContain('Письма: 2');
+    expect(badge.textContent).toContain('Есть почта');
+    expect(badge.textContent).not.toContain('2');
+    expect(badge.querySelector('.card-mail-ico')?.getAttribute('src')).toBe('assets/icons/mail/mail-new.webp');
     expect(document.querySelector('.card-mail-panel')).toBeNull();
-
-    badge.click();
-    expect(mocks.openCharacterProfile).not.toHaveBeenCalled();
-    const panel = document.querySelector('.card-mail-panel');
-    expect(panel).not.toBeNull();
-    expect(panel.textContent).toContain('Писем: 2');
-    expect(panel.textContent).toContain('Активка');
-    expect(panel.textContent).toContain('Текст письма');
-    expect(panel.textContent).toContain('#42765 × 25');
-
-    // Клик внутри панели (по письму) не должен открывать профиль.
-    panel.querySelector('summary')?.click();
-    expect(mocks.openCharacterProfile).not.toHaveBeenCalled();
+    expect(document.querySelector('.card-mail-toggle')).toBeNull();
   });
 
-  it('у карточки без данных о почте нет значка почты', async () => {
+  it('при заполненном ящике значок «Почта заполнена»', async () => {
     vi.resetModules();
     vi.clearAllMocks();
     document.body.innerHTML = body;
@@ -118,10 +108,43 @@ describe('почта на карточке персонажа', () => {
     const { renderCharacters, bindCharacters } = await import('../js/modules/characters/list.js');
     state.parties = [];
     state.archivedParties = [];
-    state.characters = [{ ...withMail(), mail: null, partyIds: [], mainPartyId: null }];
+    state.characters = [
+      {
+        ...withMail(),
+        mail: { known: true, count: 40, hasMail: true, full: true, mails: [], events: [] },
+        partyIds: [],
+        mainPartyId: null
+      }
+    ];
     bindCharacters();
     renderCharacters();
-    expect(document.querySelector('.card-mail-toggle')).toBeNull();
+    const badge = document.querySelector('.card-mail-badge');
+    expect(badge).not.toBeNull();
+    expect(badge.textContent).toContain('Почта заполнена');
+    expect(badge.classList.contains('is-full')).toBe(true);
+  });
+
+  it('у карточки без почты или с пустым ящиком значка почты нет', async () => {
+    vi.resetModules();
+    vi.clearAllMocks();
+    document.body.innerHTML = body;
+    const { state } = await import('../js/core/state.js');
+    const { renderCharacters, bindCharacters } = await import('../js/modules/characters/list.js');
+    state.parties = [];
+    state.archivedParties = [];
+    state.characters = [
+      { ...withMail(), mail: null, partyIds: [], mainPartyId: null },
+      {
+        ...withMail(),
+        id: 'b',
+        mail: { known: true, count: 0, hasMail: false, full: false, mails: [], events: [] },
+        partyIds: [],
+        mainPartyId: null
+      }
+    ];
+    bindCharacters();
+    renderCharacters();
+    expect(document.querySelector('.card-mail-badge')).toBeNull();
     expect(document.querySelector('.card-mail-panel')).toBeNull();
   });
 });

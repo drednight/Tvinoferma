@@ -55,11 +55,13 @@ export const STATUS_INFO = {
   success: { icon: '✅', label: 'Введён', level: 'ok' },
   already_used: { icon: '✅', label: 'Уже введён', level: 'ok' },
   invalid_code: { icon: '⛔', label: 'Недействительный код', level: 'warn' },
+  rejected: { icon: '⛔', label: 'Сайт отклонил', level: 'warn' },
   expired: { icon: '⌛', label: 'Срок действия кода истёк', level: 'warn' },
   not_logged_in: { icon: '🔴', label: 'Нет входа', level: 'warn' },
   challenge: { icon: '🛡️', label: 'Нужна проверка безопасности', level: 'warn' },
   needs_choice: { icon: '❔', label: 'Нужно выбрать аккаунт вручную', level: 'warn' },
   dry_run: { icon: '👁', label: 'Пробный запуск: кнопка найдена, не нажата', level: 'info' },
+  not_applied: { icon: '⚠️', label: 'Не активировался — можно повторить', level: 'warn' },
   unknown: { icon: '❓', label: 'Результат не распознан — проверьте вручную', level: 'warn' },
   error: { icon: '❌', label: 'Ошибка', level: 'error' },
   cancelled: { icon: '⏹', label: 'Остановлено кнопкой «Стоп» — не вводился', level: 'info' },
@@ -164,7 +166,7 @@ export const isRerunnable = row =>
   !row.dryRun &&
   !row.uncertain &&
   row.status !== 'unknown' &&
-  (!row.clicked || isInvalid(row.status));
+  (!row.clicked || isInvalid(row.status) || row.status === 'not_applied');
 
 /** Общий итог по набору строк. */
 export function summarize(rows) {
@@ -177,7 +179,9 @@ export function summarize(rows) {
     alreadyUsed: count(r => r.status === 'already_used' && !r.skipped),
     skipped: count(r => r.skipped && isOk(r.status)),
     invalid: count(r => isInvalid(r.status)),
+    rejected: count(r => r.status === 'rejected'),
     unknown: count(r => r.status === 'unknown'),
+    notApplied: count(r => r.status === 'not_applied'),
     notRun: count(r => r.status === 'not_run' || r.status === 'cancelled'),
     rerun: count(isRerunnable),
     dry: count(r => r.status === 'dry_run'),
@@ -185,6 +189,8 @@ export function summarize(rows) {
       r =>
         !isOk(r.status) &&
         !isInvalid(r.status) &&
+        r.status !== 'rejected' &&
+        r.status !== 'not_applied' &&
         r.status !== 'unknown' &&
         r.status !== 'dry_run' &&
         r.status !== 'not_run' &&

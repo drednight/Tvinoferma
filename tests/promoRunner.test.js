@@ -162,7 +162,7 @@ describe('runPromoBatch: пропуск, повторы, стоп', () => {
     expect(invokeFn).toHaveBeenCalledTimes(3);
     expect(rows[0].status).toBe('success');
     expect(sleepFn.mock.calls.map(c => c[0])).toEqual([100, 200]);
-    expect(invokeFn.mock.calls.map(c => c[1].timeoutSeconds)).toEqual([25, 40, 55]);
+    expect(invokeFn.mock.calls.map(c => c[1].timeoutSeconds)).toEqual([35, 50, 65]);
   });
 
   it('retries=0 — без повторов; после нажатия кнопки повторов нет никогда', async () => {

@@ -57,6 +57,7 @@ fn classify_inspect(res: Wait) -> Result<(String, String), (&'static str, String
                 "invalid_code" => "invalid_code",
                 "expired" => "expired",
                 "already_used" => "already_used",
+                "rejected" => "rejected",
                 "needs_choice" => "needs_choice",
                 // /pin/<код> не подставил код в поле: сами мы его не вводим и ничего не нажимаем
                 "code_not_filled" => return Err(("error", "code_not_filled".to_string())),
@@ -107,9 +108,14 @@ fn classify_result(res: Wait) -> Outcome {
             "invalid_code" => Outcome::new("invalid_code", None, text(&data)),
             "expired" => Outcome::new("expired", None, text(&data)),
             "not_logged_in" => Outcome::new("not_logged_in", None, text(&data)),
+            // Страница показала сообщение об ошибке с незнакомым текстом: это ответ сайта
+            // «код не принят», а не неясный результат нажатия.
+            "rejected" => Outcome::new("rejected", None, text(&data)),
+            // «Проверка безопасности» после нажатия: код не подтверждён, но это не «не распознано».
+            "challenge" => Outcome::new("challenge", Some("challenge".to_string()), None),
             // «Пустой пин-код» после нажатия: сайт не получил код, результат неясен
             "unknown" | "code_empty" => Outcome::new("unknown", None, text(&data)),
-            // страница после нажатия не изменилась / показала проверку безопасности
+            // страница после нажатия не изменилась
             _ => Outcome::new("unknown", Some(err.clone()), None),
         },
     }
@@ -213,35 +219,54 @@ pub async fn activate_promo(
     }
 
     let scope = format!("char:{}", char_id);
-    let timeout = timeout_seconds.unwrap_or(25).max(5);
+    let timeout = timeout_seconds.unwrap_or(35).max(5);
     let url = format!("{}{}", PIN_URL, code);
-    let task = pool::acquire(&app, &char_id, &url).await?;
-    tf_log(&app, &scope, "info", task.describe());
-    navigate_scoped(task.window(), &url, &scope).await?;
+    let mut task = pool::acquire(&app, &char_id, &url).await?;
+    let mut retried_from_profile = false;
 
-    // 1. Осмотр страницы (только чтение)
-    let inspect = eval_and_wait(
-        task.window(),
-        &pin_script("inspect", &code, "", &hints),
-        PREFIX,
-        timeout,
-        &scope,
-    )
-    .await;
-    let (label, sig) = match classify_inspect(inspect) {
-        Ok(ready) => ready,
-        Err((status, error)) => {
-            tf_log(
-                &app,
-                &scope,
-                "warn",
-                format!("Промокод не применён: {}", error),
-            );
-            // Вход на сайте был, если страница отвечала не «нет входа» и не «проверка безопасности»
-            let logged_in = !matches!(status, "not_logged_in" | "challenge") && error != "timeout";
-            task.finish(Some(&char_id), true, logged_in).await;
-            let err = (status == "error").then_some(error.as_str());
-            return Ok(payload(&char_id, status, err, None, false, dry));
+    // 1. Осмотр страницы (только чтение).
+    // Если сессия из банка кук оказалась устаревшей, а сайт ответил «нет входа»,
+    // пробуем ещё раз в профиле персонажа: в нём вход мог остаться свежим.
+    let (label, sig) = loop {
+        tf_log(&app, &scope, "info", task.describe());
+        navigate_scoped(task.window(), &url, &scope).await?;
+        let inspect = eval_and_wait(
+            task.window(),
+            &pin_script("inspect", &code, "", &hints),
+            PREFIX,
+            timeout,
+            &scope,
+        )
+        .await;
+        match classify_inspect(inspect) {
+            Ok(ready) => break ready,
+            Err((status, error)) => {
+                if status == "not_logged_in" && task.used_bank() && !retried_from_profile {
+                    tf_log(
+                        &app,
+                        &scope,
+                        "warn",
+                        "Сессия из банка кук не подошла — проверяю вход в профиле персонажа",
+                    );
+                    let _ = crate::cookie_bank::bank_forget(app.clone(), char_id.clone()).await;
+                    task.finish(None, true, false).await;
+                    retried_from_profile = true;
+                    task = pool::acquire_profile(&app, &char_id, &url).await?;
+                    continue;
+                }
+                tf_log(
+                    &app,
+                    &scope,
+                    "warn",
+                    format!("Промокод не применён: {}", error),
+                );
+                // Вход на сайте был, если страница отвечала не «нет входа» и не «проверка безопасности»
+                let logged_in =
+                    !matches!(status, "not_logged_in" | "challenge") && error != "timeout";
+                task.finish(Some(&char_id), true, logged_in).await;
+                let err = (status == "error").then_some(error.as_str());
+                return Ok(payload(&char_id, status, err, None, false, dry));
+            }
         }
     };
 
@@ -301,7 +326,63 @@ pub async fn activate_promo(
         &scope,
     )
     .await;
-    let out = classify_result(result);
+    let mut out = classify_result(result);
+    // Неясный ответ после нажатия перепроверяем только чтением: открываем /pin/<КОД> ещё раз.
+    // Если сайт теперь пишет «уже активирован» — код точно введён; если снова форму — не введён.
+    // Это убирает ложные «результат не распознан», когда страница успеха пришла в другом виде.
+    if matches!(out.status, "unknown" | "rejected" | "challenge") {
+        tf_log(
+            &app,
+            &scope,
+            "info",
+            "Проверяю страницу кода ещё раз, чтобы подтвердить результат",
+        );
+        if navigate_scoped(task.window(), &url, &scope).await.is_ok() {
+            let check = eval_and_wait(
+                task.window(),
+                &pin_script("inspect", &code, "", &hints),
+                PREFIX,
+                timeout.min(30).max(10),
+                &scope,
+            )
+            .await;
+            match classify_inspect(check) {
+                Err((status, _)) if status == "already_used" => {
+                    out = Outcome {
+                        status: "success",
+                        error: None,
+                        detail: Some(
+                            "Код введён — подтверждено повторной проверкой страницы".to_string(),
+                        ),
+                        rewards: out.rewards,
+                    };
+                }
+                Ok(_) => {
+                    if out.status == "unknown" {
+                        out = Outcome::new(
+                            "not_applied",
+                            None,
+                            Some(
+                                "после нажатия код не активировался — сайт снова предлагает его ввести"
+                                    .to_string(),
+                            ),
+                        );
+                    }
+                }
+                Err((status, error)) => {
+                    if matches!(status, "invalid_code" | "expired" | "rejected") {
+                        out = Outcome::new(
+                            if status == "rejected" { "rejected" } else { status },
+                            None,
+                            Some(error),
+                        );
+                    } else if status == "not_logged_in" && out.status == "unknown" {
+                        out = Outcome::new("not_logged_in", None, Some(error));
+                    }
+                }
+            }
+        }
+    }
     tf_log(
         &app,
         &scope,
@@ -375,6 +456,7 @@ mod tests {
         assert_eq!(e("challenge").unwrap_err().0, "challenge");
         assert_eq!(e("invalid_code").unwrap_err().0, "invalid_code");
         assert_eq!(e("already_used").unwrap_err().0, "already_used");
+        assert_eq!(e("rejected").unwrap_err().0, "rejected");
         assert_eq!(e("needs_choice").unwrap_err().0, "needs_choice");
         assert_eq!(
             e("pending").unwrap_err(),
@@ -415,10 +497,13 @@ mod tests {
         let none = classify_result(None);
         assert_eq!(none.status, "unknown");
         assert_eq!(none.error.as_deref(), Some("timeout"));
-        for e in ["pending", "challenge", "code_empty"] {
+        for e in ["pending", "code_empty"] {
             let r = classify_result(Some((Some(e.to_string()), Value::Null)));
             assert_eq!(r.status, "unknown", "{e}");
         }
+        // «Проверка безопасности» после нажатия — отдельный статус, а не «не распознано»
+        let challenge = classify_result(Some((Some("challenge".to_string()), Value::Null)));
+        assert_eq!(challenge.status, "challenge");
     }
 
     #[test]
@@ -435,6 +520,13 @@ mod tests {
         assert_eq!(r("invalid_code"), "invalid_code");
         assert_eq!(r("expired"), "expired");
         assert_eq!(r("not_logged_in"), "not_logged_in");
+        assert_eq!(r("rejected"), "rejected");
+        let rejected = classify_result(Some((
+            Some("rejected".to_string()),
+            json!("Попробуйте позже"),
+        )));
+        assert_eq!(rejected.status, "rejected");
+        assert_eq!(rejected.detail.as_deref(), Some("Попробуйте позже"));
     }
 
     #[test]

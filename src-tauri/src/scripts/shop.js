@@ -227,7 +227,7 @@
       return;
     }
     if (!all.length) {
-      if (mode === 'after') { report(bodyText.substring(0, 240), 'other_page'); return; }
+      if (mode === 'after' && !TF.isIntermediate()) { report(bodyText.substring(0, 240), 'other_page'); return; }
       report(document.readyState === 'complete' ? 'complete' : 'loading', 'pending');
       return;
     }

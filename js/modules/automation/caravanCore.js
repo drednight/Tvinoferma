@@ -42,7 +42,11 @@ const OWN_ERROR_TEXT = {
   scan_required: 'Сначала проверьте сайт: для открытия нужен подтверждённый аккаунт инвентаря.',
   inventory_limit: 'Найдено больше 500 сундуков. Автоматическое открытие не запущено.',
   account_changed: 'Аккаунт сайта изменился после подсчёта. Проверьте сайт заново.',
-  form_not_found: 'на странице сундука нет формы (возможно, сайт изменил вёрстку)'
+  form_not_found: 'на странице сундука нет формы (возможно, сайт изменил вёрстку)',
+  choice_required: 'не выбрана награда для сундука с выбором',
+  bad_choice: 'для сундука с выбором нужно выбрать ровно одну награду',
+  reward_not_found: 'выбранной награды нет среди предметов сундука (сайт изменил набор)',
+  reward_ambiguous: 'выбранная награда совпала с несколькими предметами сундука'
 };
 export const caravanErrorText = code => OWN_ERROR_TEXT[code] || errorText(code);
 
@@ -82,7 +86,11 @@ export function rowFromPayload(char, payload, error) {
   const chests = Array.isArray(payload.chests)
     ? payload.chests.map(c => ({
         cartId: String(c?.cartId ?? ''),
+        name: String(c?.name ?? ''),
         until: String(c?.until ?? ''),
+        mode: c?.mode === 'one' ? 'one' : 'all',
+        rewards: Array.isArray(c?.rewards) ? c.rewards.map(String).filter(Boolean) : [],
+        image: String(c?.image ?? ''),
         state: String(c?.state ?? 'found'),
         error: c?.error ? String(c.error) : null,
         items: Array.isArray(c?.items) ? c.items.map(String) : []
@@ -145,7 +153,7 @@ export function rowLabel(row) {
     case 'partial':
       return `Открыто ${row.opened} из ${row.found}`;
     case 'dry_run':
-      return `Сундуков караванщика: ${row.found}`;
+      return `Сундуков: ${row.found}`;
     case 'unknown':
       return row.uncertain
         ? 'Неизвестно, было ли нажатие — проверьте инвентарь'
@@ -161,7 +169,7 @@ export function rowLabel(row) {
 export function rowNotes(row) {
   const notes = [];
   if (row.detail) notes.push(row.detail);
-  if (row.other) notes.push(`Других сундуков (не трогали): ${row.other}`);
+  if (row.other) notes.push(`Пропущено сундуков без номера: ${row.other}`);
   if (row.truncated) notes.push(`Сверх лимита за запуск: ${row.truncated} — запустите ещё раз`);
   if (row.status === 'unknown')
     notes.push('Проверьте инвентарь на сайте; автоматически эти сундуки повторно не открываются вслепую');
@@ -172,11 +180,133 @@ export function rowNotes(row) {
 
 /** Строка про один сундук для подробного списка и журнала. */
 export function chestLine(c) {
-  const parts = [`${chestStateLabel(c.state)} №${c.cartId}`];
+  const name = c.name ? ` «${c.name}»` : '';
+  const parts = [`${chestStateLabel(c.state)}${name} №${c.cartId}`];
   if (c.until) parts.push(`до ${c.until}`);
   if (c.items?.length) parts.push(`предметов: ${c.items.length}`);
   if (c.error) parts.push(caravanErrorText(c.error));
   return parts.join(' · ');
+}
+
+/* ------------------------------------------------------------------ */
+/*  Сундуки: карточки с содержимым и выбор наград по списку желаний    */
+/* ------------------------------------------------------------------ */
+
+/** Ключ для объединения одинаковых сундуков в карточку. */
+export const chestTypeKey = chest =>
+  JSON.stringify([
+    String(chest?.name || '').trim(),
+    chest?.mode === 'one' ? 'one' : 'all',
+    Array.isArray(chest?.rewards) ? chest.rewards.map(String) : []
+  ]);
+
+/** Уникальные карточки сундуков из результатов проверки: что есть и что внутри. */
+export function collectChestCards(rows) {
+  const map = new Map();
+  for (const row of rows || []) {
+    for (const chest of row?.chests || []) {
+      if (!chest || !chest.name) continue;
+      const key = chestTypeKey(chest);
+      if (!map.has(key)) {
+        map.set(key, {
+          key,
+          name: chest.name,
+          image: chest.image || '',
+          mode: chest.mode === 'one' ? 'one' : 'all',
+          rewards: Array.isArray(chest.rewards) ? [...chest.rewards] : [],
+          untils: [],
+          count: 0
+        });
+      }
+      const card = map.get(key);
+      card.count++;
+      if (chest.until && !card.untils.includes(chest.until)) card.untils.push(chest.until);
+      if (!card.image && chest.image) card.image = chest.image;
+    }
+  }
+  return [...map.values()];
+}
+
+/** Разобрать строку награды «Название x 20» на название и количество. */
+export function parseRewardText(text) {
+  const raw = String(text ?? '').trim();
+  const m = raw.match(/^(.*?)(?:\s*[xх×]\s*(\d+))?$/i);
+  const name = String(m?.[1] || raw).trim();
+  const qty = m?.[2] ? Math.max(1, Number(m[2])) : 1;
+  return { name, qty, label: raw };
+}
+
+/** Все уникальные награды из сундуков с выбором (для списка «что хотим получить»). */
+export function collectChoiceRewards(cards) {
+  const out = [];
+  const seen = new Set();
+  for (const card of cards || []) {
+    if (card?.mode !== 'one') continue;
+    for (const reward of card.rewards || []) {
+      if (reward && !seen.has(reward)) {
+        seen.add(reward);
+        out.push(reward);
+      }
+    }
+  }
+  return out;
+}
+
+export const normalizeWishlist = list => [
+  ...new Set((Array.isArray(list) ? list : []).map(v => String(v ?? '').trim()).filter(Boolean))
+];
+
+/** Список желаний персонажа: особый для персонажа/пати, иначе основной. */
+export function resolveWishlist(rules, charId, partyIds = []) {
+  const parties = new Set((partyIds || []).map(String));
+  const matched = (rules?.overrides || []).filter(
+    item =>
+      item &&
+      ((item.scope === 'character' && String(item.targetId) === String(charId)) ||
+        (item.scope === 'party' && parties.has(String(item.targetId))))
+  );
+  if (matched.length > 1) {
+    const lists = matched.map(item => normalizeWishlist(item.rewards));
+    const first = JSON.stringify(lists[0]);
+    if (!lists.every(list => JSON.stringify(list) === first)) return { rewards: [], conflict: true, source: null };
+    return { rewards: lists[0], conflict: false, source: 'override' };
+  }
+  if (matched.length === 1)
+    return { rewards: normalizeWishlist(matched[0].rewards), conflict: false, source: 'override' };
+  return { rewards: normalizeWishlist(rules?.default), conflict: false, source: 'default' };
+}
+
+/** Первая доступная награда из списка желаний (порядок = приоритет). */
+export function pickChestReward(rewards, wishlist) {
+  const available = new Set((Array.isArray(rewards) ? rewards : []).map(String));
+  for (const want of wishlist || []) if (available.has(String(want))) return String(want);
+  return null;
+}
+
+/**
+ * Выбор награды на аккаунт: все персонажи одного аккаунта должны прийти к одной
+ * награде из содержимого сундука; иначе конфликт/награда не выбрана.
+ */
+export function resolveAccountChoice(rules, chestRewards, members) {
+  const list = Array.isArray(members) ? members : [];
+  const results = list.map(member => {
+    const profile = resolveWishlist(rules, member?.id, member?.partyIds || []);
+    return {
+      charId: String(member?.id ?? ''),
+      nick: String(member?.nick ?? ''),
+      ...profile,
+      reward: profile.conflict ? null : pickChestReward(chestRewards, profile.rewards)
+    };
+  });
+  const profileConflict = results.some(r => r.conflict);
+  const chosen = [...new Set(results.map(r => r.reward).filter(Boolean))];
+  const conflict = profileConflict || chosen.length > 1;
+  return {
+    reward: !conflict && chosen.length === 1 ? chosen[0] : null,
+    conflict,
+    missing: !conflict && chosen.length === 0,
+    results
+  };
 }
 
 /** Сводка по набору строк. */
@@ -205,7 +335,7 @@ export function summaryText(rows, { dry = false, stopped = false } = {}) {
   const s = summarize(rows);
   const head = stopped ? 'Остановлено. ' : '';
   if (dry) {
-    return `${head}Пробный запуск: сундуков караванщика ${s.found} у ${s.dry} из ${s.total} перс.${s.nothing ? `; пусто у ${s.nothing}` : ''}${s.noLogin ? `; без входа: ${s.noLogin}` : ''}${s.failed + s.challenge ? `; проблем: ${s.failed + s.challenge}` : ''}. Ничего не открыто`;
+    return `${head}Пробный запуск: сундуков ${s.found} у ${s.dry} из ${s.total} перс.${s.nothing ? `; пусто у ${s.nothing}` : ''}${s.noLogin ? `; без входа: ${s.noLogin}` : ''}${s.failed + s.challenge ? `; проблем: ${s.failed + s.challenge}` : ''}. Ничего не открыто`;
   }
   const bits = [`Открыто сундуков: ${s.opened}`];
   if (s.nothing) bits.push(`без сундуков: ${s.nothing} перс.`);

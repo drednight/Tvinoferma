@@ -79,7 +79,7 @@ fn build_menu<R: Runtime, M: Manager<R>>(
     let caravan = MenuItem::with_id(
         app,
         CARAVAN_ACTION,
-        "🧰 Сундук караванщика",
+        "🧰 Сундуки и награды",
         true,
         None::<&str>,
     )?;

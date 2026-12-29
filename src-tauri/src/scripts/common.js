@@ -49,8 +49,15 @@ window.__TF = (function () {
     },
     /** Сайт показывает «Проверку безопасности» или страница ещё грузится. */
     isChallenge: function () {
+      var body = String((document.body && (document.body.innerText || document.body.textContent)) || '').toLowerCase();
+      var titles = (cfg.texts && cfg.texts['common.challengeTitle']) || [];
+      var byBody = Array.isArray(titles) && titles.some(function (t) {
+        var s = String(t || '').toLowerCase();
+        return s.length >= 8 && body.indexOf(s) !== -1;
+      });
       return document.readyState === 'loading' ||
         this.has(document.title || '', 'common.challengeTitle') ||
+        byBody ||
         !!this.q('common.challengeScript');
     },
     /**
@@ -60,6 +67,28 @@ window.__TF = (function () {
      */
     waitKind: function () {
       return document.readyState === 'loading' ? 'loading' : 'page';
+    },
+    /**
+     * Промежуточная страница: документ ещё грузится, стоит meta refresh или это
+     * короткая/служебная страница переадресации «подождите…». Такие страницы
+     * нужно переждать, а не считать окончательным ответом «не распознано».
+     */
+    isIntermediate: function () {
+      if (document.readyState === 'loading') return true;
+      var metas = document.getElementsByTagName ? document.getElementsByTagName('meta') : [];
+      for (var i = 0; i < metas.length; i++) {
+        if (String(metas[i].getAttribute('http-equiv') || '').toLowerCase() === 'refresh') return true;
+      }
+      var title = String(document.title || '').toLowerCase();
+      var body = String((document.body && (document.body.innerText || document.body.textContent)) || '').toLowerCase();
+      var text = title + ' ' + body;
+      var words = [
+        'перенаправ', 'переадрес', 'подождите', 'загрузка', 'загружается',
+        'обновление страницы', 'идёт загрузка', 'идет загрузка',
+        'please wait', 'redirect', 'loading'
+      ];
+      for (var j = 0; j < words.length; j++) if (text.indexOf(words[j]) !== -1) return true;
+      return body.replace(/\s+/g, '').length < 12;
     }
   };
 })();

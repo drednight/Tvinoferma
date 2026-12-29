@@ -62,6 +62,9 @@ pub struct MailState {
     pub count: Option<u32>,
     pub has_mail: bool,
     pub full: bool,
+    /// После последнего списка `4203` приходил `4201`: содержимое ящика
+    /// могло измениться, поэтому список — только снимок на момент открытия.
+    pub snapshot_stale: bool,
     pub mails: Vec<MailLetter>,
     pub events: Vec<MailEvent>,
 }
@@ -297,6 +300,9 @@ pub fn extract(s2c: &[u8], packets: &[Pkt]) -> Option<MailState> {
                 state.known = true;
                 state.has_mail = true;
                 state.full = body[12] & 0x10 != 0;
+                if state.count.is_some() {
+                    state.snapshot_stale = true;
+                }
             }
             4203 => {
                 let Some(list) = parse_4203(body) else {
@@ -312,6 +318,7 @@ pub fn extract(s2c: &[u8], packets: &[Pkt]) -> Option<MailState> {
                 state.count = Some(state.mails.len() as u32);
                 state.has_mail = !state.mails.is_empty();
                 state.full = state.mails.len() >= MAILBOX_CAPACITY;
+                state.snapshot_stale = false;
             }
             4205 => {
                 let Some((h, body_text, attachments)) = parse_4205(body) else {
@@ -571,6 +578,27 @@ mod tests {
         let state2 = extract(&data2, &[pkt2]).unwrap();
         assert!(state2.has_mail);
         assert!(!state2.full);
+    }
+
+    #[test]
+    fn announce_after_list_marks_snapshot_stale() {
+        let mut data = Vec::new();
+        let r0 = mail_record(0, 1_798_000_000, "Активка", "Crаg_Hack");
+        let p1 = pkt(&mut data, 4203, &payload_4203(&[r0.clone()]));
+        let mut announce = header_bytes();
+        announce.push(0x00);
+        let p2 = pkt(&mut data, 4201, &announce);
+        let state = extract(&data, &[p1, p2]).unwrap();
+        assert!(state.snapshot_stale);
+        assert_eq!(state.count, Some(1));
+
+        // Свежий список после уведомления снова актуален.
+        let mut data2 = Vec::new();
+        let p3 = pkt(&mut data2, 4201, &announce);
+        let p4 = pkt(&mut data2, 4203, &payload_4203(&[r0]));
+        let state2 = extract(&data2, &[p3, p4]).unwrap();
+        assert!(!state2.snapshot_stale);
+        assert_eq!(state2.count, Some(1));
     }
 
     #[test]

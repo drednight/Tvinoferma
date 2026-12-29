@@ -211,11 +211,76 @@ fn classify_result(res: Wait) -> Outcome {
             }
         }
         Some((None, _)) => Outcome::unknown(Some("bad_response".to_string()), None),
+        // Сайт явно показал сообщение об ошибке: передача отклонена, а не «не распознано»
+        Some((Some(err), data)) if err == "rejected" => Outcome {
+            status: "rejected",
+            error: None,
+            detail: text(&data),
+            history: Value::Null,
+            warning: Value::Null,
+        },
         // «нет входа» после нажатия не говорит, ушла ли передача: проверять историю вручную
         Some((Some(err), data)) => Outcome::unknown(
             (err != "unknown").then(|| err.clone()),
             text(&data).filter(|_| err == "unknown"),
         ),
+    }
+}
+
+/// Самая новая дата и число строк в истории — чтобы выбрать более свежее повторное чтение.
+fn history_rank(rows: &Value) -> (String, usize) {
+    let list = rows.as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let at = list
+        .iter()
+        .filter_map(|row| row["at"].as_str())
+        .max()
+        .unwrap_or("")
+        .to_string();
+    (at, list.len())
+}
+
+/// Открыть «Историю передачи» заново и прочитать её (только чтение).
+async fn read_history_page(task: &pool::TaskWin, timeout: u64, scope: &str) -> Outcome {
+    match navigate_scoped(task.window(), HISTORY_URL, scope).await {
+        Ok(_) => classify_result(
+            eval_and_wait(
+                task.window(),
+                &xfer_script(&json!({ "mode": "result" })),
+                PREFIX,
+                timeout,
+                scope,
+            )
+            .await,
+        ),
+        Err(e) => Outcome::unknown(Some(e), None),
+    }
+}
+
+/// После нажатия ответ страницы не дал подтверждения (не распознан/ошибка):
+/// перечитываем «Историю передачи» — если передача дошла, там появится свежая запись.
+/// Повторное чтение через паузу нужно, если сайт записывает историю с задержкой.
+async fn confirm_by_history(
+    task: &pool::TaskWin,
+    first: Outcome,
+    timeout: u64,
+    scope: &str,
+) -> Outcome {
+    let first_hist = read_history_page(task, timeout, scope).await;
+    let mut best = first_hist;
+    if best.status != "submitted" {
+        tokio::time::sleep(Duration::from_millis(2500)).await;
+        let retry = read_history_page(task, timeout, scope).await;
+        if retry.status == "submitted" && history_rank(&retry.history) >= history_rank(&best.history) {
+            best = retry;
+        }
+    }
+    if best.status == "submitted" {
+        Outcome {
+            warning: first.warning,
+            ..best
+        }
+    } else {
+        first
     }
 }
 
@@ -300,7 +365,7 @@ pub async fn read_transfer_page(
         return Ok(reply("error", Some("window_open"), Value::Null));
     }
     let scope = format!("char:{}", char_id);
-    let timeout = timeout_seconds.unwrap_or(30).clamp(5, 30);
+    let timeout = timeout_seconds.unwrap_or(40).clamp(5, 60);
     let task = pool::acquire(&app, &char_id, PAGE_URL).await?;
     tf_log(&app, &scope, "info", task.describe());
     navigate_scoped(task.window(), PAGE_URL, &scope).await?;
@@ -439,7 +504,7 @@ pub async fn transfer_items(
     let name = clean_name(char_name.as_deref().unwrap_or(""));
     let skip = clean_sources(skip_sources.as_deref().unwrap_or(&[]));
     let scope = format!("char:{}", char_id);
-    let timeout = timeout_seconds.unwrap_or(30).max(5);
+    let timeout = timeout_seconds.unwrap_or(40).max(5);
     let task = pool::acquire(&app, &char_id, PAGE_URL).await?;
     tf_log(&app, &scope, "info", task.describe());
     navigate_scoped(task.window(), PAGE_URL, &scope).await?;
@@ -556,7 +621,7 @@ pub async fn transfer_items(
         task.window(),
         &xfer_script(&json!({ "mode": "result" })),
         PREFIX,
-        timeout.max(40),
+        timeout.max(45),
         &scope,
     )
     .await;
@@ -571,7 +636,17 @@ pub async fn transfer_items(
                 out.detail.as_deref().unwrap_or("")
             ),
         );
-        out = history_after_warning(&task, out, timeout.max(40), &scope).await;
+        out = history_after_warning(&task, out, timeout.max(45), &scope).await;
+    } else if matches!(out.status, "unknown" | "rejected") {
+        // Страница после нажатия не подтвердила исход — проверяем «Историю передачи».
+        // Если запись там появилась, передача фактически прошла, и это не «не распознано».
+        tf_log(
+            &app,
+            &scope,
+            "info",
+            "Ответ страницы неясен — проверяю «Историю передачи»",
+        );
+        out = confirm_by_history(&task, out, timeout.max(45), &scope).await;
     }
     tf_log(
         &app,
@@ -784,6 +859,29 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(f.skipped, 13);
+    }
+
+    #[test]
+    fn history_rank_uses_newest_date_and_rows() {
+        let older = json!([{ "at": "2026-10-04 03:39:02" }]);
+        let newer = json!([
+            { "at": "2026-10-04 03:40:00" },
+            { "at": "2026-10-04 03:39:02" }
+        ]);
+        assert!(history_rank(&newer).0 > history_rank(&older).0);
+        assert_eq!(history_rank(&newer).1, 2);
+        assert_eq!(history_rank(&Value::Null), (String::new(), 0));
+    }
+
+    #[test]
+    fn rejected_result_has_site_error_text() {
+        let o = classify_result(Some((
+            Some("rejected".to_string()),
+            json!("Передача сейчас недоступна"),
+        )));
+        assert_eq!(o.status, "rejected");
+        assert_eq!(o.detail.as_deref(), Some("Передача сейчас недоступна"));
+        assert!(o.error.is_none());
     }
 
     #[test]

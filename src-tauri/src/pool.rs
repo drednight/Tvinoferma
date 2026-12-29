@@ -13,7 +13,8 @@
 
 use crate::cookie_bank;
 use crate::windows::{dispose, get_or_create_hidden_window, pick_scan_window};
-use std::sync::Mutex;
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::{command, AppHandle, Manager, Url, WebviewUrl, WebviewWindow};
 
@@ -24,6 +25,35 @@ const POOL_MAX: usize = 4;
 const IDLE_DESTROY_SECS: u64 = 15;
 /// Сколько секунд задача ждёт свободный воркер.
 const LEASE_WAIT_SECS: u64 = 120;
+/// Сколько помним, что сессия из банка кук действительно авторизована на сайте.
+const BANK_CHECK_TTL_SECS: u64 = 900;
+
+/// Банк кук мог устареть (сайт разлогинил сессию, а в профиле персонажа вход ещё есть).
+/// Перед первым использованием банка для персонажа проверяем его на /usercp.php;
+/// при явном «Вы не авторизованы» выбрасываем старую сессию и работаем через профиль.
+fn bank_ok_cache() -> &'static Mutex<HashMap<String, Instant>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn bank_recently_ok(char_id: &str) -> bool {
+    bank_ok_cache()
+        .lock()
+        .ok()
+        .and_then(|map| map.get(char_id).copied())
+        .map(|at| at.elapsed() < Duration::from_secs(BANK_CHECK_TTL_SECS))
+        .unwrap_or(false)
+}
+
+fn mark_bank_ok(char_id: &str) {
+    if let Ok(mut map) = bank_ok_cache().lock() {
+        map.insert(char_id.to_string(), Instant::now());
+        if map.len() > 500 {
+            let cutoff = Duration::from_secs(BANK_CHECK_TTL_SECS);
+            map.retain(|_, at| at.elapsed() < cutoff);
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 struct Slot {
@@ -172,6 +202,11 @@ impl TaskWin {
         &self.window
     }
 
+    /// Задача работает через сессию из банка кук (воркер пула), а не в профиле персонажа.
+    pub fn used_bank(&self) -> bool {
+        matches!(self.kind, Kind::Pool { .. })
+    }
+
     /// Для журнала задач.
     pub fn describe(&self) -> &'static str {
         match &self.kind {
@@ -235,6 +270,30 @@ impl Drop for TaskWin {
     }
 }
 
+/// Окно профиля персонажа (без банка кук). Нужно как запасной путь, когда
+/// сессия из банка оказалась устаревшей, а в профиле персонажа вход ещё есть.
+pub async fn acquire_profile(
+    app: &AppHandle,
+    char_id: &str,
+    url: &str,
+) -> Result<TaskWin, String> {
+    let scope = format!("char:{}", char_id);
+    if crate::parsers::is_scope_cancelled(&scope) {
+        return Err("cancelled".into());
+    }
+    let (window, created_here) = get_or_create_hidden_window(app, char_id, url).await?;
+    Ok(TaskWin {
+        app: app.clone(),
+        _scope: Some(crate::parsers::register_scope_window(
+            &window,
+            &format!("char:{}", char_id),
+        )),
+        cleaned: false,
+        window,
+        kind: Kind::Profile { created_here },
+    })
+}
+
 /// Окно для задачи персонажа: воркер пула с его сессией из банка, а если сессии в банке нет, окно его профиля.
 pub async fn acquire(app: &AppHandle, char_id: &str, url: &str) -> Result<TaskWin, String> {
     let scope = format!("char:{}", char_id);
@@ -245,6 +304,28 @@ pub async fn acquire(app: &AppHandle, char_id: &str, url: &str) -> Result<TaskWi
         match lease(app, &scope).await {
             Ok((slot, window)) => match cookie_bank::restore_into(app, char_id, &window).await {
                 Ok(_) => {
+                    if !bank_recently_ok(char_id) {
+                        let (status, reason) =
+                            match crate::auth::check_window_login(&window, 10, &scope).await {
+                                Ok(((status, reason), _)) => (status, reason),
+                                Err(_) => ("timeout".to_string(), None),
+                            };
+                        if status == "online" {
+                            mark_bank_ok(char_id);
+                        } else if status == "offline"
+                            && reason.as_deref() == Some("not_logged_in")
+                        {
+                            debug_println!(
+                                "[POOL] {}: сессия из банка кук не авторизована, удаляю и захожу через профиль",
+                                char_id
+                            );
+                            cookie_bank::wipe_scope(&window).await;
+                            let _ = cookie_bank::bank_forget(app.clone(), char_id.to_string())
+                                .await;
+                            free_slot(app, slot);
+                            return acquire_profile(app, char_id, url).await;
+                        }
+                    }
                     return Ok(TaskWin {
                         app: app.clone(),
                         _scope: Some(crate::parsers::register_scope_window(
@@ -254,7 +335,7 @@ pub async fn acquire(app: &AppHandle, char_id: &str, url: &str) -> Result<TaskWi
                         cleaned: false,
                         window,
                         kind: Kind::Pool { slot },
-                    })
+                    });
                 }
                 Err(e) => {
                     debug_println!(
@@ -273,17 +354,7 @@ pub async fn acquire(app: &AppHandle, char_id: &str, url: &str) -> Result<TaskWi
             ),
         }
     }
-    let (window, created_here) = get_or_create_hidden_window(app, char_id, url).await?;
-    Ok(TaskWin {
-        app: app.clone(),
-        _scope: Some(crate::parsers::register_scope_window(
-            &window,
-            &format!("char:{}", char_id),
-        )),
-        cleaned: false,
-        window,
-        kind: Kind::Profile { created_here },
-    })
+    acquire_profile(app, char_id, url).await
 }
 
 /// Окно без входа в аккаунт: отдельный служебный профиль `key` для публичных страниц сайта

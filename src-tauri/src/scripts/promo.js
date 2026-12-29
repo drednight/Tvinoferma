@@ -112,8 +112,10 @@
     var el = TF.q('promo.error');
     if (!el) return null;
     var text = textOf(el);
+    if (!text) return null;
     var lower = text.toLowerCase();
-    var kind = 'unknown';
+    // Незнакомый текст в блоке ошибки — всё равно явный отказ сайта, а не неясный результат нажатия.
+    var kind = 'rejected';
     if (TF.has(lower, 'promo.empty')) kind = 'code_empty';
     else if (TF.has(lower, 'promo.used')) kind = 'already_used';
     else if (TF.has(lower, 'promo.expired')) kind = 'expired';
@@ -154,13 +156,18 @@
         report({ state: 'success', detail: title.substring(0, 240), rewards: readRewards() }, null);
         return;
       }
+      // Промежуточную страницу переадресации/загрузки пережидаем, а не считаем ответом
+      if (TF.isIntermediate()) {
+        report(document.readyState === 'complete' ? 'complete' : 'loading', 'pending');
+        return;
+      }
       var rest = TF.q('promo.content');
       report(squash(rest ? textOf(rest) : bodyText).substring(0, 240), 'unknown');
       return;
     }
 
     // inspect / click: код ещё не отправлен
-    if (err && err.kind !== 'unknown') { report(err.text, err.kind === 'code_empty' ? 'code_not_filled' : err.kind); return; }
+    if (err) { report(err.text, err.kind === 'code_empty' ? 'code_not_filled' : err.kind); return; }
     var found = findForm();
     var buttons = found ? findButtons(found.form) : [];
     if (!buttons.length) {

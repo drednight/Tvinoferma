@@ -110,7 +110,7 @@ export async function runShopBatch({
           expectPrice: order.price,
           wanted,
           dryRun,
-          timeoutSeconds: Math.min(25 + 15 * a, 60)
+          timeoutSeconds: Math.min(35 + 15 * a, 75)
         });
       } catch (e) {
         error = e;

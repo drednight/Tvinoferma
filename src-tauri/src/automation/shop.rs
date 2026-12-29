@@ -258,7 +258,7 @@ pub async fn read_shop(
         return Ok(empty("error", Some("window_open")));
     }
     let cfg = json!({ "mode": "scan", "wanted": names });
-    let timeout = timeout_seconds.unwrap_or(25).max(5);
+    let timeout = timeout_seconds.unwrap_or(35).max(5);
     let res = read_page(
         &app,
         &char_id,
@@ -299,7 +299,7 @@ pub async fn read_shop_history(
         return Ok(empty("error", Some("window_open")));
     }
     let cfg = json!({ "mode": "history" });
-    let timeout = timeout_seconds.unwrap_or(25).max(5);
+    let timeout = timeout_seconds.unwrap_or(35).max(5);
     let res = read_page(
         &app,
         &char_id,
@@ -354,7 +354,7 @@ pub async fn buy_shop_item(
         names.push(item.clone());
     }
     let scope = format!("char:{}", char_id);
-    let timeout = timeout_seconds.unwrap_or(25).max(5);
+    let timeout = timeout_seconds.unwrap_or(35).max(5);
     let task = pool::acquire(&app, &char_id, SHOP_URL).await?;
     tf_log(&app, &scope, "info", task.describe());
     navigate_scoped(task.window(), SHOP_URL, &scope).await?;

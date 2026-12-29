@@ -431,6 +431,8 @@ export function openPromoDialog({ ids = [] } = {}) {
             { icon: '✅', label: 'введено', value: s.entered, tone: 'ok' },
             { icon: '⏭', label: 'уже были раньше', value: s.skipped },
             { icon: '⛔', label: 'отклонено сайтом', value: s.invalid, tone: 'warn' },
+            { icon: '⛔', label: 'сайт отклонил', value: s.rejected, tone: 'warn' },
+            { icon: '⚠️', label: 'не активировался', value: s.notApplied, tone: 'warn' },
             { icon: '❓', label: 'не распознано', value: s.unknown, tone: 'warn' },
             { icon: '❌', label: 'ошибок', value: s.failed, tone: 'err' },
             { icon: '⏭', label: 'не выполнено', value: s.notRun }
@@ -449,7 +451,7 @@ export function openPromoDialog({ ids = [] } = {}) {
     const log = loadLog();
     dlg.sub.textContent =
       `${stopped ? '⏹ Остановлено. ' : ''}Введено: ${s.ok} из ${s.total}${s.skipped ? ` (из них уже были введены раньше: ${s.skipped})` : ''}.` +
-      `${s.invalid ? ` Отклонено сайтом: ${s.invalid}.` : ''}${s.failed ? ` Ошибок: ${s.failed}.` : ''}${s.notRun ? ` Не выполнено: ${s.notRun}.` : ''}`;
+      `${s.invalid ? ` Отклонено сайтом: ${s.invalid}.` : ''}${s.rejected ? ` Сайт отклонил: ${s.rejected}.` : ''}${s.failed ? ` Ошибок: ${s.failed}.` : ''}${s.notRun ? ` Не выполнено: ${s.notRun}.` : ''}`;
     const byKey = new Map(lastRows.map(r => [`${r.charId}|${codeKey(r.code)}`, r]));
     const banners = perCode
       .filter(c => c.rejected)

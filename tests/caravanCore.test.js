@@ -13,7 +13,15 @@ import {
   taskLevel,
   caravanErrorText,
   isTransient,
-  statusInfo
+  statusInfo,
+  chestTypeKey,
+  collectChestCards,
+  parseRewardText,
+  collectChoiceRewards,
+  normalizeWishlist,
+  resolveWishlist,
+  pickChestReward,
+  resolveAccountChoice
 } from '../js/modules/automation/caravanCore.js';
 import { runCaravanBatch, START_STAGGER_MS } from '../js/modules/automation/caravanRunner.js';
 import { createLimiter } from '../js/modules/sync/queue.js';
@@ -82,7 +90,7 @@ describe('подписи и статусы', () => {
       'Сундуков нет'
     );
     expect(rowLabel(rowFromPayload(ch, payload({ status: 'dry_run', dryRun: true, clicked: false })))).toBe(
-      'Сундуков караванщика: 2'
+      'Сундуков: 2'
     );
     expect(rowLabel(rowFromPayload(ch, payload({ status: 'error', error: 'timeout', clicked: false })))).toContain(
       'сайт не ответил вовремя'
@@ -90,9 +98,9 @@ describe('подписи и статусы', () => {
     expect(rowLabel(rowFromPayload(ch, payload({ status: 'not_logged_in' })))).toBe('Нет входа на сайт');
   });
 
-  it('пояснения: чужие сундуки, лишние сверх лимита, неясный итог', () => {
+  it('пояснения: пропущенные без номера, лишние сверх лимита, неясный итог', () => {
     const notes = rowNotes(rowFromPayload(ch, { ...payload({ status: 'unknown' }), truncated: 3 }));
-    expect(notes.join(' | ')).toContain('Других сундуков (не трогали): 1');
+    expect(notes.join(' | ')).toContain('Пропущено сундуков без номера: 1');
     expect(notes.join(' | ')).toContain('Сверх лимита за запуск: 3');
     expect(notes.join(' | ')).toContain('Проверьте инвентарь');
     expect(rowNotes(plainRow(ch, 'nothing'))).toEqual([]);
@@ -186,8 +194,112 @@ describe('сводка', () => {
   it('пробный запуск: «ничего не открыто»', () => {
     const dry = [rowFromPayload(ch, payload({ status: 'dry_run', dryRun: true, clicked: false, opened: 0 }))];
     const t = summaryText(dry, { dry: true });
-    expect(t).toContain('сундуков караванщика 2');
+    expect(t).toContain('сундуков 2');
     expect(t).toContain('Ничего не открыто');
+  });
+});
+
+describe('сундуки: карточки, содержимое и список желаний', () => {
+  const choiceChest = {
+    cartId: '7',
+    name: 'Подарочный мешок',
+    image: 'https://cdn.pwonline.ru/img/promo_items/chest.png',
+    mode: 'one',
+    rewards: ['Томик A x 20', 'Купон B'],
+    until: '20:09 03.04.2027',
+    state: 'found',
+    items: []
+  };
+  const rows = [
+    { charId: 'a', chests: [choiceChest] },
+    {
+      charId: 'b',
+      chests: [
+        { ...choiceChest, cartId: '8', until: '19:29 30.03.2027' },
+        { ...choiceChest, cartId: '9', name: 'Сундук караванщика', mode: 'all' }
+      ]
+    }
+  ];
+
+  it('собирает карточки сундуков: что за сундук, сколько, сроки, картинка и что внутри', () => {
+    const cards = collectChestCards(rows);
+    expect(cards).toHaveLength(2);
+    expect(cards[0]).toMatchObject({
+      key: chestTypeKey(choiceChest),
+      name: 'Подарочный мешок',
+      mode: 'one',
+      rewards: ['Томик A x 20', 'Купон B'],
+      image: 'https://cdn.pwonline.ru/img/promo_items/chest.png',
+      count: 2
+    });
+    expect(cards[0].untils).toEqual(['20:09 03.04.2027', '19:29 30.03.2027']);
+    expect(cards[1]).toMatchObject({ name: 'Сундук караванщика', mode: 'all' });
+    expect(collectChoiceRewards(cards)).toEqual(['Томик A x 20', 'Купон B']);
+  });
+
+  it('разбирает «Название x 20» на название и количество', () => {
+    expect(parseRewardText('Томик стихов: Безупречность x 20')).toMatchObject({
+      name: 'Томик стихов: Безупречность',
+      qty: 20
+    });
+    expect(parseRewardText('Купон «Гнев Джонса»')).toMatchObject({
+      name: 'Купон «Гнев Джонса»',
+      qty: 1
+    });
+  });
+
+  it('список желаний: основной, особый для пати/персонажа и конфликт разных списков', () => {
+    const rules = {
+      default: ['Томик A x 20', 'Купон B', 'Томик A x 20'],
+      overrides: [{ scope: 'party', targetId: 'p1', rewards: ['Купон B'] }]
+    };
+    expect(normalizeWishlist(rules.default)).toEqual(['Томик A x 20', 'Купон B']);
+    expect(resolveWishlist(rules, 'a', ['p1'])).toMatchObject({
+      rewards: ['Купон B'],
+      source: 'override',
+      conflict: false
+    });
+    expect(resolveWishlist(rules, 'a', [])).toMatchObject({
+      rewards: ['Томик A x 20', 'Купон B'],
+      source: 'default'
+    });
+    rules.overrides.push({ scope: 'character', targetId: 'a', rewards: ['Томик A x 20'] });
+    expect(resolveWishlist(rules, 'a', ['p1'])).toMatchObject({ conflict: true });
+    rules.overrides[1].rewards = ['Купон B'];
+    expect(resolveWishlist(rules, 'a', ['p1'])).toMatchObject({ conflict: false, rewards: ['Купон B'] });
+  });
+
+  it('награда выбирается первой подходящей из списка желаний; новые сундуки не требуют названий', () => {
+    expect(pickChestReward(['Купон B', 'Томик A x 20'], ['Томик A x 20', 'Купон B'])).toBe('Томик A x 20');
+    expect(pickChestReward(['Купон B'], ['Томик A x 20'])).toBeNull();
+  });
+
+  it('выбор на аккаунт: разные награды внутри аккаунта — конфликт; пусто — missing', () => {
+    const rules = {
+      default: ['Томик A x 20'],
+      overrides: [{ scope: 'character', targetId: 'b', rewards: ['Купон B'] }]
+    };
+    const mixed = resolveAccountChoice(
+      rules,
+      ['Томик A x 20', 'Купон B'],
+      [
+        { id: 'a', nick: 'Аа', partyIds: [] },
+        { id: 'b', nick: 'Бб', partyIds: [] }
+      ]
+    );
+    expect(mixed).toMatchObject({ conflict: true, reward: null });
+    const same = resolveAccountChoice(
+      rules,
+      ['Томик A x 20', 'Купон B'],
+      [
+        { id: 'a', nick: 'Аа', partyIds: [] },
+        { id: 'c', nick: 'Вв', partyIds: [] }
+      ]
+    );
+    expect(same).toMatchObject({ conflict: false, reward: 'Томик A x 20', missing: false });
+    expect(
+      resolveAccountChoice({ default: [], overrides: [] }, ['Томик A x 20'], [{ id: 'a', nick: 'Аа' }])
+    ).toMatchObject({ conflict: false, missing: true });
   });
 });
 

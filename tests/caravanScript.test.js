@@ -22,13 +22,37 @@ beforeEach(() => {
 });
 
 describe('caravan.js: чтение инвентаря (scan, только чтение)', () => {
-  it('находит четыре «Сундука караванщика» с номерами и сроком; «Подарочные мешки» считает чужими', () => {
+  it('находит все сундуки: «Подарочные мешки» (выбор одной награды) и «Сундуки караванщика» (все награды)', () => {
     const r = run(list());
     expect(r.error).toBeNull();
     expect(r.data.state).toBe('scan');
-    expect(r.data.chests.map(c => c.cartId)).toEqual(['43915985', '43921742', '43931627', '43955414']);
-    expect(r.data.chests[0].until).toBe('15:04 10.10.2026');
-    expect(r.data.other).toBe(4);
+    expect(r.data.chests.map(c => c.cartId)).toEqual([
+      '43930759',
+      '43901589',
+      '43901587',
+      '43855645',
+      '43915985',
+      '43921742',
+      '43931627',
+      '43955414'
+    ]);
+    expect(r.data.other).toBe(0);
+    const bag = r.data.chests[0];
+    expect(bag).toMatchObject({ name: 'Подарочный мешок', mode: 'one', until: '20:09 03.04.2027' });
+    expect(bag.rewards).toEqual([
+      'Томик стихов: Безупречность x 20',
+      'Томик стихов: Неуязвимость x 20',
+      'Томик стихов: Бесстрашие x 20',
+      'Купон «Гнев Джонса»',
+      'Купон на поздравление'
+    ]);
+    const caravan = r.data.chests.find(c => c.cartId === '43915985');
+    expect(caravan).toMatchObject({
+      name: 'Сундук караванщика',
+      mode: 'all',
+      until: '15:04 10.10.2026'
+    });
+    expect(caravan.rewards[0]).toBe('Серебряный камень жребия x 5');
   });
 
   it('ничего не нажимает и не отмечает', () => {
@@ -36,16 +60,14 @@ describe('caravan.js: чтение инвентаря (scan, только чте
     expect(document.querySelectorAll('input:checked')).toHaveLength(0);
   });
 
-  it('в инвентаре нет сундуков караванщика → пустой список, но страница прочитана', () => {
+  it('в инвентаре нет сундуков → пустой список, но страница прочитана', () => {
     const html = editDom(list(), doc => {
-      doc.querySelectorAll('.chest_input_block').forEach(b => {
-        if (b.textContent.includes('Сундук караванщика')) b.remove();
-      });
+      doc.querySelectorAll('.chest_input_block').forEach(b => b.remove());
     });
     const r = run(html);
     expect(r.error).toBeNull();
     expect(r.data.chests).toEqual([]);
-    expect(r.data.other).toBe(4);
+    expect(r.data.other).toBe(0);
   });
 
   it('нет входа на сайт → not_logged_in', () => {
@@ -114,6 +136,20 @@ describe('caravan.js: отметка предметов сундука (fill)', 
     expect(run(html, { mode: 'fill', cartId: '43915985' }, CHEST_URL).error).toBe('button_not_found');
   });
 
+  it('выбор одной награды: отмечает только совпавший предмет (пробелы у x не важны)', () => {
+    const r = run(chest(), { mode: 'fill', cartId: '43915985', rewards: ['Серебряный камень жребия x 5'] }, CHEST_URL);
+    expect(r.error).toBeNull();
+    expect(r.data).toMatchObject({ state: 'ready', count: 1 });
+    expect(r.data.names).toEqual(['Серебряный камень жребия x5']);
+    expect(document.querySelectorAll('input[name="chest_items[]"]:checked')).toHaveLength(1);
+  });
+
+  it('выбранной награды нет в сундуке → reward_not_found, ничего не отмечено', () => {
+    const r = run(chest(), { mode: 'fill', cartId: '43915985', rewards: ['Нет такой награды'] }, CHEST_URL);
+    expect(r.error).toBe('reward_not_found');
+    expect(document.querySelectorAll('input[name="chest_items[]"]:checked')).toHaveLength(0);
+  });
+
   it('нет входа → not_logged_in', () => {
     expect(run(page('<p>Вы не авторизованы</p>'), { mode: 'fill', cartId: '43915985' }, CHEST_URL).error).toBe(
       'not_logged_in'
@@ -167,6 +203,19 @@ describe('caravan.js: нажатие кнопки (click)', () => {
     const r = doClick({ count: 3 }, checkAll);
     expect(r.submits).toBe(0);
     expect(r.reply.error).toBe('selection_changed');
+  });
+
+  it('выбрана одна награда: нажимает только если отмечен именно этот предмет', () => {
+    const checkOne = () => {
+      const boxes = [...document.querySelectorAll('input[name="chest_items[]"]')];
+      boxes.find(b => b.value === '75998').checked = true;
+    };
+    const r = doClick({ count: 1, rewards: ['Серебряный камень жребия x 5'] }, checkOne);
+    expect(r.submits).toBe(1);
+    expect(r.reply).toBeNull();
+    const wrong = doClick({ count: 1, rewards: ['Серебряный камень жребия x 5'] }, checkAll);
+    expect(wrong.submits).toBe(0);
+    expect(wrong.reply.error).toBe('selection_changed');
   });
 });
 

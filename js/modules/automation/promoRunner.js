@@ -79,7 +79,7 @@ export async function runPromoBatch({
           charId: char.id,
           code,
           dryRun,
-          timeoutSeconds: Math.min(25 + 15 * a, 60)
+          timeoutSeconds: Math.min(35 + 15 * a, 75)
         };
         const accountHints = gameAccountHints(char);
         if (accountHints.length) args.accountHints = accountHints;

@@ -36,6 +36,7 @@ export const STATUS_INFO = {
   same_site: { icon: '↪️', label: 'Тот же аккаунт сайта — передаётся один раз', level: 'info' },
   dry_run: { icon: '👁', label: 'Пробный запуск: выбрано, «Передать» не нажато', level: 'info' },
   not_logged_in: { icon: '🔴', label: 'Нет входа', level: 'warn' },
+  rejected: { icon: '⛔', label: 'Сайт отклонил передачу', level: 'warn' },
   challenge: { icon: '🛡️', label: 'Нужна проверка безопасности', level: 'warn' },
   only_other_server: {
     icon: '🔒',
@@ -52,7 +53,9 @@ export const STATUS_INFO = {
 export const statusInfo = status => STATUS_INFO[status] || STATUS_INFO.error;
 export const rowLabel = row =>
   row?.detail &&
-  ['not_run', 'partial', 'unknown', 'success', 'wrong_server', 'only_other_server', 'too_early'].includes(row.status)
+  ['not_run', 'partial', 'unknown', 'rejected', 'success', 'wrong_server', 'only_other_server', 'too_early'].includes(
+    row.status
+  )
     ? `${statusInfo(row.status).label}: ${row.detail}`
     : statusInfo(row?.status).label;
 
@@ -660,6 +663,7 @@ export function summarize(rows) {
     ok: count(r => r.status === 'success'),
     partial: count(r => r.status === 'partial'),
     unknown: count(r => r.status === 'unknown'),
+    rejected: count(r => r.status === 'rejected'),
     wrong: count(r => r.status === 'wrong_server'),
     tooEarly: count(r => r.status === 'too_early'),
     dry: count(r => r.status === 'dry_run'),

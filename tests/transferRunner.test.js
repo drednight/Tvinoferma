@@ -65,7 +65,7 @@ describe('scanRosters', () => {
     const rows = await scanRosters({ chars: mk(1), invokeFn, retries: 2, retryDelayMs: 1, sleepFn: async () => {} });
     expect(invokeFn).toHaveBeenCalledTimes(3);
     expect(rows[0].status).toBe('ok');
-    expect(invokeFn.mock.calls.map(c => c[1].timeoutSeconds)).toEqual([30, 30, 30]);
+    expect(invokeFn.mock.calls.map(c => c[1].timeoutSeconds)).toEqual([40, 40, 40]);
   });
 
   it('стоп до старта: на сайт не ходили, все cancelled', async () => {
@@ -91,7 +91,7 @@ describe('runTransferBatch', () => {
         skipSources: [],
         itemSelection: null,
         dryRun: false,
-        timeoutSeconds: 30
+        timeoutSeconds: 40
       }
     ]);
     expect(rows.map(r => r.status)).toEqual(['success', 'success', 'success']);
@@ -133,7 +133,7 @@ describe('runTransferBatch', () => {
     );
     expect(flaky).toHaveBeenCalledTimes(3);
     expect(rows[0].status).toBe('success');
-    expect(flaky.mock.calls.map(c => c[1].timeoutSeconds)).toEqual([30, 45, 60]);
+    expect(flaky.mock.calls.map(c => c[1].timeoutSeconds)).toEqual([40, 60, 80]);
     const clicked = vi.fn(async (_, a) => ({ charId: a.charId, status: 'error', error: 'timeout', clicked: true }));
     await runTransferBatch(base({ plans: plansOf(mk(1)), invokeFn: clicked, retries: 3 }));
     expect(clicked).toHaveBeenCalledTimes(1);

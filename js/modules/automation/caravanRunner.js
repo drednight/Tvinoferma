@@ -20,6 +20,7 @@ const range = (r, random) => r[0] + random() * (r[1] - r[0]);
  * @param {{
  *   chars: Array<{ id: string, nick: string }>,
  *   dryRun?: boolean,                                        // только посчитать сундуки: ничего не нажимается
+ *   choicesByChar?: Record<string, Record<string, string[]>>, // выбранные награды по cartId для сундуков с выбором
  *   signal?: { cancelled: boolean },
  *   invokeFn: (cmd: string, args: object) => Promise<any>,
  *   limiter?: object, retries?: number, retryDelayMs?: number,
@@ -35,6 +36,7 @@ export async function runCaravanBatch({
   dryRun = false,
   limits,
   accountKeys,
+  choicesByChar,
   signal = { cancelled: false },
   invokeFn,
   limiter = browserSlots,
@@ -71,7 +73,8 @@ export async function runCaravanBatch({
           dryRun,
           ...(!dryRun && accountKeys?.[char.id] ? { expectedAccountKey: accountKeys[char.id] } : {}),
           ...(!dryRun && limits?.[char.id] ? { maxChests: limits[char.id] } : {}),
-          timeoutSeconds: Math.min(25 + 15 * a, 60)
+          ...(!dryRun && choicesByChar?.[char.id] ? { choices: choicesByChar[char.id] } : {}),
+          timeoutSeconds: Math.min(35 + 15 * a, 75)
         });
       } catch (e) {
         error = e;

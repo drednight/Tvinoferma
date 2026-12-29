@@ -414,7 +414,7 @@ describe('launcher: итог запуска, трей', () => {
     expect(rust).toContain('&auth, &balance, &promo, &transfer, &shop, &caravan, &marathons');
     expect(rust).toContain('action == SHOP_ACTION');
     expect(rust).toContain('CARAVAN_ACTION: &str = "caravan"');
-    expect(rust).toContain('🧰 Сундук караванщика');
+    expect(rust).toContain('🧰 Сундуки и награды');
     expect(rust).toContain('action == CARAVAN_ACTION');
     expect(desk).toContain("action === 'caravan'");
     expect(desk).toContain('openCaravanDialog');

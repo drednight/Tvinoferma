@@ -1,10 +1,11 @@
-//! «Сундук караванщика»: открытие сундуков из инвентаря на сайте в окне профиля персонажа.
+//! Сундуки-контейнеры из инвентаря на сайте: открытие сундуков в окне профиля персонажа.
 //! Скрипт страницы: `scripts/caravan.js` (режимы `scan`, `fill`, `click`, `after`).
 //!
 //! Что делает команда для одного персонажа:
-//! 1. открывает `/promo_items.php` и читает список сундуков (только чтение); берутся только «Сундуки караванщика»,
-//!    другие сундуки («Подарочный мешок» и т. п.) не трогаются;
-//! 2. для каждого сундука открывает `/promo_items.php?do=activate&cart_id=N`, отмечает все предметы
+//! 1. открывает `/promo_items.php` и читает список сундуков (только чтение): название, срок, режим
+//!    (`all` — «вы получите всё», `one` — выбрать одну награду) и список наград;
+//! 2. для каждого сундука открывает `/promo_items.php?do=activate&cart_id=N`: в сундуке `all`
+//!    отмечает все предметы, в сундуке `one` — только выбранную в интерфейсе награду (`choices`),
 //!    и нажимает кнопку отправки формы ОДИН раз (повторов нет);
 //! 3. снова читает список: сундук, которого там больше нет, считается открытым.
 //!    Решение «успех или нет» принимает именно эта проверка, а не вид страницы после нажатия.
@@ -20,6 +21,7 @@ use crate::pool;
 use crate::windows::window_is_open;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::time::Duration;
 use tauri::{command, AppHandle};
 
@@ -46,11 +48,17 @@ fn timeout_error() -> (&'static str, String) {
     ("error", "timeout".to_string())
 }
 
-/// Сундук из списка: номер для адреса и срок «до …» для журнала.
+/// Сундук из списка: номер для адреса, название, срок, режим выбора и награды.
 #[derive(Debug, Clone, PartialEq)]
 struct Chest {
     cart_id: String,
+    name: String,
     until: String,
+    /// `all` — забрать все награды, `one` — выбрать одну из списка.
+    mode: &'static str,
+    rewards: Vec<String>,
+    /// Картинка сундука с сайта (проверяется ещё в JS/UI).
+    image: String,
 }
 
 #[derive(Debug, PartialEq)]
@@ -71,9 +79,48 @@ fn classify_scan(res: Wait) -> Result<Scan, (&'static str, String)> {
                 let id = c["cartId"].as_str().unwrap_or("");
                 // Неверный номер пропускаем целиком, а не «чиним»: он попал бы в адрес страницы
                 if is_valid_cart_id(id) && !chests.iter().any(|x| x.cart_id == id) {
+                    let name: String = c["name"]
+                        .as_str()
+                        .unwrap_or("")
+                        .trim()
+                        .chars()
+                        .take(120)
+                        .collect();
+                    let mode = if c["mode"].as_str() == Some("one") {
+                        "one"
+                    } else {
+                        "all"
+                    };
+                    let mut rewards: Vec<String> = Vec::new();
+                    for r in c["rewards"].as_array().unwrap_or(&Vec::new()) {
+                        let text: String = r
+                            .as_str()
+                            .unwrap_or("")
+                            .trim()
+                            .chars()
+                            .take(160)
+                            .collect();
+                        if !text.is_empty() && !rewards.contains(&text) {
+                            rewards.push(text);
+                        }
+                        if rewards.len() >= 50 {
+                            break;
+                        }
+                    }
+                    let image: String = c["image"]
+                        .as_str()
+                        .unwrap_or("")
+                        .trim()
+                        .chars()
+                        .take(500)
+                        .collect();
                     chests.push(Chest {
                         cart_id: id.to_string(),
+                        name,
                         until: c["until"].as_str().unwrap_or("").to_string(),
+                        mode,
+                        rewards,
+                        image,
                     });
                 }
             }
@@ -153,11 +200,47 @@ fn classify_fill(res: Wait) -> Result<Filled, (&'static str, String)> {
 fn chest_json(c: &Chest, state: &str, error: Option<&str>, items: &[String]) -> Value {
     json!({
         "cartId": c.cart_id,
+        "name": c.name,
         "until": c.until,
+        "mode": c.mode,
+        "rewards": c.rewards,
+        "image": c.image,
         "state": state,
         "error": error,
         "items": items,
     })
+}
+
+/// Выбор наград из интерфейса: `{ "<cartId>": ["название награды", ...] }`.
+fn parse_choices(raw: Option<Value>) -> HashMap<String, Vec<String>> {
+    let mut out = HashMap::new();
+    if let Some(Value::Object(map)) = raw {
+        for (cart_id, value) in map {
+            if !is_valid_cart_id(&cart_id) {
+                continue;
+            }
+            let list = match value {
+                Value::Array(list) => list,
+                Value::String(text) => vec![Value::String(text)],
+                _ => continue,
+            };
+            let mut rewards: Vec<String> = Vec::new();
+            for item in list {
+                let Some(text) = item.as_str() else { continue };
+                let text: String = text.trim().chars().take(160).collect();
+                if !text.is_empty() && !rewards.contains(&text) {
+                    rewards.push(text);
+                }
+                if rewards.len() >= 50 {
+                    break;
+                }
+            }
+            if !rewards.is_empty() {
+                out.insert(cart_id, rewards);
+            }
+        }
+    }
+    out
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -217,8 +300,10 @@ pub async fn open_caravan_chests(
     timeout_seconds: Option<u64>,
     max_chests: Option<usize>,
     expected_account_key: Option<String>,
+    choices: Option<Value>,
 ) -> Result<Value, String> {
     let dry = dry_run.unwrap_or(false);
+    let choices_map = parse_choices(choices);
     let fail = |error: &str| payload(&char_id, "error", Some(error), dry, false, 0, 0, 0, vec![]);
     if !dry && expected_account_key.is_none() {
         return Ok(fail("scan_required"));
@@ -240,7 +325,7 @@ pub async fn open_caravan_chests(
     }
 
     let scope = format!("char:{}", char_id);
-    let timeout = timeout_seconds.unwrap_or(25).max(5);
+    let timeout = timeout_seconds.unwrap_or(35).max(5);
     let task = pool::acquire(&app, &char_id, PAGE_URL).await?;
     tf_log(&app, &scope, "info", task.describe());
     navigate_scoped(task.window(), PAGE_URL, &scope).await?;
@@ -279,10 +364,10 @@ pub async fn open_caravan_chests(
         &scope,
         "info",
         format!(
-            "Сундуков караванщика: {}{}",
+            "Сундуков найдено: {}{}",
             found,
             if scan.other > 0 {
-                format!(" (других сундуков: {}, их не трогаю)", scan.other)
+                format!(" (без номера пропущено: {})", scan.other)
             } else {
                 String::new()
             }
@@ -320,17 +405,59 @@ pub async fn open_caravan_chests(
             states.push((chest.clone(), "found", None, vec![]));
             continue;
         }
+        // Для сундука с выбором одной награды нужен именно выбранный предмет из интерфейса
+        let wanted: Vec<String> = if chest.mode == "one" {
+            match choices_map.get(&chest.cart_id) {
+                Some(list) if list.len() == 1 => list.clone(),
+                Some(_) => {
+                    states.push((
+                        chest.clone(),
+                        "error",
+                        Some("bad_choice".to_string()),
+                        vec![],
+                    ));
+                    continue;
+                }
+                None if chest.rewards.len() == 1 => vec![chest.rewards[0].clone()],
+                None => {
+                    tf_log(
+                        &app,
+                        &scope,
+                        "warn",
+                        format!("Сундук «{}»: награда не выбрана — пропускаю", chest.name),
+                    );
+                    states.push((
+                        chest.clone(),
+                        "error",
+                        Some("choice_required".to_string()),
+                        vec![],
+                    ));
+                    continue;
+                }
+            }
+        } else {
+            Vec::new()
+        };
         let url = format!("{}{}", ACTIVATE_URL, chest.cart_id);
+        let shown_name = if chest.name.is_empty() {
+            chest.cart_id.as_str()
+        } else {
+            chest.name.as_str()
+        };
         tf_log(
             &app,
             &scope,
             "step",
-            format!("Открываю сундук {} (до {})", chest.cart_id, chest.until),
+            format!("Открываю сундук «{}» {} (до {})", shown_name, chest.cart_id, chest.until),
         );
         navigate_scoped(task.window(), &url, &scope).await?;
         let fill = eval_and_wait(
             task.window(),
-            &caravan_script(&json!({ "mode": "fill", "cartId": chest.cart_id })),
+            &caravan_script(&json!({
+                "mode": "fill",
+                "cartId": chest.cart_id,
+                "rewards": wanted,
+            })),
             PREFIX,
             timeout,
             &scope,
@@ -359,7 +486,12 @@ pub async fn open_caravan_chests(
         };
 
         let _ = task.window().eval(CLEAR_HASH);
-        let click_cfg = json!({ "mode": "click", "cartId": chest.cart_id, "count": filled.count });
+        let click_cfg = json!({
+            "mode": "click",
+            "cartId": chest.cart_id,
+            "count": filled.count,
+            "rewards": wanted,
+        });
         if crate::parsers::eval_scoped(
             task.window(),
             &with_common(&caravan_script(&click_cfg)),
@@ -393,7 +525,7 @@ pub async fn open_caravan_chests(
             task.window(),
             &caravan_script(&json!({ "mode": "after" })),
             PREFIX,
-            timeout.min(15),
+            timeout.min(30),
             &scope,
         )
         .await;
@@ -614,6 +746,39 @@ mod tests {
         assert_eq!(final_status(3, Some(0), true), "partial");
         // список перечитать не удалось — «успех» не объявляем
         assert_eq!(final_status(3, None, false), "unknown");
+    }
+
+    #[test]
+    fn scan_reads_chest_name_mode_and_rewards() {
+        let page = json!({ "state": "scan", "other": 0, "chests": [{
+            "cartId": "43930759",
+            "name": "Подарочный мешок",
+            "until": "20:09 03.04.2027",
+            "mode": "one",
+            "rewards": ["Томик A", "Купон B", "Томик A", ""],
+            "image": "https://cdn.pwonline.ru/img/promo_items/chest_1.png"
+        }]});
+        let s = classify_scan(ok(page)).unwrap();
+        let c = &s.chests[0];
+        assert_eq!(c.name, "Подарочный мешок");
+        assert_eq!(c.mode, "one");
+        assert_eq!(c.rewards, vec!["Томик A".to_string(), "Купон B".to_string()]);
+        assert_eq!(c.image, "https://cdn.pwonline.ru/img/promo_items/chest_1.png");
+    }
+
+    #[test]
+    fn choices_are_clean_and_limited_to_valid_cart_ids() {
+        let map = parse_choices(Some(json!({
+            "43915985": ["Купон «Гнев Джонса»"],
+            "43921742": "Томик A",
+            "bad": ["x"],
+            "43931627": 5,
+            "43955414": ["", "  "]
+        })));
+        assert_eq!(map.len(), 2);
+        assert_eq!(map["43915985"], vec!["Купон «Гнев Джонса»".to_string()]);
+        assert_eq!(map["43921742"], vec!["Томик A".to_string()]);
+        assert!(parse_choices(None).is_empty());
     }
 
     #[test]

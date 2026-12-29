@@ -102,10 +102,18 @@ describe('promo.js: страница ввода (inspect, только чтен�
   it('нет входа → not_logged_in; «Проверка безопасности» → challenge', () => {
     expect(run(fixture('site-warning.html')).error).toBe('not_logged_in');
     expect(run(page('<p>Проверяем браузер…</p>', 'Проверка безопасности')).error).toBe('challenge');
+    expect(run(page('<p>Пожалуйста, подтвердите, что вы не робот</p>', 'Perfect World')).error).toBe('challenge');
   });
 
   it('постоянное описание страницы («Пин-коды — это специальные ключи…») не принимается за ответ', () => {
     expect(run(fixture('site-pin-code.html')).data.state).toBe('ready');
+  });
+
+  it('незнакомый текст ошибки до нажатия → rejected (кнопка не нажимается)', () => {
+    const html = editDom(fixture('site-pin-code.html'), d =>
+      d.querySelector('#content_body').insertAdjacentHTML('afterbegin', '<div class="m_error">Неожиданная ошибка</div>')
+    );
+    expect(run(html)).toEqual({ data: 'Неожиданная ошибка', error: 'rejected' });
   });
 });
 
@@ -159,9 +167,22 @@ describe('promo.js: ответ сайта после нажатия (result, н�
     expect(r.data).toContain('Что-то странное');
   });
 
-  it('сообщение об ошибке с незнакомым текстом → unknown, а не успех', () => {
+  it('промежуточная страница переадресации/загрузки → pending, ждём следующую страницу', () => {
+    const redirect = run(page('<p>Перенаправление, подождите…</p>', 'Подождите'), 'result', {
+      baseline: sigOfInput()
+    });
+    expect(redirect.error).toBe('pending');
+    const meta = run(
+      page('<meta http-equiv="refresh" content="1;url=/pin"><p>Переход</p>', 'Perfect World'),
+      'result',
+      { baseline: sigOfInput() }
+    );
+    expect(meta.error).toBe('pending');
+  });
+
+  it('сообщение об ошибке с незнакомым текстом → rejected с текстом сайта, а не unknown', () => {
     const html = page('<div id="content_body"><div class="m_error">Попробуйте позже</div></div>');
-    expect(run(html, 'result', { baseline: sigOfInput() })).toEqual({ data: 'Попробуйте позже', error: 'unknown' });
+    expect(run(html, 'result', { baseline: sigOfInput() })).toEqual({ data: 'Попробуйте позже', error: 'rejected' });
   });
 
   it('потеря входа после нажатия → not_logged_in', () => {

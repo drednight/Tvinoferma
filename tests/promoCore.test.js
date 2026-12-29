@@ -166,9 +166,20 @@ describe('автоповтор и «Повторить ввод»', () => {
     expect(isTransient('bad_code') || isTransient(null)).toBe(false);
   });
   it('«Повторить ввод» берёт неудачные, но не «нажато, ответ неясен»', () => {
-    for (const status of ['error', 'challenge', 'not_logged_in', 'cancelled', 'not_run', 'invalid_code', 'expired'])
+    for (const status of [
+      'error',
+      'challenge',
+      'not_logged_in',
+      'cancelled',
+      'not_run',
+      'invalid_code',
+      'expired',
+      'rejected'
+    ])
       expect(isRerunnable(row({ status })), status).toBe(true);
     expect(isRerunnable(row({ status: 'unknown', clicked: true }))).toBe(false);
+    expect(isRerunnable(row({ status: 'rejected', clicked: true }))).toBe(false);
+    expect(isRerunnable(row({ status: 'not_applied', clicked: true }))).toBe(true);
     expect(isRerunnable(row({ status: 'success', clicked: true }))).toBe(false);
     expect(isRerunnable(row({ status: 'already_used', skipped: true }))).toBe(false);
   });
@@ -193,7 +204,9 @@ describe('summarize / summarizeByCode', () => {
       alreadyUsed: 1,
       skipped: 1,
       invalid: 2,
+      rejected: 0,
       unknown: 1,
+      notApplied: 0,
       notRun: 1,
       rerun: 4,
       dry: 0,

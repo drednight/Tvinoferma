@@ -1,7 +1,11 @@
 {
   "version": 1,
   "selectors": {
-    "common.challengeScript": ["script[src*=\"bp_chl\"]"],
+    "common.challengeScript": [
+      "script[src*=\"bp_chl\"]",
+      "script[src*=\"captcha\"]",
+      "iframe[src*=\"captcha\"]"
+    ],
 
     "balance.container": [".points_info"],
     "balance.value": ["strong"],
@@ -39,8 +43,8 @@
     ],
     "promo.content": ["#content_body"],
     "promo.title": ["h2"],
-    "promo.error": ["#content_body .m_error", ".m_error"],
-    "promo.rewardsBox": [".pin_bonuses_list"],
+    "promo.error": ["#content_body .m_error", ".m_error", "#content_body .m_warning", ".m_warning"],
+    "promo.rewardsBox": [".pin_bonuses_list", ".pin_bonuses", "#pin_bonuses"],
     "promo.rewards": [".pin_bonuses_list li"],
     "promo.choice": ["select"],
 
@@ -84,14 +88,23 @@
     "shop.account": ["#content_top_2 h2 a strong", "#content_top_2 strong", ".auth_h strong"],
     "shop.historyRows": ["table.promo_history_points tr"],
 
+    "caravan.box": [".chest_input_block"],
     "caravan.link": ["a[href*=\"do=activate\"]"],
     "caravan.form": ["form[action*=\"do=activate\"]"],
     "caravan.itemLabel": ["label"],
     "caravan.itemBox": ["input[type=\"checkbox\"][name=\"chest_items[]\"]"],
-    "caravan.submit": ["input.chest_submit_button", "form[action*=\"do=activate\"] input[type=\"submit\"]"]
+    "caravan.submit": ["input.chest_submit_button", "form[action*=\"do=activate\"] input[type=\"submit\"]"],
+    "caravan.condition": [".img_item_cont span", ".img_item_cont"],
+    "caravan.reward": ["i.white"],
+    "caravan.image": [".img_item_cont img"]
   },
   "texts": {
-    "common.challengeTitle": ["Проверка безопасности"],
+    "common.challengeTitle": [
+      "Проверка безопасности",
+      "подтвердите, что вы не робот",
+      "введите код с картинки",
+      "пройдите проверку безопасности"
+    ],
     "common.notLoggedIn": ["Вы не авторизованы"],
 
     "balance.notLoggedIn": [
@@ -111,19 +124,59 @@
       "уже активировали",
       "уже активирован",
       "уже использован",
+      "уже использовали",
       "уже введен",
-      "уже введён"
+      "уже введён",
+      "уже получали",
+      "уже получен",
+      "уже получена",
+      "уже был получен",
+      "уже была получена",
+      "уже применен",
+      "уже применён",
+      "повторно активировать",
+      "не может быть активирован повторно"
     ],
-    "promo.expired": ["время действия", "срок действия", "истекло", "истёк", "истек"],
+    "promo.expired": [
+      "время действия",
+      "срок действия",
+      "истекло",
+      "истёк",
+      "истек",
+      "просрочен",
+      "закончился срок",
+      "срок активации истёк"
+    ],
     "promo.invalid": [
       "не добавлены бонусы",
       "не существует",
       "недействител",
       "неверный",
-      "не найден"
+      "не найден",
+      "не найдена",
+      "не предусмотрено",
+      "не предусмотрен",
+      "не может быть использован",
+      "нельзя активировать",
+      "нельзя использовать",
+      "нет бонусов",
+      "отсутствуют бонусы",
+      "недоступен",
+      "недоступна",
+      "неактивен",
+      "не активен",
+      "не подходит",
+      "код не подходит"
     ],
     "promo.empty": ["пустой пин-код"],
-    "promo.success": ["успешно активировали"],
+    "promo.success": [
+      "успешно активировали",
+      "успешно активирован",
+      "успешно применен",
+      "успешно применён",
+      "активация прошла успешно",
+      "вам было выдано"
+    ],
 
     "transfer.titleText": ["Передача предметов"],
     "transfer.emptyTitle": ["Ваша корзина с подарками пуста"],
@@ -134,9 +187,7 @@
     "transfer.warningTitle": ["Предупреждение"],
     "transfer.historyAccount": ["Игровой аккаунт:"],
     "transfer.historyChar": ["Персонаж:"],
-    "transfer.historyServer": ["Сервер:"],
-
-    "caravan.chestName": ["Сундук караванщика"]
+    "transfer.historyServer": ["Сервер:"]
   },
   "regex": {
     "promo.reward": [

@@ -1,9 +1,10 @@
-// «Сундук караванщика»: открытие сундуков из инвентаря на сайте. Режим задаёт Rust: window.__TF_CARAVAN = { mode, ... }.
+// «Сундуки»: открытие сундуков-контейнеров из инвентаря на сайте. Режим задаёт Rust:
+// window.__TF_CARAVAN = { mode, cartId, rewards?, count?, ... }.
 // Настоящие страницы: tests/fixtures/site-promoitems-caravan.html (список), site-chest-activate.html (открытый сундук).
-//   scan   — только чтение, страница /promo_items.php: какие «Сундуки караванщика» лежат в инвентаре.
-//            Ответ: { state: 'scan', chests: [{ cartId, until }], other }, other — сундуки других видов (их не трогаем).
-//   fill   — страница /promo_items.php?do=activate&cart_id=N: отмечает ВСЕ предметы сундука (ничего не отправляет).
-//            Ответ: { state: 'ready', cartId, count, names, sig }.
+//   scan   — только чтение, страница /promo_items.php: все сундуки (`do=activate&cart_id=N`) с названием,
+//            сроком, режимом (`all` — «вы получите всё», `one` — «выберите одну награду») и списком наград.
+//   fill   — страница сундука: отмечает награды. Без `rewards` — все предметы; с `rewards` — только
+//            совпавшие по названию (одну или несколько). Ничего не отправляет.
 //   click  — повторно проверяет отметки и нажимает кнопку отправки формы ОДИН раз. Ответ пишется только при отказе.
 //   after  — только чтение после нажатия: ждёт, пока откроется новая страница (метка window.__TF_CARAVAN_MARK пропадает),
 //            и коротко описывает её. Ответ: { state: 'after', title, text, hasForm }.
@@ -25,28 +26,95 @@
     for (var i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
     return String(h >>> 0);
   }
+  function norm(s) {
+    return squash(s)
+      .toLowerCase()
+      .replace(/ё/g, 'е')
+      .replace(/\s*[xх×]\s*/g, 'x')
+      .replace(/\s+/g, '');
+  }
   function cartIdOf(url) {
     var m = TF.match('caravan.cartId', String(url || ''));
     return m ? m[1] : '';
   }
   function pending() { return document.readyState === 'complete' ? 'complete' : 'loading'; }
 
-  // Один сундук на странице списка: { cartId, until, name } или null, если это не сундук с ссылкой «Активировать»
+  function containerOf(box) {
+    if (box && box.closest) {
+      var c = box.closest('.promo_container');
+      if (c) return c;
+      var table = box.closest('table');
+      if (table && table.parentElement) return table.parentElement;
+    }
+    return box ? box.parentElement : null;
+  }
+
+  // Один сундук на странице списка: { cartId, name, until, mode, rewards } или null.
   function readChest(box) {
-    var label = TF.q('transfer.label', box);
-    var link = box.tagName === 'A' ? box : TF.q('caravan.link', box);
+    var block = box && box.closest ? box.closest('.chest_input_block') || box : box;
+    var link = block && block.tagName === 'A' ? block : TF.q('caravan.link', block);
     if (!link) return null;
+    var label = TF.q('transfer.label', block);
     var clone = label ? label.cloneNode(true) : null;
     var until = '';
     if (clone) {
       var u = TF.q('transfer.until', clone);
       if (u) { until = textOf(u).replace(/^\(\s*до\s*/i, '').replace(/\)\s*$/, ''); u.remove(); }
     }
+    var name = squash(clone ? clone.textContent : (label || block).getAttribute('title') || '').substring(0, 120);
+    var cont = containerOf(block);
+    var condEl = cont ? TF.q('caravan.condition', cont) : null;
+    var condText = textOf(condEl || cont || block).toLowerCase().replace(/ё/g, 'е');
+    var choiceMode = /вы сможете выбрать одну|выберите одну|одну из следующих|на выбор/.test(condText) ? 'one' : 'all';
+    var rewards = [];
+    var image = '';
+    if (cont) {
+      TF.qa('caravan.reward', cont).forEach(function (el) {
+        var text = textOf(el);
+        if (text && rewards.indexOf(text) === -1) rewards.push(text.substring(0, 160));
+      });
+      var img = TF.q('caravan.image', cont);
+      if (img) {
+        var raw = String(img.getAttribute('src') || '').trim();
+        if (raw) {
+          try { image = new URL(raw, window.location.href).href; } catch (_) { image = ''; }
+        }
+      }
+    }
     return {
       cartId: cartIdOf(link.getAttribute('href') || link.href),
+      name: name,
       until: until,
-      name: squash(clone ? clone.textContent : box.getAttribute('title')).substring(0, 120)
+      mode: choiceMode,
+      rewards: rewards.slice(0, 50),
+      image: image
     };
+  }
+
+  function boxesOf(form) {
+    return TF.qa('caravan.itemBox', form).filter(function (b) { return !b.disabled; });
+  }
+  function labelOfBox(b) {
+    var l = b.parentNode ? TF.q('caravan.itemLabel', b.parentNode) : null;
+    if (!l && b.labels && b.labels[0]) l = b.labels[0];
+    return textOf(l || b.parentNode || b).substring(0, 160);
+  }
+  // Какие галочки нужно отметить: все или только выбранные по названию награды.
+  function targetBoxes(boxes, wanted) {
+    if (!wanted || !wanted.length) return { targets: boxes.slice(), names: boxes.map(labelOfBox) };
+    var targets = [];
+    var names = [];
+    for (var i = 0; i < wanted.length; i++) {
+      var want = norm(wanted[i]);
+      var found = boxes.filter(function (b) { return norm(labelOfBox(b)) === want; });
+      if (!found.length) return { error: 'reward_not_found', missing: String(wanted[i]).substring(0, 120) };
+      if (found.length > 1) return { error: 'reward_ambiguous', missing: String(wanted[i]).substring(0, 120) };
+      if (targets.indexOf(found[0]) === -1) {
+        targets.push(found[0]);
+        names.push(labelOfBox(found[0]));
+      }
+    }
+    return { targets: targets, names: names };
   }
 
   try {
@@ -63,46 +131,52 @@
         TF.has(textOf(heading), ['transfer.titleText', 'transfer.emptyTitle']) && TF.has(textOf(content), 'transfer.emptyText');
       var loaded = emptyCart || !!TF.q('transfer.form');
       if (!loaded) { report(pending(), 'pending'); return; }
-      var mine = [];
+      var chests = [];
+      var seen = {};
       var other = 0;
-      TF.qa('transfer.chest').forEach(function (box) {
+      var boxes = TF.qa('caravan.box');
+      if (!boxes.length) boxes = TF.qa('transfer.chest');
+      boxes.forEach(function (box) {
         var c = readChest(box);
-        if (!c || !c.cartId) return;
-        if (TF.has(c.name, 'caravan.chestName')) mine.push({ cartId: c.cartId, until: c.until });
-        else other++;
+        if (!c || !c.cartId) { if (c) other++; return; }
+        if (seen[c.cartId]) return;
+        seen[c.cartId] = true;
+        chests.push(c);
       });
-      if(mine.length>500){report(null,'inventory_limit');return;}
-      report({ state: 'scan', chests: mine, other: other, account: textOf(TF.q('transfer.accountName')) }, null);
+      if (chests.length > 500) { report(null, 'inventory_limit'); return; }
+      report({ state: 'scan', chests: chests, other: other, account: textOf(TF.q('transfer.accountName')) }, null);
       return;
     }
 
     if (mode === 'fill' || mode === 'click') {
-      var want = String(cfg.cartId || '');
-      if (!want || cartIdOf(window.location.href) !== want) { report(pending(), 'pending'); return; }
+      var wantId = String(cfg.cartId || '');
+      if (!wantId || cartIdOf(window.location.href) !== wantId) { report(pending(), 'pending'); return; }
       var form = TF.q('caravan.form');
-      if (!form || cartIdOf(form.getAttribute('action')) !== want) {
+      if (!form || cartIdOf(form.getAttribute('action')) !== wantId) {
         // Страница загрузилась, но формы этого сундука нет: сундук уже открыт или недоступен
         report(pending(), document.readyState === 'complete' ? 'chest_not_found' : 'pending');
         return;
       }
-      var boxes = TF.qa('caravan.itemBox', form).filter(function (b) { return !b.disabled; });
-      if (!boxes.length) { report(null, 'no_items'); return; }
+      var itemBoxes = boxesOf(form);
+      if (!itemBoxes.length) { report(null, 'no_items'); return; }
       var submit = TF.q('caravan.submit', form);
       if (!submit) { report(null, 'button_not_found'); return; }
+      var planned = targetBoxes(itemBoxes, Array.isArray(cfg.rewards) ? cfg.rewards : []);
+      if (planned.error) { report(planned.missing || null, planned.error); return; }
 
       if (mode === 'fill') {
-        boxes.forEach(function (b) { b.checked = true; });
-        var names = boxes.map(function (b) {
-          var l = b.parentNode ? TF.q('caravan.itemLabel', b.parentNode) : null;
-          return squash(l ? l.textContent : b.value).substring(0, 80);
-        });
-        report({ state: 'ready', cartId: want, count: boxes.length, names: names, sig: hash(bodyText.toLowerCase()) }, null);
+        itemBoxes.forEach(function (b) { b.checked = planned.targets.indexOf(b) !== -1; });
+        report({ state: 'ready', cartId: wantId, count: planned.targets.length, names: planned.names, sig: hash(bodyText.toLowerCase()) }, null);
         return;
       }
 
-      // click: отмечено ровно то, что было при fill
-      var checked = boxes.filter(function (b) { return b.checked; }).length;
-      if (checked !== boxes.length || (cfg.count && Number(cfg.count) !== checked)) { report(checked, 'selection_changed'); return; }
+      // click: отмечено ровно то, что было при fill (и именно выбранные награды)
+      var checked = itemBoxes.filter(function (b) { return b.checked; }).length;
+      var exact =
+        checked === planned.targets.length &&
+        planned.targets.every(function (b) { return b.checked; }) &&
+        (!cfg.count || Number(cfg.count) === checked);
+      if (!exact) { report(checked, 'selection_changed'); return; }
       window.__TF_CARAVAN_MARK = true;
       submit.click();
       return;

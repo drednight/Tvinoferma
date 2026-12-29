@@ -782,3 +782,216 @@
 .tr-preview-dialog [data-transfer-section][hidden] {
   display: none;
 }
+
+/* Сундуки с выбором награды: правило по умолчанию и исключения */
+.caravan-rules-host:empty {
+  display: none;
+}
+.caravan-rules-host h4 {
+  margin: 0 0 6px;
+}
+.chest-rules-defaults,
+.chest-rules-exceptions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0;
+}
+.chest-rule-default,
+.chest-ex-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: rgba(255, 255, 255, 0.025);
+}
+.chest-rule-type {
+  font-weight: 650;
+}
+.chest-ex-row select {
+  min-width: 120px;
+  max-width: 100%;
+}
+.chest-ex-row [data-ex-field='reward'] {
+  flex: 1 1 220px;
+}
+.chest-rule-issues,
+.chest-rule-preview {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+}
+.chest-rule-preview-type {
+  margin-top: 6px;
+}
+.chest-rule-preview-title {
+  font-weight: 650;
+  margin-bottom: 3px;
+}
+.chest-rule-preview-list {
+  margin: 0 0 4px;
+  padding-left: 18px;
+  font-size: 0.8rem;
+}
+
+/* Карточки найденных сундуков и выбор наград по списку желаний */
+.chest-inventory {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.chest-inventory h4 {
+  margin: 0;
+}
+.chest-card-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 8px;
+}
+.chest-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.025);
+}
+.chest-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.chest-card-head .site-item-icon img {
+  width: 42px;
+  height: 42px;
+  object-fit: contain;
+}
+.chest-card-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.chest-card-title small {
+  font-size: 0.72rem;
+}
+.chest-card-contents {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.76rem;
+}
+.chest-card-reward,
+.tr-item-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.chest-reward-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: rgba(255, 255, 255, 0.03);
+}
+.chest-reward-chip .site-item-icon img,
+.chest-wish-option .site-item-icon img,
+.chest-wish-chip .site-item-icon img {
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+}
+.chest-card-accounts {
+  font-size: 0.7rem;
+  overflow-wrap: anywhere;
+}
+.chest-choice-setup {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.chest-choice-setup h4 {
+  margin: 4px 0 0;
+}
+.chest-choice-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.025);
+}
+.chest-choice-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+.chest-choice-head select {
+  min-width: 120px;
+  background: #0d151f;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  padding: 4px 7px;
+}
+.chest-wish-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 4px 8px;
+}
+.chest-wish-option {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+  font-size: 0.78rem;
+}
+.chest-wish-option:hover {
+  border-color: var(--border);
+}
+.chest-wish-option.is-checked {
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--accent) 11%, transparent);
+}
+.chest-wish-pos {
+  margin-left: auto;
+  min-width: 18px;
+  text-align: center;
+  font-style: normal;
+  font-size: 0.7rem;
+  color: var(--accent);
+  font-weight: 700;
+}
+.chest-wish-order {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 8px;
+  font-size: 0.76rem;
+}
+.chest-wish-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 5px 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: rgba(0, 0, 0, 0.16);
+}
+.chest-wish-chip .btn {
+  padding: 1px 5px;
+  min-height: 0;
+  line-height: 1.1;
+}
