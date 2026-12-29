@@ -39,12 +39,14 @@ export async function refreshWardenSettingsPanel() {
     return;
   }
   let native = null;
+  let network = null;
   if (window.__TAURI_INTERNALS__) {
     try {
-      const { wardenStatus } = await import('./client.js');
-      native = await wardenStatus();
+      const { wardenStatus, wardenNetworkInfo } = await import('./client.js');
+      [native, network] = await Promise.all([wardenStatus().catch(() => null), wardenNetworkInfo().catch(() => null)]);
     } catch {
       native = null;
+      network = null;
     }
   }
   const parts = ['Warden включён.'];
@@ -54,6 +56,14 @@ export async function refreshWardenSettingsPanel() {
     parts.push(native.admin ? 'Права администратора есть.' : 'Для записи нужны права администратора.');
   }
   if (native?.root) parts.push(`Папка записей: ${native.root}`);
+  const vpnAdapters = Array.isArray(network?.vpnAdapters) ? network.vpnAdapters : [];
+  if (network?.multiple || vpnAdapters.length) {
+    parts.push(
+      settings.allInterfaces === true
+        ? 'Включён захват всех сетевых интерфейсов (повышенная нагрузка).'
+        : `Обнаружены несколько интерфейсов или VPN/TAP-адаптеры${vpnAdapters.length ? ` (${vpnAdapters.join(', ')})` : ''}: по умолчанию захватывается только основной, при необходимости включите «все интерфейсы».`
+    );
+  }
   statusEl.textContent = parts.join(' ');
 }
 

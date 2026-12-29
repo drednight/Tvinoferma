@@ -302,6 +302,8 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
     const allIps = networkInfo?.all || [];
     const multiple = networkInfo?.multiple === true || allIps.length > 1;
     const primary = networkInfo?.primary || '';
+    const vpnAdapters = Array.isArray(networkInfo?.vpnAdapters) ? networkInfo.vpnAdapters : [];
+    const primaryIsVpn = networkInfo?.primaryIsVpn === true;
     const modeText = allInterfaces
       ? `все сетевые интерфейсы${allIps.length ? ` (${allIps.length})` : ''}`
       : primary
@@ -310,6 +312,12 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
     const networkWarning =
       multiple && !allInterfaces
         ? `<p class="tf-warn">Найдено несколько IPv4-адресов (${escapeHtml(allIps.join(', '))}). По умолчанию запись идёт только через основной${primary ? ` (${escapeHtml(primary)})` : ''}. Если игра использует VPN или другой адаптер, включите «Захватывать все сетевые интерфейсы».</p>`
+        : '';
+    const vpnWarning =
+      vpnAdapters.length && !allInterfaces
+        ? primaryIsVpn
+          ? `<p class="tf-warn">Основной маршрут проходит через VPN/TAP-адаптер: ${escapeHtml(vpnAdapters.join(', '))}. Захват по умолчанию может не видеть игровой трафик или конфликтовать с фильтрами VPN; при пустой записи включите «Захватывать все сетевые интерфейсы» или отключите VPN.</p>`
+          : `<p class="tf-warn">Обнаружены VPN/TAP-адаптеры: ${escapeHtml(vpnAdapters.join(', '))}. По умолчанию они не захватываются; если игра ходит через VPN, включите «Захватывать все сетевые интерфейсы».</p>`
         : '';
     return `
       <section class="warden-card">
@@ -325,6 +333,7 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
         }
         <div class="warden-network">
           ${networkWarning}
+          ${vpnWarning}
           <label class="warden-check" title="По умолчанию Warden слушает только основной сетевой интерфейс. Включайте для игры через VPN или несколько сетевых адаптеров: лишние raw-сокеты повышают нагрузку и риск конфликта с сетевыми фильтрами."><input type="checkbox" data-w-all-interfaces ${allInterfaces ? 'checked' : ''}/> Захватывать все сетевые интерфейсы <span class="muted">(VPN/несколько адаптеров; выше нагрузка)</span></label>
           <p class="muted">Изменение режима применится к следующей записи.</p>
         </div>

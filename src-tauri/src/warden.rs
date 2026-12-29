@@ -54,6 +54,10 @@ pub struct WardenNetworkInfo {
     pub primary: Option<String>,
     pub all: Vec<String>,
     pub multiple: bool,
+    /// Имена/описания активных VPN/TAP-адаптеров.
+    pub vpn_adapters: Vec<String>,
+    /// Основной маршрут проходит через VPN/TAP-адаптер.
+    pub primary_is_vpn: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -311,16 +315,18 @@ pub async fn warden_capture_start(
 pub fn warden_network_info() -> WardenNetworkInfo {
     #[cfg(feature = "warden-private")]
     {
-        let primary = pwcap::capture::default_route_ip();
+        let overview = pwcap::capture::network_overview();
         let mut all = pwcap::capture::local_ipv4s();
         all.sort();
         all.dedup();
-        let primary = primary.or_else(|| all.first().copied());
-        let multiple = all.len() > 1;
+        let primary = overview.main_route_ip.or_else(|| all.first().copied());
+        let multiple = all.len() > 1 || overview.active_interface_count > 1;
         WardenNetworkInfo {
             primary: primary.map(pwcap::net::ip_str),
             all: all.into_iter().map(pwcap::net::ip_str).collect(),
             multiple,
+            vpn_adapters: overview.vpn_adapters,
+            primary_is_vpn: overview.main_is_vpn,
         }
     }
     #[cfg(not(feature = "warden-private"))]
@@ -329,6 +335,8 @@ pub fn warden_network_info() -> WardenNetworkInfo {
             primary: None,
             all: Vec::new(),
             multiple: false,
+            vpn_adapters: Vec::new(),
+            primary_is_vpn: false,
         }
     }
 }

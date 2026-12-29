@@ -159,6 +159,31 @@ pub fn default_route_ip() -> Option<[u8; 4]> {
     }
 }
 
+/// Сведения о сетевых интерфейсах для предупреждений о режиме захвата.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NetworkOverview {
+    /// Адрес основного маршрута (если его удалось определить).
+    pub main_route_ip: Option<[u8; 4]>,
+    /// Сколько активных интерфейсов имеют рабочий IPv4-адрес.
+    pub active_interface_count: usize,
+    /// Имена/описания активных VPN/TAP-адаптеров.
+    pub vpn_adapters: Vec<String>,
+    /// Основной маршрут проходит через VPN/TAP-адаптер.
+    pub main_is_vpn: bool,
+}
+
+/// Краткая сводка по активным IPv4-интерфейсам и VPN/TAP-адаптерам.
+pub fn network_overview() -> NetworkOverview {
+    let main_route_ip = default_route_ip();
+    let (active_interface_count, vpn_adapters, main_is_vpn) = imp::adapter_info(main_route_ip);
+    NetworkOverview {
+        main_route_ip,
+        active_interface_count,
+        vpn_adapters,
+        main_is_vpn,
+    }
+}
+
 #[cfg(windows)]
 mod imp {
     use super::{Firewall, STOP};
@@ -222,6 +247,55 @@ mod imp {
     #[link(name = "shell32")]
     extern "system" {
         fn IsUserAnAdmin() -> i32;
+    }
+
+    #[link(name = "iphlpapi")]
+    extern "system" {
+        fn GetAdaptersAddresses(
+            family: u32,
+            flags: u32,
+            reserved: *mut c_void,
+            addresses: *mut IpAdapterAddresses,
+            size: *mut u32,
+        ) -> u32;
+    }
+
+    #[repr(C)]
+    #[allow(dead_code)]
+    struct SocketAddress {
+        sockaddr: *const SockAddrIn,
+        length: c_int,
+    }
+
+    #[repr(C)]
+    #[allow(dead_code)]
+    struct IpAdapterUnicastAddress {
+        length: u32,
+        flags: u32,
+        next: *mut IpAdapterUnicastAddress,
+        address: SocketAddress,
+    }
+
+    #[repr(C)]
+    #[allow(dead_code)]
+    struct IpAdapterAddresses {
+        length: u32,
+        if_index: u32,
+        next: *mut IpAdapterAddresses,
+        adapter_name: *mut c_char,
+        first_unicast_address: *mut IpAdapterUnicastAddress,
+        first_anycast_address: *mut c_void,
+        first_multicast_address: *mut c_void,
+        first_dns_server_address: *mut c_void,
+        dns_suffix: *mut u16,
+        description: *mut u16,
+        friendly_name: *mut u16,
+        physical_address: [u8; 8],
+        physical_address_length: u32,
+        flags: u32,
+        mtu: u32,
+        if_type: u32,
+        oper_status: u32,
     }
 
     const AF_INET: c_int = 2;
@@ -346,6 +420,151 @@ mod imp {
             });
         }
         Ok(text)
+    }
+
+    unsafe fn wide_string(ptr: *const u16) -> String {
+        if ptr.is_null() {
+            return String::new();
+        }
+        let mut len = 0usize;
+        while *ptr.add(len) != 0 {
+            len += 1;
+            if len > 2048 {
+                break;
+            }
+        }
+        String::from_utf16_lossy(std::slice::from_raw_parts(ptr, len))
+    }
+
+    pub(crate) fn looks_like_vpn(text: &str) -> bool {
+        let text = text.to_lowercase();
+        const MARKERS: &[&str] = &[
+            "vpn",
+            "tap-",
+            "tap windows",
+            "tap0901",
+            "wintun",
+            "wireguard",
+            "openvpn",
+            "tailscale",
+            "zerotier",
+            "hamachi",
+            "radmin",
+            "anyconnect",
+            "globalprotect",
+            "fortissl",
+            "nordlynx",
+            "proton",
+            "outline",
+            "softether",
+            "amnezia",
+            "shadowsocks",
+            "v2ray",
+            "tunnel",
+        ];
+        MARKERS.iter().any(|marker| text.contains(marker))
+    }
+
+    /// Активные интерфейсы и VPN/TAP-адаптеры. Используется только для
+    /// предупреждений в интерфейсе, поэтому ошибки перечисления не критичны.
+    pub fn adapter_info(main_ip: Option<[u8; 4]>) -> (usize, Vec<String>, bool) {
+        const ERROR_BUFFER_OVERFLOW: u32 = 111;
+        const NO_ERROR: u32 = 0;
+        const GAA_FLAG_SKIP_ANYCAST: u32 = 0x0002;
+        const GAA_FLAG_SKIP_MULTICAST: u32 = 0x0004;
+        const GAA_FLAG_SKIP_DNS_SERVER: u32 = 0x0008;
+        const IF_OPER_STATUS_UP: u32 = 1;
+        const IF_TYPE_SOFTWARE_LOOPBACK: u32 = 24;
+        const IF_TYPE_PPP: u32 = 23;
+        const IF_TYPE_TUNNEL: u32 = 131;
+
+        let mut active = 0usize;
+        let mut vpn_names: Vec<String> = Vec::new();
+        let mut main_is_vpn = false;
+        unsafe {
+            let mut size = 16 * 1024u32;
+            let mut buf: Vec<u64>;
+            loop {
+                // Выравнивание под структуры Windows API, а не под u8.
+                buf = vec![0u64; ((size as usize) + 7) / 8];
+                let ret = GetAdaptersAddresses(
+                    2,
+                    GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER,
+                    std::ptr::null_mut(),
+                    buf.as_mut_ptr() as *mut IpAdapterAddresses,
+                    &mut size,
+                );
+                if ret == NO_ERROR {
+                    break;
+                }
+                if ret == ERROR_BUFFER_OVERFLOW && size > 0 && (size as usize) <= 4 * 1024 * 1024 {
+                    continue;
+                }
+                return (active, vpn_names, main_is_vpn);
+            }
+            let mut ptr = buf.as_ptr() as *const IpAdapterAddresses;
+            while !ptr.is_null() {
+                let adapter = std::ptr::read_unaligned(ptr);
+                if adapter.length < 8 {
+                    break;
+                }
+                if adapter.oper_status == IF_OPER_STATUS_UP
+                    && adapter.if_type != IF_TYPE_SOFTWARE_LOOPBACK
+                {
+                    let mut ips: Vec<[u8; 4]> = Vec::new();
+                    let mut unicast = adapter.first_unicast_address;
+                    while !unicast.is_null() {
+                        let item = std::ptr::read_unaligned(unicast);
+                        if !item.address.sockaddr.is_null()
+                            && item.address.length >= std::mem::size_of::<SockAddrIn>() as c_int
+                        {
+                            let sa = std::ptr::read_unaligned(item.address.sockaddr);
+                            if sa.family == AF_INET as u16 {
+                                let ip = sa.addr;
+                                let loopback = ip[0] == 127;
+                                let apipa = ip[0] == 169 && ip[1] == 254;
+                                if ip != [0, 0, 0, 0] && !loopback && !apipa {
+                                    ips.push(ip);
+                                }
+                            }
+                        }
+                        unicast = item.next;
+                    }
+                    if !ips.is_empty() {
+                        active += 1;
+                        let description = wide_string(adapter.description);
+                        let friendly = wide_string(adapter.friendly_name);
+                        let label = if friendly.trim().is_empty() {
+                            description.clone()
+                        } else {
+                            friendly
+                        };
+                        let label = label.trim().to_string();
+                        let is_vpn = adapter.if_type == IF_TYPE_PPP
+                            || adapter.if_type == IF_TYPE_TUNNEL
+                            || looks_like_vpn(&format!("{} {}", label, description));
+                        if is_vpn {
+                            let shown = if label.is_empty() {
+                                "VPN/TAP".to_string()
+                            } else {
+                                label
+                            };
+                            if !vpn_names.iter().any(|name| name == &shown) {
+                                vpn_names.push(shown);
+                            }
+                            if let Some(main) = main_ip {
+                                if ips.contains(&main) {
+                                    main_is_vpn = true;
+                                }
+                            }
+                        }
+                    }
+                }
+                ptr = adapter.next;
+            }
+        }
+        vpn_names.sort();
+        (active, vpn_names, main_is_vpn)
     }
 
     /// Все локальные IPv4-адреса (для `SIO_RCVALL` нужен конкретный адрес, НЕ 0.0.0.0).
@@ -529,6 +748,11 @@ mod imp {
     pub fn local_ipv4s() -> Vec<[u8; 4]> {
         Vec::new()
     }
+
+    pub fn adapter_info(_main_ip: Option<[u8; 4]>) -> (usize, Vec<String>, bool) {
+        (0, Vec::new(), false)
+    }
+
     pub struct RawCapture;
 
     impl RawCapture {
@@ -553,6 +777,16 @@ pub use imp::{
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn vpn_adapter_names_are_recognized() {
+        assert!(imp::looks_like_vpn("WireGuard Tunnel"));
+        assert!(imp::looks_like_vpn("TAP-Windows Adapter V9"));
+        assert!(imp::looks_like_vpn("OpenVPN Data Channel Offload"));
+        assert!(!imp::looks_like_vpn("Intel(R) Ethernet Connection"));
+        assert!(!imp::looks_like_vpn("Realtek PCIe GbE Family Controller"));
+    }
 
     #[test]
     fn only_ready_counts_as_working() {

@@ -120,6 +120,9 @@ describe('Warden: включение и настройки', () => {
     expect(client).toMatch(/warden_network_info/);
     expect(client).toMatch(/allInterfaces/);
     expect(warden).toMatch(/warden_network_info/);
+    expect(warden).toMatch(/vpn_adapters/);
+    expect(page).toMatch(/vpnAdapters/);
+    expect(page).toMatch(/VPN\/TAP/);
     expect(wardenPrivate).toMatch(/capture_targets/);
     expect(wardenPrivate).toMatch(/default_route_ip/);
     expect(settingsPanel).toMatch(/refreshWardenSettingsPanel/);
