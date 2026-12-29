@@ -453,6 +453,54 @@ describe('window switch and in-game point preview', () => {
       )
     ).toBe(false);
   });
+  it('registers a direct character-switch chord in repeat settings and focuses that window', async () => {
+    state.characters.push({ id: 'b', nick: 'Beta', partyIds: ['p'] });
+    const beta = { ...client, pid: 20, startedAt: 2000, hwnd: 200, title: 'Beta — Воин' };
+    invoke.mockImplementation(async command => (command === 'launcher_running_details' ? [client, beta] : null));
+    state.settings.gameMacros.enabled = true;
+    state.settings.gameMacros.focusCharacterId = 'b';
+    state.settings.gameMacros.focusCharacterHotkey = 'CTRL+ALT+F9';
+    await runtime.configure();
+    const bindings = invoke.mock.calls.filter(([command]) => command === 'game_macro_bindings').at(-1)[1].bindings;
+    expect(bindings).toContainEqual({ id: 'focus-character', chord: 'CTRL+ALT+F9' });
+    await runtime.focusCharacter();
+    expect(
+      invoke.mock.calls
+        .filter(([command, args]) => command === 'game_macro_action' && args.action === 'focus')
+        .map(([, args]) => args.target.pid)
+    ).toEqual([20]);
+  });
+  it('shows command points only on the selected character and can show all compatible points', async () => {
+    state.characters.push({ id: 'b', nick: 'Beta', partyIds: ['p'] });
+    const beta = { ...client, pid: 20, startedAt: 2000, hwnd: 200, title: 'Beta — Воин' };
+    invoke.mockImplementation(async (command, args) => {
+      if (command === 'launcher_running_details') return [client, beta];
+      if (command === 'game_macro_action' && args.action === 'client-info') return { width: 800, height: 600, dpi: 96 };
+      return null;
+    });
+    state.settings.gameMacros.points = [
+      { id: 'a1', name: 'Кнопка A', uiScale: '100%', x: 10, y: 20, width: 800, height: 600, dpi: 96 },
+      { id: 'b1', name: 'Кнопка B', uiScale: '100%', x: 30, y: 40, width: 800, height: 600, dpi: 96 },
+      { id: 'wide', name: 'Широкая', uiScale: '100%', x: 50, y: 60, width: 1920, height: 1080, dpi: 96 }
+    ];
+    state.settings.gameMacros.commands = [
+      { id: 'click', name: 'click', action: 'click', target: 'all', pointId: 'a1', resourceAllowed: true }
+    ];
+    await runtime.previewCommand('click', 'b');
+    let shown = invoke.mock.calls.filter(([command]) => command === 'game_macro_preview_show').at(-1)[1].markers;
+    expect(shown).toEqual([
+      { target: { pid: 20, startedAt: 2000, hwnd: 200 }, x: 10, y: 20, label: 'Beta · Кнопка A' }
+    ]);
+    invoke.mockClear();
+    const points = await runtime.previewAllPoints('b');
+    expect(points.map(point => point.id)).toEqual(['a1', 'b1']);
+    shown = invoke.mock.calls.filter(([command]) => command === 'game_macro_preview_show').at(-1)[1].markers;
+    expect(shown.map(marker => [marker.target.pid, marker.x, marker.y, marker.label])).toEqual([
+      [20, 10, 20, 'Beta · Кнопка A'],
+      [20, 30, 40, 'Beta · Кнопка B']
+    ]);
+    expect(invoke.mock.calls.some(([, args]) => args?.action === 'click' || args?.action === 'focus')).toBe(false);
+  });
 });
 
 describe('composition input and cancellation', () => {

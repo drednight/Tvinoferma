@@ -7,6 +7,9 @@ const mocks = vi.hoisted(() => ({
   openOverlay: vi.fn(),
   run: vi.fn(),
   pickPoint: vi.fn(),
+  previewCommand: vi.fn(),
+  previewComposition: vi.fn(async () => []),
+  previewAllPoints: vi.fn(async () => []),
   listMacroWindows: vi.fn(async () => []),
   saveProfile: vi.fn(async name => {
     state.settings.gameMacros.profiles = [
@@ -39,7 +42,9 @@ vi.mock('../js/modules/gameMacros/runtime.js', async () => {
     togglePause: vi.fn(),
     saveProfile: mocks.saveProfile,
     pickPoint: mocks.pickPoint,
-    previewCommand: vi.fn(),
+    previewCommand: mocks.previewCommand,
+    previewComposition: mocks.previewComposition,
+    previewAllPoints: mocks.previewAllPoints,
     showSize: mocks.showSize,
     applyOverlayPreferences: vi.fn(async () => {})
   };
@@ -387,6 +392,41 @@ it('requires explicit per-save consent for experimental keyboard global input', 
   consent.checked = true;
   document.querySelector('.modal-footer .primary').click();
   await vi.waitFor(() => expect(state.settings.gameMacros.mirrorKeyboardGlobalInput).toBe(true));
+});
+
+it('assigns any key or chord to switch to the selected character window from repeat settings', async () => {
+  document.querySelector('[data-gm-repeat-config]').click();
+  const fieldset = document.querySelector('[data-repeat-focus]');
+  expect(fieldset).not.toBeNull();
+  expect(fieldset.querySelector('legend').textContent).toContain('Переключение на окно персонажа');
+  const char = fieldset.querySelector('[data-gm-focus-char]');
+  expect([...char.options].map(option => option.value)).toEqual(['', 'a']);
+  const hotkey = fieldset.querySelector('[data-gm-focus-hotkey]');
+  expect(fieldset.querySelector('.gm-key-tools button')).not.toBeNull();
+  char.value = 'a';
+  hotkey.value = 'ctrl+alt+f9';
+  hotkey.dispatchEvent(new Event('change', { bubbles: true }));
+  document.querySelector('.modal-footer .primary').click();
+  await vi.waitFor(() => expect(state.settings.gameMacros.focusCharacterHotkey).toBe('CTRL+ALT+F9'));
+  expect(state.settings.gameMacros.focusCharacterId).toBe('a');
+});
+
+it('offers per-command point preview and all-points preview on the selected character', async () => {
+  state.settings.gameMacros.commands = [
+    { id: 'click', name: 'Клик', action: 'click', target: 'all', pointId: 'point', resourceAllowed: true },
+    { id: 'next', name: 'Следующее', action: 'next', target: 'all' }
+  ];
+  state.settings.gameMacros.points = [
+    { id: 'point', name: 'Кнопка', uiScale: '100%', x: 10, y: 20, width: 800, height: 600, dpi: 96 }
+  ];
+  mountGameMacros(document.querySelector('#host'));
+  const select = document.querySelector('[data-gm-preview-char]');
+  expect(select.value).toBe('a');
+  expect(document.querySelector('[data-gm-preview-command="next"]')).toBeNull();
+  document.querySelector('[data-gm-preview-command="click"]').click();
+  await vi.waitFor(() => expect(mocks.previewCommand).toHaveBeenCalledWith('click', 'a'));
+  document.querySelector('[data-gm-preview-all-points]').click();
+  await vi.waitFor(() => expect(mocks.previewAllPoints).toHaveBeenCalledWith('a'));
 });
 
 it('requires separate consent for experimental mouse global input', async () => {

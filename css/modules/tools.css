@@ -355,8 +355,18 @@
   background: var(--panel-2);
   border-right: 1px solid var(--border);
 }
+.gm-command-entry {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+}
+.gm-command-entry[hidden] {
+  display: none;
+}
 .gm-command-choice {
   width: 100%;
+  min-width: 0;
+  flex: 1;
   text-align: left;
   color: var(--text);
   border: 1px solid transparent;
@@ -365,6 +375,26 @@
   padding: 12px;
   font: inherit;
   cursor: pointer;
+}
+.gm-command-preview {
+  flex: 0 0 auto;
+  align-self: center;
+  padding: 6px 8px;
+}
+.gm-preview-bar {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 0 0 14px;
+}
+.gm-preview-bar .gm-field {
+  margin: 0;
+  min-width: 220px;
+}
+.gm-preview-bar [data-gm-preview-status] {
+  align-self: center;
+  font-size: 0.78rem;
 }
 .gm-command-choice b {
   display: block;

@@ -261,6 +261,8 @@ export function normalizeGameMacros(input = {}) {
     partyId: String(input.partyId || '').slice(0, 200),
     partyHotkeys: normalizePartyHotkeys(input.partyHotkeys, input),
     partyOpenKeys: normalizePartyOpenKeys(input.partyOpenKeys),
+    focusCharacterId: String(input.focusCharacterId || '').slice(0, 200),
+    focusCharacterHotkey: chord(input.focusCharacterHotkey) || '',
     nickGroups: normalizeNickGroups(input.nickGroups),
     leaders,
     commands,

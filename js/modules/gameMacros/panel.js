@@ -16,8 +16,9 @@ import { state } from '../../core/state.js';
 import { persist } from '../../core/storage.js';
 import { escapeHtml as esc } from '../../core/utils.js';
 import { toast, showModal } from '../../core/ui.js';
-import { normalizeGameMacros, partyMembers, validPoint, commandVisible } from './model.js';
+import { normalizeGameMacros, partyMembers, validPoint, commandVisible, chord } from './model.js';
 import { commandLabels, openCommandEditor } from './editor.js';
+import { keyboardButton } from './keyboardPicker.js';
 import {
   config,
   getExecutionHistory,
@@ -36,11 +37,13 @@ import {
   pickPoint,
   previewCommand,
   previewComposition,
+  previewAllPoints,
   showSize
 } from './runtime.js';
 let activeHost,
   selectedId = '',
   selectedPointId = '',
+  selectedPreviewCharId = '',
   updateListener;
 const safe = fn => async event => {
   try {
@@ -133,7 +136,13 @@ const repeatSettingsHtml = c =>
     )
     .join(
       ''
-    )}</select><small>При включённом повторе мыши кнопки передаются остальным проверенным клиентам только пока зажаты ровно выбранные модификаторы (Win не учитывается). Без модификатора клики остаются только в активном окне, исходный клик не блокируется. Передача кнопки запоминается до отпускания: клавишу можно отпустить раньше кнопки. Клавиатурный повтор не меняется, а служебные модификаторы не копируются клавиатурой. При совпадении с «Мышь только в активном окне» приоритет у активного окна; «ЛКМ только твинам» сохраняет приоритет для своего жеста.</small></label></fieldset></div>`;
+    )}</select><small>При включённом повторе мыши кнопки передаются остальным проверенным клиентам только пока зажаты ровно выбранные модификаторы (Win не учитывается). Без модификатора клики остаются только в активном окне, исходный клик не блокируется. Передача кнопки запоминается до отпускания: клавишу можно отпустить раньше кнопки. Клавиатурный повтор не меняется, а служебные модификаторы не копируются клавиатурой. При совпадении с «Мышь только в активном окне» приоритет у активного окна; «ЛКМ только твинам» сохраняет приоритет для своего жеста.</small></label></fieldset><fieldset class="gm-repeat-device" data-repeat-focus><legend>🎯 Переключение на окно персонажа</legend><p>Нажмите назначенную клавишу в любом распознанном игровом окне — откроется окно выбранного персонажа. Работает при включённом переключателе «Сочетания клавиш».</p><label class="gm-field">Персонаж<select data-gm-focus-char><option value="">Выберите персонажа</option>${(
+    state.characters || []
+  )
+    .map(char => option(char.id, `${char.nick}${char.class ? ` — ${char.class}` : ''}`, c.focusCharacterId))
+    .join(
+      ''
+    )}</select></label><label class="gm-field">Клавиша или сочетание<input class="input" data-gm-focus-hotkey value="${esc(c.focusCharacterHotkey || '')}" placeholder="F8 или CTRL+ALT+F8"><small>Можно одну клавишу или любое поддерживаемое сочетание. Кнопка «Полная клавиатура» ниже помогает выбрать клавишу.</small></label></fieldset></div>`;
 export function mountGameMacros(host) {
   if (!host) return;
   activeHost = host;
@@ -173,12 +182,37 @@ export function mountGameMacros(host) {
   const manualResult = selected ? labVerdict(c, selected) : null;
   const isBackgroundTest = selected?.action === 'sequence' && selected.delivery === 'background';
   const point = c.points.find(p => p.id === selected?.pointId);
+  const previewMembers = partyMembers(state, c.partyId);
+  const previewChoices = previewMembers.length ? previewMembers : state.characters || [];
+  if (!previewChoices.some(char => String(char.id) === String(selectedPreviewCharId))) {
+    selectedPreviewCharId = String(
+      c.leaders[c.partyId] && previewChoices.some(char => String(char.id) === String(c.leaders[c.partyId]))
+        ? c.leaders[c.partyId]
+        : previewChoices[0]?.id || ''
+    );
+  }
   host.innerHTML = `<section id="game-macros-block" class="tools-block gm-workspace"><header class="gm-page-heading gm-hero"><div class="gm-hero-copy"><span class="gm-eyebrow">Управление игровыми окнами</span><h3>Команды <span class="gm-experiment-badge" title="Функционал разрабатывается, совместимость с игрой не подтверждена">Эксперимент</span></h3><p>Создавайте макросы и запускайте их в выбранных игровых окнах.</p><div class="gm-hero-actions"><button type="button" class="btn primary" data-gm-recipients>👥 Выбрать персонажей</button><button type="button" class="btn" data-gm-overlay>▣ Открыть оверлей</button></div><small>По умолчанию выбраны все распознанные окна. Старые команды могут дополнительно ограничивать пати.</small></div><label class="gm-hotkey-master gm-slider-switch" title="Выкл — ручной запуск; аварийная остановка при выполнении остаётся доступной"><span>Сочетания клавиш</span><input type="checkbox" role="switch" aria-label="Управление сочетаниями клавиш" data-gm-enabled ${c.enabled ? 'checked' : ''}><i aria-hidden="true"></i></label></header>
   <section class="gm-quick-controls" aria-labelledby="gm-control-title"><div class="gm-control-heading"><div><h4 id="gm-control-title">Повтор ввода</h4><p>Копирует клавиатуру или мышь в другие игровые окна. Для повтора действуют отдельные настройки.</p></div><span class="gm-stop-hint">Остановка <kbd>Ctrl+Alt+Pause</kbd></span></div><div class="gm-control-buttons gm-mirror-buttons" role="group" aria-label="Управление выполнением и повтором"><div class="gm-device"><span>Клавиатура</span><button class="btn gm-repeat-toggle" data-gm-mirror aria-label="Включить повтор клавиатуры" title="Включить повтор клавиатуры" data-state="off" aria-pressed="false">⌨ ВЫКЛ</button></div><div class="gm-device"><span>Мышь</span><button class="btn gm-repeat-toggle" data-gm-mirror-mouse aria-label="Включить повтор мыши" title="Включить повтор мыши" data-state="off" aria-pressed="false">🖱 ВЫКЛ</button></div><div class="gm-execution-controls"><button type="button" class="btn" data-gm-repeat-config>⚙ Настройки повтора</button><button class="btn" data-gm-pause>Ⅱ Пауза</button><button class="btn danger" data-gm-stop>■ Остановить</button></div></div><p class="gm-execution-status" data-gm-execution-status role="status" hidden></p><p class="gm-safety-note">Повтор может передавать текст чата и клики с расходом ресурсов. Перед использованием проверьте безопасное действие в игре.</p></section>
   <p data-gm-error role="alert" class="gm-command-error" hidden></p>
   <div class="gm-section-top"><h4>Мои команды <span>${visibleCommands.length}</span></h4><div class="gm-journal-actions">${c.deletedCommands.length ? `<button class="btn ghost" data-gm-undo-delete>Вернуть удалённую команду</button>` : ''}<button class="btn primary" data-gm-create>＋ Создать команду</button></div></div>
   <label class="gm-command-search">Поиск команды<input type="search" class="input" data-gm-search placeholder="Название или сочетание клавиш" aria-label="Найти команду"></label>
-  <div class="gm-command-workbench"><nav class="gm-command-menu" aria-label="Команды">${visibleCommands.map(row => `<button class="gm-command-choice ${row.id === selectedId ? 'is-selected' : ''}" data-gm-select="${esc(row.id)}" aria-pressed="${row.id === selectedId}"><b>${esc(row.name)}</b><kbd>${esc(row.hotkey || 'Без сочетания')}</kbd></button>`).join('') || '<p class="muted">Пока нет команд. Создайте первую.</p>'}</nav>
+  <div class="gm-preview-bar"><label class="gm-field">Показывать точки на экране персонажа<select data-gm-preview-char><option value="">Выберите персонажа</option>${previewChoices
+    .map(char => option(char.id, `${char.nick}${char.class ? ` — ${char.class}` : ''}`, selectedPreviewCharId))
+    .join(
+      ''
+    )}</select></label><button type="button" class="btn ghost" data-gm-preview-all-points title="Показать все сохранённые точки на экране выбранного персонажа">◎ Показать все точки</button><span class="muted" data-gm-preview-status role="status"></span></div>
+  <div class="gm-command-workbench"><nav class="gm-command-menu" aria-label="Команды">${
+    visibleCommands
+      .map(
+        row =>
+          `<div class="gm-command-entry"><button class="gm-command-choice ${row.id === selectedId ? 'is-selected' : ''}" data-gm-select="${esc(row.id)}" aria-pressed="${row.id === selectedId}"><b>${esc(row.name)}</b><kbd>${esc(row.hotkey || 'Без сочетания')}</kbd></button>${
+            ['click', 'follow', 'composite'].includes(row.action)
+              ? `<button type="button" class="btn ghost small gm-command-preview" data-gm-preview-command="${esc(row.id)}" title="Показать точки команды на экране выбранного персонажа" aria-label="Показать точки команды ${esc(row.name)}">◎</button>`
+              : ''
+          }</div>`
+      )
+      .join('') || '<p class="muted">Пока нет команд. Создайте первую.</p>'
+  }</nav>
   <article class="gm-command-detail">${
     selected
       ? `<div class="gm-detail-head"><div><span class="gm-eyebrow">Выбранная команда</span><h4>${esc(selected.name)}</h4></div><div class="gm-icon-actions"><button class="btn primary" data-gm-run="${esc(selected.id)}" ${selected.action === 'pause' ? 'data-gm-pause' : ''} title="Запустить один раз без сочетания клавиш">▶ Запустить</button><button class="btn" data-gm-edit="${esc(selected.id)}">✎ Изменить</button><button class="btn ghost danger" data-gm-delete="${esc(selected.id)}" title="Удалить команду" aria-label="Удалить команду">✕</button></div></div>
@@ -294,7 +328,9 @@ export function mountGameMacros(host) {
       'mirrorSource',
       'mirrorTwinsModifier',
       'mirrorActiveModifier',
-      'mirrorGateModifier'
+      'mirrorGateModifier',
+      'focusCharacterId',
+      'focusCharacterHotkey'
     ];
     const opened = config();
     const revision = JSON.stringify(keys.map(key => opened[key]));
@@ -325,6 +361,21 @@ export function mountGameMacros(host) {
           toast('Подтвердите экспериментальный глобальный ввод мыши.', 'error');
           return false;
         }
+        const focusCharacterId = value('[data-gm-focus-char]');
+        const focusHotkeyRaw = value('[data-gm-focus-hotkey]').trim();
+        const focusCharacterHotkey = focusHotkeyRaw ? chord(focusHotkeyRaw) : '';
+        if (focusHotkeyRaw && !focusCharacterHotkey) {
+          toast('Пример сочетания: F8 или CTRL+ALT+F8.', 'error');
+          return false;
+        }
+        if (focusCharacterId && !focusCharacterHotkey) {
+          toast('Назначьте клавишу или сочетание для переключения на окно персонажа.', 'error');
+          return false;
+        }
+        if (focusCharacterHotkey && !focusCharacterId) {
+          toast('Выберите персонажа для переключения окна.', 'error');
+          return false;
+        }
         try {
           await save({
             mirrorKeyboardGlobalInput: keyboardGlobalInput,
@@ -334,7 +385,9 @@ export function mountGameMacros(host) {
             mirrorSource: value('[data-gm-mirror-source]'),
             mirrorTwinsModifier: value('[data-gm-twins-modifier]'),
             mirrorActiveModifier: value('[data-gm-active-modifier]'),
-            mirrorGateModifier: value('[data-gm-gate-modifier]')
+            mirrorGateModifier: value('[data-gm-gate-modifier]'),
+            focusCharacterId,
+            focusCharacterHotkey
           });
         } catch (error) {
           toast(error?.message || 'Не удалось сохранить настройки повтора.', 'error');
@@ -352,6 +405,13 @@ export function mountGameMacros(host) {
     mouseGlobalInput?.addEventListener('change', () => {
       if (mouseConsentRow) mouseConsentRow.hidden = !mouseGlobalInput.checked;
     });
+    const focusHotkey = modal?.querySelector('[data-gm-focus-hotkey]');
+    if (focusHotkey) {
+      const tools = document.createElement('div');
+      tools.className = 'gm-key-tools';
+      tools.append(keyboardButton(focusHotkey));
+      focusHotkey.closest('label')?.after(tools);
+    }
   };
   host.querySelector('[data-gm-multi-trial]').onclick = () =>
     openMultiInputTrial({ state, run: runMultiInputTrial, stop });
@@ -455,7 +515,10 @@ export function mountGameMacros(host) {
   const filterCommands = () => {
     const query = search.value.trim().toLocaleLowerCase();
     host.querySelectorAll('[data-gm-select]').forEach(button => {
-      button.hidden = !button.textContent.toLocaleLowerCase().includes(query);
+      const hidden = !button.textContent.toLocaleLowerCase().includes(query);
+      button.hidden = hidden;
+      const entry = button.closest('.gm-command-entry');
+      if (entry) entry.hidden = hidden;
     });
     let empty = host.querySelector('[data-gm-no-matches]');
     if (!empty) {
@@ -541,11 +604,65 @@ export function mountGameMacros(host) {
       onSubmit: () => save(deleteCommandPlan(config(), selectedId))
     })
   );
+  const previewStatus = text => {
+    const node = host.querySelector('[data-gm-preview-status]');
+    if (node) node.textContent = text || '';
+  };
+  const previewCharSelect = host.querySelector('[data-gm-preview-char]');
+  if (previewCharSelect) {
+    previewCharSelect.value = selectedPreviewCharId;
+    previewCharSelect.onchange = () => {
+      selectedPreviewCharId = previewCharSelect.value;
+    };
+  }
+  const previewCharacter = () => host.querySelector('[data-gm-preview-char]')?.value || selectedPreviewCharId;
+  const showPreviewForCharacter = async (command, { draw = false } = {}) => {
+    const charId = previewCharacter();
+    if (!charId) throw new Error('Выберите персонажа для показа точек.');
+    previewStatus(`Показываем точки «${command.name}»…`);
+    try {
+      if (command.action === 'composite') {
+        const markers = await previewComposition(command.id, charId);
+        if (!markers?.length) throw new Error('В команде нет точек клика для показа.');
+      } else {
+        const primary = await previewCommand(command.id, charId);
+        if (draw) drawPoint(primary);
+      }
+      previewStatus(`Точки команды «${command.name}» показаны на экране выбранного персонажа на 20 секунд.`);
+    } catch (error) {
+      previewStatus('');
+      throw error;
+    }
+  };
   host.querySelector('[data-gm-preview]')?.addEventListener(
     'click',
     safe(async () => {
-      if (selected.action === 'composite') await previewComposition(selectedId);
-      else drawPoint(await previewCommand(selectedId));
+      await showPreviewForCharacter(selected, { draw: selected.action !== 'composite' });
+    })
+  );
+  host.querySelectorAll('[data-gm-preview-command]').forEach(button =>
+    button.addEventListener(
+      'click',
+      safe(async () => {
+        const command = config().commands.find(row => row.id === button.dataset.gmPreviewCommand);
+        if (!command) throw new Error('Команда не найдена.');
+        await showPreviewForCharacter(command);
+      })
+    )
+  );
+  host.querySelector('[data-gm-preview-all-points]')?.addEventListener(
+    'click',
+    safe(async () => {
+      const charId = previewCharacter();
+      if (!charId) throw new Error('Выберите персонажа для показа точек.');
+      previewStatus('Показываем все точки…');
+      try {
+        const points = await previewAllPoints(charId);
+        previewStatus(`Показано точек: ${points.length} на экране выбранного персонажа на 20 секунд.`);
+      } catch (error) {
+        previewStatus('');
+        throw error;
+      }
     })
   );
   host.querySelector('[data-gm-background-probe]').onclick = () => {

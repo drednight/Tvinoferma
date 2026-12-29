@@ -305,9 +305,14 @@ async function applyConfig() {
         .filter(([partyId, chord]) => chord && (state.parties || []).some(party => party.id === partyId))
         .map(([partyId, chord]) => ({ id: `party-assembly:${partyId}`, chord }))
     : [];
+  const focusBinding =
+    c.focusCharacterHotkey && (state.characters || []).some(char => String(char.id) === String(c.focusCharacterId))
+      ? [{ id: 'focus-character', chord: c.focusCharacterHotkey }]
+      : [];
   const bindings = c.enabled
     ? [
         { id: 'stop', chord: 'CTRL+ALT+PAUSE' },
+        ...focusBinding,
         ...partyBindings,
         ...c.commands.filter(row => row.hotkey && commandReady(c, row)).map(row => ({ id: row.id, chord: row.hotkey }))
       ]
@@ -599,6 +604,26 @@ const act = async (row, action, extra = {}) => {
     );
   return result;
 };
+export async function focusCharacter(charId = config().focusCharacterId) {
+  if (busy) throw new Error('Дождитесь окончания команды.');
+  const id = String(charId || '');
+  if (!id) throw new Error('В настройках повтора не выбран персонаж для переключения.');
+  if (!(state.characters || []).some(char => String(char.id) === id))
+    throw new Error('Персонаж для переключения окна не найден.');
+  const rows = await listMacroWindows();
+  const row = resolveFocusCharacterRow(state, id, rows);
+  busy = true;
+  cancelled = false;
+  void broadcast();
+  try {
+    await act(row, 'focus');
+    log(`Окно переключено: ${row.nick || row.charId}.`);
+    return true;
+  } finally {
+    busy = false;
+    void broadcast();
+  }
+}
 export async function saveProfile(name) {
   if (busy) throw new Error('Дождитесь окончания команды.');
   busy = true;
@@ -2577,7 +2602,7 @@ async function showPreviewMarkers(markers) {
     log(`Не удалось показать точки в игре: ${macroErrorText(error)}`, '', false);
   }
 }
-export async function previewCommand(id) {
+export async function previewCommand(id, charId = '') {
   if (busy) throw new Error('Дождитесь окончания команды.');
   const c = config(),
     command = c.commands.find(row => row.id === id);
@@ -2587,7 +2612,11 @@ export async function previewCommand(id) {
   cancelled = false;
   void broadcast();
   try {
-    const rows = await commandTargets(command, c);
+    let rows = await commandTargets(command, c);
+    if (charId) {
+      rows = rows.filter(row => String(row.charId) === String(charId));
+      if (!rows.length) throw new Error('Команда не затрагивает окно выбранного персонажа.');
+    }
     const plan =
       command.action === 'click'
         ? await pointPlan(c, command, rows, false)
@@ -2654,7 +2683,9 @@ export async function initGameMacros() {
   await listen('game-macro-hotkey', event => {
     const id = String(event.payload);
     if (id === 'stop') stop();
-    else if (id.startsWith('party-assembly:') && PARTY_ASSEMBLY_ENABLED) {
+    else if (id === 'focus-character') {
+      void focusCharacter().catch(error => log(macroErrorText(error), 'Переключение окна', true));
+    } else if (id.startsWith('party-assembly:') && PARTY_ASSEMBLY_ENABLED) {
       const partyId = id.slice('party-assembly:'.length);
       if (!partyId) {
         log('Горячая клавиша сборки пати: сначала выберите пати в настройках макросов.');
@@ -3328,7 +3359,7 @@ async function pointer(row, command, point, checkOnly) {
 export async function recorderCursor() {
   return native('game_macro_cursor');
 }
-async function preflightComposition(plan, c, preview) {
+async function preflightComposition(plan, c, preview, onlyCharId = '') {
   const actions = compositionActions(plan),
     launched = new Set(),
     changed = new Set(),
@@ -3372,6 +3403,14 @@ async function preflightComposition(plan, c, preview) {
       if (!launched.has(party)) throw error;
       log('Окна после запуска будут проверены непосредственно перед действием.');
       continue;
+    }
+    if (onlyCharId) {
+      rows = rows.filter(row => String(row.charId) === String(onlyCharId));
+      if (!rows.length) {
+        if (['click', 'follow', 'screen'].includes(cmd.action))
+          throw new Error('Команда не затрагивает окно выбранного персонажа.');
+        continue;
+      }
     }
     if (
       cmd.action === 'layout' &&
@@ -3417,7 +3456,7 @@ async function preflightComposition(plan, c, preview) {
     log('Автоматическая проверка доступных точек выполнена без кликов. Значение игровых кнопок не распознаётся.');
   return markers;
 }
-export async function previewComposition(id) {
+export async function previewComposition(id, charId = '') {
   if (busy) throw new Error('Сначала остановите команду.');
   busy = true;
   cancelled = false;
@@ -3425,9 +3464,43 @@ export async function previewComposition(id) {
     const c = config(),
       cmd = c.commands.find(a => a.id === id);
     if (!cmd || cmd.action !== 'composite') throw new Error('Выберите составную команду.');
-    const markers = await preflightComposition(compileComposition(cmd, c), c, true);
-    await showPreviewMarkers(markers);
+    const markers = await preflightComposition(compileComposition(cmd, c), c, true, charId);
+    if (markers.length) await showPreviewMarkers(markers);
     log('План и доступные получатели проверены без ввода; отложенные проверки геометрии указаны выше.');
+    return markers;
+  } finally {
+    busy = false;
+    void broadcast();
+  }
+}
+export async function previewAllPoints(charId) {
+  if (busy) throw new Error('Дождитесь окончания команды.');
+  const id = String(charId || '');
+  if (!id) throw new Error('Выберите персонажа для показа точек.');
+  const c = config();
+  if (!c.points.length) throw new Error('Нет сохранённых координатных точек.');
+  busy = true;
+  cancelled = false;
+  void broadcast();
+  try {
+    const rows = await listMacroWindows();
+    const row = resolveFocusCharacterRow(state, id, rows);
+    const geometry = await act(row, 'client-info');
+    if (!geometry) throw new Error(`Не удалось прочитать размер окна «${row.nick || row.charId}».`);
+    const compatible = c.points.filter(
+      point => point.width === geometry.width && point.height === geometry.height && point.dpi === geometry.dpi
+    );
+    if (!compatible.length)
+      throw new Error(
+        `Для окна «${row.nick || row.charId}» (${geometry.width}×${geometry.height}, DPI ${geometry.dpi}) нет сохранённых точек.`
+      );
+    for (const point of compatible) await act(row, 'preview', { point });
+    await showPreviewMarkers(compatible.map(point => previewMarker(row, point)));
+    const skipped = c.points.length - compatible.length;
+    log(
+      `Показаны все точки (${compatible.length}) на экране «${row.nick || row.charId}»: ${compatible.map(point => point.name).join(', ')}.${skipped ? ` Пропущено для другого размера/DPI: ${skipped}.` : ''} Без кликов.`
+    );
+    return compatible;
   } finally {
     busy = false;
     void broadcast();
