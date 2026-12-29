@@ -105,6 +105,8 @@ async fn ensure_window(app: &AppHandle, slot: usize) -> Result<WebviewWindow, St
         .inner_size(1000.0, 700.0)
         .resizable(false)
         .visible(false)
+        // Скрытый воркер не должен забирать фокус у активного окна при создании.
+        .focused(false)
         .data_directory(dir)
         .build()
         .map_err(|e| e.to_string())?;

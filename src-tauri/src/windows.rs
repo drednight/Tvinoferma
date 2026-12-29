@@ -268,7 +268,9 @@ fn guard_popups<'a, M: Manager<tauri::Wry>>(
             if !parent_visible {
                 // Фоновая автоавторизация работает в скрытом окне профиля:
                 // окно OAuth тоже не показываем, чтобы не мешать пользователю.
-                popup_builder = popup_builder.visible(false);
+                // focused(false) обязателен: wry иначе вызывает MoveFocus у WebView2
+                // и скрытое окно на мгновение забирает фокус у игры.
+                popup_builder = popup_builder.visible(false).focused(false);
             }
             popup_builder = guard_popups(popup_builder, &app, &label, &profile_key);
 
@@ -622,6 +624,8 @@ pub(crate) async fn open_gamecenter_site_login(
             .inner_size(1000.0, 750.0)
             .resizable(false)
             .visible(false)
+            // Скрытое окно не должно активироваться при создании (wry делает MoveFocus).
+            .focused(false)
             .data_directory(profile_dir(&app, &key)?)
             .on_navigation(|url| parse_link_url(url.as_str()).is_ok());
         let _ = guard_popups(builder, &app, &label, &key)
@@ -934,6 +938,8 @@ pub async fn get_or_create_hidden_window(
         .inner_size(1000.0, 700.0)
         .resizable(false)
         .visible(false)
+        // Скрытое окно не должно активироваться при создании (wry делает MoveFocus).
+        .focused(false)
         .data_directory(profile_dir(app, key)?);
     guard_popups(builder, app, &label, key)
         .build()
@@ -971,6 +977,8 @@ pub(crate) async fn get_or_create_hidden_window_with_script(
         .inner_size(1000.0, 700.0)
         .resizable(false)
         .visible(false)
+        // Скрытое окно не должно активироваться при создании (wry делает MoveFocus).
+        .focused(false)
         .data_directory(profile_dir(app, key)?)
         .initialization_script(script);
     guard_popups(builder, app, &label, key)

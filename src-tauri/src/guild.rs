@@ -92,6 +92,8 @@ fn create_clan_window(
         .inner_size(1100.0, 800.0)
         .resizable(true)
         .visible(visible)
+        // Скрытое окно фоновой синхронизации не должно активироваться при создании.
+        .focused(visible)
         .data_directory(profile_dir(app)?)
         .initialization_script(script)
         .on_new_window(move |url, _features| {
