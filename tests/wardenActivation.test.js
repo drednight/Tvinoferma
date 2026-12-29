@@ -23,6 +23,7 @@ describe('Warden: включение и настройки', () => {
       enabled: false,
       showInMenu: true,
       autoCapture: false,
+      allInterfaces: false,
       syncPasses: true,
       syncStats: true,
       syncSky: true,
@@ -32,6 +33,7 @@ describe('Warden: включение и настройки', () => {
       enabled: false,
       showInMenu: true,
       autoCapture: false,
+      allInterfaces: false,
       syncPasses: true,
       syncStats: true,
       syncSky: true,
@@ -41,6 +43,7 @@ describe('Warden: включение и настройки', () => {
       enabled: true,
       showInMenu: true,
       autoCapture: false,
+      allInterfaces: false,
       syncPasses: true,
       syncStats: true,
       syncSky: true,
@@ -53,6 +56,7 @@ describe('Warden: включение и настройки', () => {
       enabled: true,
       showInMenu: false,
       autoCapture: true,
+      allInterfaces: false,
       syncPasses: true,
       syncStats: true,
       syncSky: true,
@@ -66,6 +70,7 @@ describe('Warden: включение и настройки', () => {
       enabled: false,
       showInMenu: true,
       autoCapture: false,
+      allInterfaces: false,
       syncPasses: false,
       syncStats: false,
       syncSky: true,
@@ -105,6 +110,18 @@ describe('Warden: включение и настройки', () => {
     expect(settingsHtml).toMatch(/data-setting="warden\.syncStats"/);
     expect(settingsHtml).toMatch(/data-setting="warden\.syncSky"/);
     expect(settingsHtml).toMatch(/data-setting="warden\.syncNick"/);
+    expect(settingsHtml).toMatch(/data-setting="warden\.allInterfaces"/);
+    expect(DEFAULT_SETTINGS.warden.allInterfaces).toBe(false);
+    expect(
+      normalizeState({ settings: { warden: { enabled: true, allInterfaces: true } } }).settings.warden.allInterfaces
+    ).toBe(true);
+    expect(page).toMatch(/data-w-all-interfaces/);
+    expect(page).toMatch(/wardenNetworkInfo/);
+    expect(client).toMatch(/warden_network_info/);
+    expect(client).toMatch(/allInterfaces/);
+    expect(warden).toMatch(/warden_network_info/);
+    expect(wardenPrivate).toMatch(/capture_targets/);
+    expect(wardenPrivate).toMatch(/default_route_ip/);
     expect(settingsPanel).toMatch(/refreshWardenSettingsPanel/);
     expect(settingsPanel).toMatch(/wardenOpenRecordings/);
     expect(settingsPanel).toMatch(/openWardenPage/);

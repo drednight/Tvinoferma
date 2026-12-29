@@ -975,9 +975,31 @@ pub fn capture_status() -> Result<WardenCaptureStatus, String> {
     }
 }
 
+/// Адреса, на которых открывается захват. По умолчанию — только адрес основного
+/// маршрута: так Warden держит один raw-сокет вместо сокета на каждый адаптер
+/// (VPN/TAP/виртуальные сети) и реже задевает сторонние сетевые фильтры.
+pub fn capture_targets(all_interfaces: bool) -> Vec<[u8; 4]> {
+    if all_interfaces {
+        let mut targets = pwcap::capture::local_ipv4s();
+        targets.sort();
+        targets.dedup();
+        return targets;
+    }
+    if let Some(ip) = pwcap::capture::default_route_ip() {
+        return vec![ip];
+    }
+    // Если основной маршрут не определился (например, только локальная сеть),
+    // всё равно не открываем сокет на каждый интерфейс.
+    let mut fallback = pwcap::capture::local_ipv4s();
+    fallback.sort();
+    fallback.dedup();
+    fallback.into_iter().take(1).collect()
+}
+
 pub fn start_capture(
     recording_dir: &Path,
     recording_name: &str,
+    all_interfaces: bool,
 ) -> Result<WardenCaptureStatus, String> {
     let mut guard = CAPTURE.lock().map_err(|_| "warden_state_unavailable")?;
     if guard.active.is_some() {
@@ -986,10 +1008,8 @@ pub fn start_capture(
     if !pwcap::capture::is_admin() {
         return Err("warden_admin_required".to_string());
     }
-    // Захватываем со всех локальных IPv4-интерфейсов: выбор IP пользователю не показывается.
-    let mut targets: Vec<[u8; 4]> = pwcap::capture::local_ipv4s();
-    targets.sort();
-    targets.dedup();
+    // По умолчанию только основной маршрут; все интерфейсы — по явной настройке.
+    let targets = capture_targets(all_interfaces);
     if targets.is_empty() {
         return Err("warden_no_ipv4".to_string());
     }
@@ -1717,6 +1737,17 @@ mod tests {
             vec![3u8; 1024]
         );
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn capture_targets_primary_uses_at_most_one_socket() {
+        let primary = capture_targets(false);
+        assert!(primary.len() <= 1);
+        let all = capture_targets(true);
+        let mut sorted = all.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(all, sorted);
     }
 
     #[test]

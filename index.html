@@ -1094,12 +1094,13 @@
           <p class="muted" id="warden-settings-status">Состояние Warden проверяется…</p>
           <div class="settings-checks warden-settings-options" data-warden-options hidden>
             <label><input type="checkbox" data-setting="warden.autoCapture" data-warden-option /> Автоматически записывать при запуске персонажа или пати</label>
+            <label title="По умолчанию Warden слушает только основной сетевой интерфейс. Включайте для игры через VPN или несколько сетевых адаптеров: лишние raw-сокеты повышают нагрузку и риск конфликта с сетевыми фильтрами."><input type="checkbox" data-setting="warden.allInterfaces" data-warden-option /> Захватывать все сетевые интерфейсы (VPN/несколько адаптеров)</label>
             <label><input type="checkbox" data-setting="warden.syncPasses" data-warden-option /> Обновлять проходки персонажам по записи</label>
             <label><input type="checkbox" data-setting="warden.syncStats" data-warden-option /> Обновлять характеристики персонажам по записи</label>
             <label><input type="checkbox" data-setting="warden.syncSky" data-warden-option /> Обновлять небо и уровень неба по записи</label>
             <label><input type="checkbox" data-setting="warden.syncNick" data-warden-option /> Предлагать менять ник на точный ник из игры</label>
           </div>
-          <p class="muted">Warden записывает игровой трафик со всех локальных интерфейсов автоматически. После остановки запись пакуется в ZIP-архив с pcap, ключами и краткой сводкой. Для захвата нужны права администратора.</p>
+          <p class="muted">Warden записывает игровой трафик через основной сетевой интерфейс (для VPN или нескольких адаптеров можно включить все интерфейсы выше). После остановки запись пакуется в ZIP-архив с pcap, ключами и краткой сводкой. Для захвата нужны права администратора.</p>
           <div class="row gap" style="flex-wrap: wrap;">
             <button type="button" class="btn secondary" id="warden-open-page" hidden>Открыть Warden</button>
             <button type="button" class="btn ghost" id="warden-open-folder" hidden>📂 Открыть папку записей</button>

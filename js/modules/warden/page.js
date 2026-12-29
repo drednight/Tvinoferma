@@ -1,6 +1,6 @@
 // js/modules/warden/page.js
-// Раздел Warden: запись трафика со всех локальных интерфейсов, разбор ников,
-// проходок, характеристик и неба и архив записей. Работает только локально.
+// Раздел Warden: запись трафика (по умолчанию через основной интерфейс), разбор
+// ников, проходок, характеристик и неба и архив записей. Работает только локально.
 
 import { escapeHtml } from '../../core/utils.js';
 import { toast } from '../../core/ui.js';
@@ -11,6 +11,8 @@ import {
   setWardenEnabled,
   wardenAutoCapture,
   setWardenAutoCapture,
+  wardenAllInterfaces,
+  setWardenAllInterfaces,
   wardenSyncOptions,
   setWardenSyncOptions
 } from './state.js';
@@ -228,7 +230,7 @@ function guideHtml() {
     <section class="warden-card warden-faq">
       <h4>Вопросы и ответы</h4>
       <details><summary>Почему нужны права администратора?</summary><p>Захват сетевых пакетов на порту 29000 требует повышенных прав. Без них кнопка записи недоступна; страница предложит перезапустить приложение от администратора.</p></details>
-      <details><summary>Откуда записывается трафик?</summary><p>Warden автоматически слушает все локальные IPv4-интерфейсы и записывает только игровой трафик порта 29000. В окне остаются имя записи и её статистика.</p></details>
+      <details><summary>Откуда записывается трафик?</summary><p>По умолчанию Warden слушает только основной сетевой интерфейс (адрес маршрута в интернет) и записывает только игровой трафик порта 29000. Если игра идёт через VPN или несколько сетевых адаптеров, включите «Захватывать все сетевые интерфейсы» в блоке записи. В окне остаются имя записи и её статистика.</p></details>
       <details><summary>Где хранятся записи?</summary><p>В папке <code>Документы\\Твиноферма</code> по датам. Кнопка «Открыть папку записей» открывает её в проводнике. Остановленная запись лежит одним ZIP-архивом; внутри — pcap, ключи, метаданные и краткая сводка.</p></details>
       <details><summary>Что-то отправляется в интернет?</summary><p>Нет. Warden работает только локально: записи сохраняются в папке записей на этом компьютере и никуда не отправляются.</p></details>
       <details><summary>Почему карточка персонажа не обновилась?</summary><p>Проверьте, что включены нужные галочки обновления, персонаж сопоставлен по PID запущенного клиента или точному нику, а в игре открывались инвентарь, окно характеристик или неба. Закрытые окна и несопоставленные персонажи не меняются.</p></details>
@@ -258,6 +260,7 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
   let capture = null;
   let summary = null;
   let captureName = '';
+  let networkInfo = null;
   let note = null;
   let poll = null;
   let seq = 0;
@@ -294,11 +297,24 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
   function captureHtml() {
     const running = !!capture?.running;
     const auto = wardenAutoCapture();
+    const allInterfaces = wardenAllInterfaces();
     const admin = capture?.admin !== false;
+    const allIps = networkInfo?.all || [];
+    const multiple = networkInfo?.multiple === true || allIps.length > 1;
+    const primary = networkInfo?.primary || '';
+    const modeText = allInterfaces
+      ? `все сетевые интерфейсы${allIps.length ? ` (${allIps.length})` : ''}`
+      : primary
+        ? `основной интерфейс ${primary}`
+        : 'основной сетевой интерфейс';
+    const networkWarning =
+      multiple && !allInterfaces
+        ? `<p class="tf-warn">Найдено несколько IPv4-адресов (${escapeHtml(allIps.join(', '))}). По умолчанию запись идёт только через основной${primary ? ` (${escapeHtml(primary)})` : ''}. Если игра использует VPN или другой адаптер, включите «Захватывать все сетевые интерфейсы».</p>`
+        : '';
     return `
       <section class="warden-card">
         <h4>Запись трафика</h4>
-        <p class="muted">Порт 29000 Perfect World. Нужны права администратора${admin ? '' : ' (сейчас прав нет)'}; запись идёт со всех локальных интерфейсов, в запись попадает только игровой трафик.</p>
+        <p class="muted">Порт 29000 Perfect World. Нужны права администратора${admin ? '' : ' (сейчас прав нет)'}; запись идёт через ${escapeHtml(modeText)}, в запись попадает только игровой трафик.</p>
         ${
           !admin
             ? `<div class="warden-admin">
@@ -307,6 +323,11 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
                </div>`
             : ''
         }
+        <div class="warden-network">
+          ${networkWarning}
+          <label class="warden-check" title="По умолчанию Warden слушает только основной сетевой интерфейс. Включайте для игры через VPN или несколько сетевых адаптеров: лишние raw-сокеты повышают нагрузку и риск конфликта с сетевыми фильтрами."><input type="checkbox" data-w-all-interfaces ${allInterfaces ? 'checked' : ''}/> Захватывать все сетевые интерфейсы <span class="muted">(VPN/несколько адаптеров; выше нагрузка)</span></label>
+          <p class="muted">Изменение режима применится к следующей записи.</p>
+        </div>
         <div class="warden-auto">
           <label class="warden-auto-switch">
             <input type="checkbox" role="switch" data-w-auto-capture ${auto ? 'checked' : ''}/>
@@ -425,6 +446,8 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
       const cap = await warden.wardenCaptureStatus().catch(() => null);
       if (!alive() || mine !== seq) return;
       capture = cap;
+      networkInfo = await warden.wardenNetworkInfo().catch(() => networkInfo);
+      if (!alive() || mine !== seq) return;
       if (cap?.running) ensureWardenLiveSync();
       render();
       const sum = await warden.wardenSummary().catch(() => summary);
@@ -468,6 +491,18 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
           enabled
             ? 'Автозапись включена: запись начнётся при следующем запуске персонажа или пати.'
             : 'Автозапись выключена.',
+          'ok'
+        );
+        render();
+      });
+    } else if (t.matches?.('[data-w-all-interfaces]')) {
+      const enabled = t.checked;
+      void act(event, async () => {
+        await setWardenAllInterfaces(enabled);
+        setNote(
+          enabled
+            ? 'Захват разрешён со всех сетевых интерфейсов. Изменение применится к следующей записи.'
+            : 'Захват только через основной сетевой интерфейс. Изменение применится к следующей записи.',
           'ok'
         );
         render();
@@ -588,7 +623,12 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
     if (target.dataset.wCaptureStart !== undefined) {
       void act(event, async () => {
         capture = await warden.wardenCaptureStart({ name: captureName.trim() || null });
-        setNote('Запись запущена. Захват идёт со всех локальных интерфейсов.', 'ok');
+        setNote(
+          wardenAllInterfaces()
+            ? 'Запись запущена. Захват идёт со всех сетевых интерфейсов.'
+            : 'Запись запущена. Захват идёт через основной сетевой интерфейс.',
+          'ok'
+        );
         ensureWardenLiveSync();
         await refresh();
       });

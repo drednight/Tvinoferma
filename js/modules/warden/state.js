@@ -21,6 +21,17 @@ export function wardenAutoCapture() {
   return wardenEnabled() && wardenSettings().autoCapture === true;
 }
 
+export function wardenAllInterfaces() {
+  return wardenSettings().allInterfaces === true;
+}
+
+export async function setWardenAllInterfaces(enabled) {
+  const next = enabled === true;
+  state.settings.warden = { ...wardenSettings(), allInterfaces: next };
+  await persist();
+  return next;
+}
+
 export async function setWardenShowInMenu(enabled) {
   const next = enabled === true;
   state.settings.warden = { ...wardenSettings(), showInMenu: next };

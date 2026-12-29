@@ -497,6 +497,7 @@ pub fn run() {
             // Встроенный Warden: локальные захват и сводка (ники/проходки/характеристики/небо).
             warden::warden_status,
             warden::warden_capture_start,
+            warden::warden_network_info,
             warden::warden_auto_capture_begin,
             warden::warden_auto_capture_end,
             warden::warden_capture_stop,

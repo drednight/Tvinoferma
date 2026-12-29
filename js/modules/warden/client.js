@@ -2,7 +2,7 @@
 // Клиент встроенного Warden Твинофермы: захват и сводка.
 
 import { WARDEN_ENABLED } from './features.js';
-import { wardenEnabled } from './state.js';
+import { wardenAllInterfaces, wardenEnabled } from './state.js';
 
 async function call(command, args = {}) {
   if (!WARDEN_ENABLED || !wardenEnabled()) throw new Error('warden_disabled');
@@ -11,9 +11,11 @@ async function call(command, args = {}) {
 }
 
 export const wardenStatus = () => call('warden_status');
-export const wardenCaptureStart = ({ name = null } = {}) => call('warden_capture_start', { name });
+export const wardenCaptureStart = ({ name = null } = {}) =>
+  call('warden_capture_start', { name, allInterfaces: wardenAllInterfaces() });
 export const wardenOpenRecordings = () => call('warden_open_recordings');
-export const wardenAutoCaptureBegin = () => call('warden_auto_capture_begin');
+export const wardenNetworkInfo = () => call('warden_network_info');
+export const wardenAutoCaptureBegin = () => call('warden_auto_capture_begin', { allInterfaces: wardenAllInterfaces() });
 export const wardenAutoCaptureEnd = () => call('warden_auto_capture_end');
 export const wardenCaptureStatus = () => call('warden_capture_status');
 export const wardenCaptureStop = () => call('warden_capture_stop');

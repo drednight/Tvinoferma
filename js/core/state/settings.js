@@ -175,6 +175,7 @@ export function mergeSettings(input = {}) {
       enabled: input.warden?.enabled === true,
       showInMenu: input.warden?.showInMenu !== false,
       autoCapture: input.warden?.enabled === true && input.warden?.autoCapture === true,
+      allInterfaces: input.warden?.allInterfaces === true,
       syncPasses: input.warden?.syncPasses !== false,
       syncStats: input.warden?.syncStats !== false,
       syncSky: input.warden?.syncSky !== false,

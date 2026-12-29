@@ -49,6 +49,14 @@ pub struct WardenCaptureStatus {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WardenNetworkInfo {
+    pub primary: Option<String>,
+    pub all: Vec<String>,
+    pub multiple: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
 #[allow(dead_code)]
 pub struct WardenDecodeResult {
     pub recording: String,
@@ -246,6 +254,7 @@ pub(crate) fn resolve_recording_path(root: &Path, name: &str) -> Result<PathBuf,
 async fn start_capture_inner(
     app: &AppHandle,
     name: Option<String>,
+    all_interfaces: bool,
 ) -> Result<WardenCaptureStatus, String> {
     ensure_enabled()?;
     let root = root_dir(app).ok_or_else(|| "warden_root_missing".to_string())?;
@@ -254,7 +263,7 @@ async fn start_capture_inner(
     {
         let root_for_marker = root.clone();
         let status = tauri::async_runtime::spawn_blocking(move || {
-            crate::warden_private::start_capture(&recording_dir, &recording)
+            crate::warden_private::start_capture(&recording_dir, &recording, all_interfaces)
         })
         .await
         .map_err(|_| "warden_capture_failed".to_string())??;
@@ -292,14 +301,45 @@ pub async fn warden_status(app: AppHandle) -> Result<WardenStatus, String> {
 pub async fn warden_capture_start(
     app: AppHandle,
     name: Option<String>,
+    all_interfaces: Option<bool>,
 ) -> Result<WardenCaptureStatus, String> {
-    start_capture_inner(&app, name).await
+    start_capture_inner(&app, name, all_interfaces.unwrap_or(false)).await
+}
+
+/// Сетевые интерфейсы для предупреждения в интерфейсе Warden.
+#[tauri::command]
+pub fn warden_network_info() -> WardenNetworkInfo {
+    #[cfg(feature = "warden-private")]
+    {
+        let primary = pwcap::capture::default_route_ip();
+        let mut all = pwcap::capture::local_ipv4s();
+        all.sort();
+        all.dedup();
+        let primary = primary.or_else(|| all.first().copied());
+        let multiple = all.len() > 1;
+        WardenNetworkInfo {
+            primary: primary.map(pwcap::net::ip_str),
+            all: all.into_iter().map(pwcap::net::ip_str).collect(),
+            multiple,
+        }
+    }
+    #[cfg(not(feature = "warden-private"))]
+    {
+        WardenNetworkInfo {
+            primary: None,
+            all: Vec::new(),
+            multiple: false,
+        }
+    }
 }
 
 /// Начало запуска персонажа/пати при включённой автозаписи Warden.
 /// Если запись уже идёт — вторая не создаётся, только продлевается автостоп.
 #[tauri::command]
-pub async fn warden_auto_capture_begin(app: AppHandle) -> Result<WardenCaptureStatus, String> {
+pub async fn warden_auto_capture_begin(
+    app: AppHandle,
+    all_interfaces: Option<bool>,
+) -> Result<WardenCaptureStatus, String> {
     ensure_enabled()?;
     #[cfg(feature = "warden-private")]
     {
@@ -309,8 +349,9 @@ pub async fn warden_auto_capture_begin(app: AppHandle) -> Result<WardenCaptureSt
         let root = root_dir(&app).ok_or_else(|| "warden_root_missing".to_string())?;
         let root_for_marker = root.clone();
         let (recording, recording_dir) = recording_location(&root, None)?;
+        let all_interfaces = all_interfaces.unwrap_or(false);
         let started = tauri::async_runtime::spawn_blocking(move || {
-            crate::warden_private::start_capture(&recording_dir, &recording)
+            crate::warden_private::start_capture(&recording_dir, &recording, all_interfaces)
         })
         .await
         .map_err(|_| "warden_capture_failed".to_string())?;
