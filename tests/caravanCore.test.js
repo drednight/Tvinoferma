@@ -301,6 +301,58 @@ describe('сундуки: карточки, содержимое и список
       resolveAccountChoice({ default: [], overrides: [] }, ['Томик A x 20'], [{ id: 'a', nick: 'Аа' }])
     ).toMatchObject({ conflict: false, missing: true });
   });
+
+  it('у каждого сундука свой основной выбор и свои исключения; общий старый формат остаётся запасным', () => {
+    const rules = {
+      default: ['Старый общий выбор'],
+      overrides: [{ scope: 'character', targetId: 'old', rewards: ['Старое исключение'] }],
+      chests: {
+        chestA: {
+          default: ['Томик A x 20', 'Купон B'],
+          overrides: [{ id: 'o1', scope: 'character', targetId: 'b', rewards: ['Купон B'] }]
+        },
+        chestB: { default: ['Купон B'], overrides: [] }
+      }
+    };
+    expect(resolveWishlist(rules, 'a', [], 'chestA')).toMatchObject({
+      rewards: ['Томик A x 20', 'Купон B'],
+      source: 'default'
+    });
+    expect(resolveWishlist(rules, 'b', [], 'chestA')).toMatchObject({
+      rewards: ['Купон B'],
+      source: 'override'
+    });
+    expect(resolveWishlist(rules, 'b', [], 'chestB')).toMatchObject({
+      rewards: ['Купон B'],
+      source: 'default'
+    });
+    expect(resolveWishlist(rules, 'old', [], 'newChest')).toMatchObject({
+      rewards: ['Старое исключение'],
+      source: 'override'
+    });
+    expect(
+      resolveAccountChoice(
+        rules,
+        ['Томик A x 20', 'Купон B'],
+        [
+          { id: 'a', nick: 'Аа', partyIds: [] },
+          { id: 'b', nick: 'Бб', partyIds: [] }
+        ],
+        'chestB'
+      )
+    ).toMatchObject({ conflict: false, missing: false, reward: 'Купон B' });
+    expect(
+      resolveAccountChoice(
+        rules,
+        ['Томик A x 20', 'Купон B'],
+        [
+          { id: 'a', nick: 'Аа', partyIds: [] },
+          { id: 'b', nick: 'Бб', partyIds: [] }
+        ],
+        'chestA'
+      )
+    ).toMatchObject({ conflict: true, reward: null });
+  });
 });
 
 describe('runCaravanBatch', () => {

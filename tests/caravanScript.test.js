@@ -84,6 +84,29 @@ describe('caravan.js: чтение инвентаря (scan, только чте
     const r = run(page('<h1>Проверка безопасности</h1>', 'Проверка безопасности'));
     expect(r.error).toBe('challenge');
   });
+
+  it('заранее загруженный скрытый виджет SmartCaptcha на обычной странице — не проверка безопасности', () => {
+    const html = editDom(list(), doc => {
+      const overlay = doc.createElement('div');
+      overlay.className = 'SmartCaptcha-Overlay';
+      overlay.textContent = 'Подтвердите, что вы не робот';
+      doc.body.appendChild(overlay);
+    });
+    const r = run(html);
+    expect(r.error).toBeNull();
+    expect(r.data.state).toBe('scan');
+    expect(r.data.chests).toHaveLength(8);
+  });
+
+  it('видимый оверлей SmartCaptcha с проверкой → challenge', () => {
+    const html = editDom(list(), doc => {
+      const overlay = doc.createElement('div');
+      overlay.className = 'SmartCaptcha-Overlay SmartCaptcha-Overlay_visible';
+      overlay.innerHTML = '<p>Подтвердите, что вы не робот</p>';
+      doc.body.appendChild(overlay);
+    });
+    expect(run(html).error).toBe('challenge');
+  });
 });
 
 describe('caravan.js: отметка предметов сундука (fill)', () => {

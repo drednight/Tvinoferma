@@ -431,10 +431,26 @@ describe('сундуки: карточки с наградами и выбор �
     $('[data-act="dry"]').click();
     await wait(150);
   };
-  const toggle = (scope, reward) => {
-    const el = document.querySelector(`[data-wish-toggle="${scope}"][data-wish-reward="${reward}"]`);
+  const chestRoot = (index = 0) => document.querySelectorAll('[data-chest-rules]')[index];
+  const toggle = (kind, reward, { chest = 0, override = null } = {}) => {
+    const root = chestRoot(chest);
+    const el = root.querySelector(
+      `[data-wish-toggle][data-wish-kind="${kind}"]${override ? `[data-wish-id="${override}"]` : ''}[data-wish-reward="${reward}"]`
+    );
     el.checked = true;
     el.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  const addException = (chest, targetId) => {
+    document.querySelectorAll('[data-choice-add]')[chest].click();
+    const profile = chestRoot(chest).querySelector('[data-choice-profile]');
+    const target = profile.querySelector('[data-choice-field="target"]');
+    target.value = targetId;
+    target.dispatchEvent(new Event('change', { bubbles: true }));
+    return chestRoot(chest).querySelector('[data-choice-profile]');
+  };
+  const toggleOverride = (chest, reward) => {
+    const profile = chestRoot(chest).querySelector('[data-choice-profile]');
+    toggle('override', reward, { chest, override: profile.dataset.choiceProfile });
   };
 
   it('показывает карточку сундука: название, иконку с сайта, что внутри и иконки наград', async () => {
@@ -468,12 +484,8 @@ describe('сундуки: карточки с наградами и выбор �
   it('особый выбор для персонажа заменяет основной и показывает, кому что достанется', async () => {
     await setupChoice();
     toggle('default', R1);
-    $('[data-choice-add]').click();
-    const block = $('[data-choice-profile="0"]');
-    const target = block.querySelector('[data-choice-field="target"]');
-    target.value = 'b';
-    target.dispatchEvent(new Event('change', { bubbles: true }));
-    toggle('o0', R2);
+    addException(0, 'b');
+    toggleOverride(0, R2);
     const preview = $('.chest-rule-preview').textContent;
     expect(preview).toContain('Томик стихов: Безупречность');
     expect(preview).toContain('Аа');
@@ -487,6 +499,60 @@ describe('сундуки: карточки с наградами и выбор �
     expect(calls.find(c => c[1].charId === 'b')[1].choices['7']).toEqual([R2]);
   });
 
+  it('основной выбор разделён по сундукам: награды и исключения у каждого сундука свои', async () => {
+    const R3 = 'Метеорит x 100';
+    const R4 = 'Точильный камень x 5';
+    const second = {
+      ...choice,
+      cartId: '8',
+      name: 'Сундук караванщика',
+      image: 'https://cdn.pwonline.ru/img/promo_items/chest_2.png',
+      rewards: [R3, R4]
+    };
+    document.querySelectorAll('.modal-overlay').forEach(el => el.remove());
+    state.characters = [
+      { id: 'a', nick: 'Аа', partyIds: ['p1'] },
+      { id: 'b', nick: 'Бб', partyIds: ['p1'] }
+    ];
+    state.parties = [{ id: 'p1', name: 'Основная' }];
+    mocks.invoke.mockImplementation(async (_, a) =>
+      reply(a.charId, {
+        status: a.dryRun ? 'dry_run' : 'success',
+        dryRun: !!a.dryRun,
+        clicked: !a.dryRun,
+        opened: a.dryRun ? 0 : 2,
+        found: 2,
+        accountKey: String(a.charId).repeat(64),
+        chests: [choice, second]
+      })
+    );
+    openCaravanDialog({ ids: ['a', 'b'] });
+    $('[data-act="dry"]').click();
+    await wait(150);
+    expect(document.querySelectorAll('[data-chest-rules]')).toHaveLength(2);
+    expect(chestRoot(0).textContent).toContain('Подарочный мешок');
+    expect(chestRoot(0).textContent).not.toContain(R3);
+    expect(chestRoot(1).textContent).toContain('Сундук караванщика');
+    expect(chestRoot(1).textContent).not.toContain(R1);
+    toggle('default', R1, { chest: 0 });
+    toggle('default', R3, { chest: 1 });
+    addException(0, 'b');
+    toggleOverride(0, R2);
+    addException(1, 'b');
+    toggleOverride(1, R4);
+    const preview = $('.chest-rule-preview').textContent;
+    expect(preview).toContain('Томик стихов: Безупречность');
+    expect(preview).toContain('Метеорит');
+    expect(preview).toContain('Купон «Гнев Джонса»');
+    expect(preview).toContain('Точильный камень');
+    mocks.invoke.mockClear();
+    $('[data-act="real"]').click();
+    await wait(150);
+    const calls = mocks.invoke.mock.calls.filter(c => c[0] === 'open_caravan_chests');
+    expect(calls.find(c => c[1].charId === 'a')[1].choices).toEqual({ 7: [R1], 8: [R3] });
+    expect(calls.find(c => c[1].charId === 'b')[1].choices).toEqual({ 7: [R2], 8: [R4] });
+  });
+
   it('без выбранной награды и при конфликте на общем аккаунте открытие не запускается', async () => {
     await setupChoice();
     $('[data-act="real"]').click();
@@ -496,11 +562,8 @@ describe('сундуки: карточки с наградами и выбор �
 
     await setupChoice({ shared: true });
     toggle('default', R1);
-    $('[data-choice-add]').click();
-    const target = $('[data-choice-profile="0"] [data-choice-field="target"]');
-    target.value = 'b';
-    target.dispatchEvent(new Event('change', { bubbles: true }));
-    toggle('o0', R2);
+    addException(0, 'b');
+    toggleOverride(0, R2);
     expect($('[data-caravan-rules]').textContent).toContain('разный выбор');
     mocks.invoke.mockClear();
     mocks.toast.mockClear();

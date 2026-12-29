@@ -74,4 +74,12 @@ describe('фоновые проверки входа', () => {
     await vi.advanceTimersByTimeAsync(180000);
     expect(mocks.check).not.toHaveBeenCalled();
   });
+  it('передаёт режим наблюдения за окнами скриптов в Rust', async () => {
+    state.settings.scripts.showWindows = true;
+    await apply();
+    expect(mocks.invoke).toHaveBeenCalledWith('set_automation_watch', { enabled: true });
+    state.settings.scripts.showWindows = false;
+    await apply();
+    expect(mocks.invoke).toHaveBeenCalledWith('set_automation_watch', { enabled: false });
+  });
 });

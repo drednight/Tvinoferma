@@ -237,6 +237,7 @@ pub fn run() {
                 // Окно персонажа закрыли — закрываем и его окна авторизации (OAuth-попапы).
                 // Иначе попап остаётся жить отдельно, а в нём уже не работает `window.opener`.
                 WindowEvent::Destroyed if label.starts_with("sync-win-") => {
+                    windows::forget_watch_window(label);
                     windows::close_popups_of(window.app_handle(), label);
                 }
                 WindowEvent::CloseRequested { api, .. } if label.starts_with("sync-win-") => {
@@ -287,6 +288,7 @@ pub fn run() {
                         serde_json::json!({ "label": label }),
                     );
                 }
+                WindowEvent::Destroyed => windows::forget_watch_window(label),
                 _ => {}
             }
         })
@@ -394,6 +396,7 @@ pub fn run() {
             // видимые окна браузера
             windows::set_unlimited_items,
             windows::set_collection_panel,
+            windows::set_automation_watch,
             windows::take_collection_reports,
             // куки-банк
             cookie_bank::bank_status,

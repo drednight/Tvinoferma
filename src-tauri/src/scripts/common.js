@@ -18,6 +18,14 @@ window.__TF = (function () {
     }
     return null;
   }
+  function hasChallengeText(text) {
+    var lower = String(text == null ? '' : text).toLowerCase();
+    var titles = (cfg.texts && cfg.texts['common.challengeTitle']) || [];
+    return Array.isArray(titles) && titles.some(function (t) {
+      var s = String(t || '').toLowerCase();
+      return s.length >= 8 && lower.indexOf(s) !== -1;
+    });
+  }
 
   return {
     version: cfg.version || 0,
@@ -47,18 +55,27 @@ window.__TF = (function () {
     match: function (name, text) {
       return firstOf(entry('regex', name), function (src) { return String(text).match(new RegExp(src)); });
     },
+    /** Причина, по которой страница считается проверкой безопасности ('' — не проверка). */
+    challengeReason: function () {
+      if (document.readyState === 'loading') return 'loading';
+      if (this.has(document.title || '', 'common.challengeTitle')) return 'title';
+      if (this.q('common.challengeScript')) return 'script';
+      var overlay = this.q('common.challengeOverlay');
+      if (overlay) {
+        var overlayText = String(overlay.innerText || overlay.textContent || '');
+        if (hasChallengeText(overlayText) || (overlay.querySelector && overlay.querySelector('iframe'))) return 'overlay';
+      }
+      var body = String((document.body && (document.body.innerText || document.body.textContent)) || '');
+      var compact = body.replace(/\s+/g, ' ').trim();
+      // На обычной большой странице заранее загруженный виджет SmartCaptcha тоже содержит
+      // фразу «подтвердите, что вы не робот» — это не проверка. Проверкой считаем
+      // короткую страницу-заглушку с такой фразой (или заголовок/видимый оверлей выше).
+      if (compact.length <= 3000 && hasChallengeText(compact)) return 'body';
+      return '';
+    },
     /** Сайт показывает «Проверку безопасности» или страница ещё грузится. */
     isChallenge: function () {
-      var body = String((document.body && (document.body.innerText || document.body.textContent)) || '').toLowerCase();
-      var titles = (cfg.texts && cfg.texts['common.challengeTitle']) || [];
-      var byBody = Array.isArray(titles) && titles.some(function (t) {
-        var s = String(t || '').toLowerCase();
-        return s.length >= 8 && body.indexOf(s) !== -1;
-      });
-      return document.readyState === 'loading' ||
-        this.has(document.title || '', 'common.challengeTitle') ||
-        byBody ||
-        !!this.q('common.challengeScript');
+      return !!this.challengeReason();
     },
     /**
      * Что именно мешает читать страницу, когда isChallenge() = true: 'loading' (документ ещё грузится)

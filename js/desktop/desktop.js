@@ -172,6 +172,12 @@ export async function applyDesktopSettings() {
     } catch (e) {
       console.warn('[BROWSER]', e);
     }
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      await invoke('set_automation_watch', { enabled: state.settings?.scripts?.showWindows === true });
+    } catch (e) {
+      console.warn('[SCRIPT WATCH]', e);
+    }
     startCollectionSync(state.settings?.browser?.collectionPanel !== false);
   }
 

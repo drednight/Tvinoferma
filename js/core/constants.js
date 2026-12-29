@@ -185,7 +185,8 @@ export const DEFAULT_SETTINGS = {
     autoLoginTryGameCenter: true, // при сбое пароля пробовать сохранённый вход GameCenter
     autoLoginManualWaitSec: 60, // сколько секунд ждать ручное подтверждение (капча/2FA); 0 — не показывать окно
     autoLoginRetries: 1, // повторов при временных сбоях автовхода (без пароля и капчи)
-    autoLoginPauseSec: 1 // пауза между персонажами в автовходе
+    autoLoginPauseSec: 1, // пауза между персонажами в автовходе
+    showWindows: false // режим наблюдения: показывать служебные окна скриптов (для отладки)
   },
   notifications: {
     enabled: true,

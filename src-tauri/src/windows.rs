@@ -2,9 +2,10 @@
 //! У каждого персонажа свой профиль WebView (`pw-sync-profiles/<id>`), поэтому куки не смешиваются.
 //! id персонажа строится из ника (`js/core/ids.js`): только `A-Za-z0-9_-`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 use tauri::webview::NewWindowResponse;
 use tauri::webview::PageLoadEvent;
 use tauri::{
@@ -24,6 +25,8 @@ const COLLECTION_PANEL: &str = include_str!("scripts/collection.js");
 pub struct BrowserSettings {
     pub unlimited_items: AtomicBool,
     pub collection_panel: AtomicBool,
+    /// Режим наблюдения: служебные окна скриптов показываются на экране (для отладки).
+    pub automation_watch: AtomicBool,
 }
 
 impl Default for BrowserSettings {
@@ -31,6 +34,7 @@ impl Default for BrowserSettings {
         Self {
             unlimited_items: AtomicBool::new(true),
             collection_panel: AtomicBool::new(true),
+            automation_watch: AtomicBool::new(false),
         }
     }
 }
@@ -57,6 +61,76 @@ fn collection_panel_enabled(app: &AppHandle) -> bool {
 #[command]
 pub fn set_collection_panel(settings: State<'_, BrowserSettings>, enabled: bool) {
     settings.collection_panel.store(enabled, Ordering::Relaxed);
+}
+
+/// Окна, которые сейчас показаны только из-за режима наблюдения. Их нельзя
+/// считать открытыми пользователем (фоновые задачи должны их переиспользовать).
+fn watch_windows() -> &'static Mutex<HashSet<String>> {
+    static WINDOWS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    WINDOWS.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+pub fn automation_watch_enabled(app: &AppHandle) -> bool {
+    app.try_state::<BrowserSettings>()
+        .map(|s| s.automation_watch.load(Ordering::Relaxed))
+        .unwrap_or(false)
+}
+
+fn is_watch_window(label: &str) -> bool {
+    watch_windows()
+        .lock()
+        .map(|set| set.contains(label))
+        .unwrap_or(false)
+}
+
+pub fn forget_watch_window(label: &str) {
+    if let Ok(mut set) = watch_windows().lock() {
+        set.remove(label);
+    }
+}
+
+/// Показать/скрыть служебное окно по режиму наблюдения. Обычные окна пользователя
+/// сюда не попадают: вызывается только для окон автоматизации.
+pub fn apply_automation_watch(window: &WebviewWindow) {
+    let label = window.label().to_string();
+    if automation_watch_enabled(window.app_handle()) {
+        if let Ok(mut set) = watch_windows().lock() {
+            set.insert(label);
+        }
+        let _ = window.show();
+    } else if let Ok(mut set) = watch_windows().lock() {
+        if set.remove(&label) {
+            let _ = window.hide();
+        }
+    }
+}
+
+/// Режим наблюдения: служебные окна скриптов показываются на экране, чтобы можно
+/// было посмотреть, что именно делает клиент. При выключении ранее показанные
+/// окна наблюдения прячутся; обычные видимые окна не трогаем.
+#[command]
+pub fn set_automation_watch(
+    app: AppHandle,
+    settings: State<'_, BrowserSettings>,
+    enabled: bool,
+) {
+    settings.automation_watch.store(enabled, Ordering::Relaxed);
+    let labels: Vec<String> = watch_windows()
+        .lock()
+        .map(|set| set.iter().cloned().collect())
+        .unwrap_or_default();
+    for label in labels {
+        if let Some(window) = app.get_webview_window(&label) {
+            if enabled {
+                let _ = window.show();
+            } else {
+                let _ = window.hide();
+                forget_watch_window(&label);
+            }
+        } else {
+            forget_watch_window(&label);
+        }
+    }
 }
 
 /// Начало hash с отчётами панели «Коллекция». Не «TF_»: иначе `is_stale_page` сочтёт окно служебной страницей.
@@ -116,8 +190,9 @@ pub fn window_label(key: &str) -> String {
 /// страницу». Лучше пропустить персонажа и сказать об этом в журнал (передача предметов,
 /// магазин и сундуки караванщика так поступают уже давно).
 pub fn window_is_open(app: &AppHandle, char_id: &str) -> bool {
-    app.get_webview_window(&window_label(char_id))
-        .map(|w| w.is_visible().unwrap_or(false))
+    let label = window_label(char_id);
+    app.get_webview_window(&label)
+        .map(|w| w.is_visible().unwrap_or(false) && !is_watch_window(&label))
         .unwrap_or(false)
 }
 
@@ -681,6 +756,9 @@ pub async fn open_sync_window(
     let parsed_url = Url::parse(&url).map_err(|e| format!("Invalid URL: {}", e))?;
 
     if let Some(win) = app.get_webview_window(&label) {
+        // Окно открыто пользователем: с этого момента это его ручное окно,
+        // режим наблюдения больше не должен считать его служебным/скрывать.
+        forget_watch_window(&label);
         win.show().map_err(|e| e.to_string())?;
         win.set_focus().map_err(|e| e.to_string())?;
         let _ = win.set_title(&title);
@@ -844,9 +922,10 @@ pub async fn get_or_create_hidden_window(
 ) -> Result<(WebviewWindow, bool), String> {
     let label = window_label(key);
     if let Some(w) = app.get_webview_window(&label) {
-        if w.is_visible().unwrap_or(false) {
+        if w.is_visible().unwrap_or(false) && !is_watch_window(&label) {
             return Err(ERR_WINDOW_OPEN.to_string());
         }
+        apply_automation_watch(&w);
         return Ok((w, false));
     }
     let parsed_url = Url::parse(url).map_err(|e| format!("Invalid URL: {}", e))?;
@@ -864,6 +943,7 @@ pub async fn get_or_create_hidden_window(
     let w = app
         .get_webview_window(&label)
         .ok_or("Window creation failed")?;
+    apply_automation_watch(&w);
     Ok((w, true))
 }
 
@@ -878,9 +958,10 @@ pub(crate) async fn get_or_create_hidden_window_with_script(
 ) -> Result<(WebviewWindow, bool), String> {
     let label = window_label(key);
     if let Some(w) = app.get_webview_window(&label) {
-        if w.is_visible().unwrap_or(false) {
+        if w.is_visible().unwrap_or(false) && !is_watch_window(&label) {
             return Err(ERR_WINDOW_OPEN.to_string());
         }
+        forget_watch_window(&label);
         let _ = w.destroy();
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
     }
@@ -900,6 +981,7 @@ pub(crate) async fn get_or_create_hidden_window_with_script(
     let w = app
         .get_webview_window(&label)
         .ok_or("Window creation failed")?;
+    apply_automation_watch(&w);
     Ok((w, true))
 }
 
@@ -916,7 +998,11 @@ pub async fn pick_scan_window(
         return get_or_create_hidden_window(app, &id, url).await;
     }
     for (_, window) in app.webview_windows() {
-        if window.label().starts_with("sync-win-") && !window.is_visible().unwrap_or(false) {
+        let label = window.label();
+        if label.starts_with("sync-win-")
+            && (!window.is_visible().unwrap_or(false) || is_watch_window(label))
+        {
+            apply_automation_watch(&window);
             return Ok((window, false));
         }
     }
@@ -928,6 +1014,7 @@ pub async fn pick_scan_window(
 /// не принял закрытие служебного окна за выход пользователя.
 pub fn dispose(window: &WebviewWindow, created_here: bool, close_after: bool) {
     if created_here && close_after {
+        forget_watch_window(window.label());
         let _ = window.destroy();
     }
 }

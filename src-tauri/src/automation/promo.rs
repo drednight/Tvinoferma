@@ -10,10 +10,10 @@
 
 use crate::parsers::{eval_and_wait, navigate_scoped, tf_log, with_common};
 use crate::pool;
-use crate::windows::window_label;
+use crate::windows::window_is_open;
 use serde_json::{json, Value};
 use std::time::Duration;
-use tauri::{command, AppHandle, Manager};
+use tauri::{command, AppHandle};
 
 const SCRIPT: &str = include_str!("../scripts/promo.js");
 const PIN_URL: &str = "https://pwonline.ru/pin/";
@@ -205,17 +205,15 @@ pub async fn activate_promo(
         ));
     }
     // В окне, где пользователь сейчас вводит логин, задачу не запускаем: оно бы перешло на другую страницу
-    if let Some(w) = app.get_webview_window(&window_label(&char_id)) {
-        if w.is_visible().unwrap_or(false) {
-            return Ok(payload(
-                &char_id,
-                "error",
-                Some("window_open"),
-                None,
-                false,
-                dry,
-            ));
-        }
+    if window_is_open(&app, &char_id) {
+        return Ok(payload(
+            &char_id,
+            "error",
+            Some("window_open"),
+            None,
+            false,
+            dry,
+        ));
     }
 
     let scope = format!("char:{}", char_id);

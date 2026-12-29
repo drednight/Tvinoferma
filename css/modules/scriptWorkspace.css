@@ -929,6 +929,22 @@
   border-radius: var(--radius-sm);
   background: rgba(255, 255, 255, 0.025);
 }
+.chest-rules-card {
+  border-color: color-mix(in srgb, var(--accent) 28%, var(--border));
+  background: color-mix(in srgb, var(--accent) 5%, rgba(255, 255, 255, 0.025));
+}
+.chest-rules-card .chest-choice-block {
+  background: rgba(0, 0, 0, 0.12);
+}
+.chest-rules-card .chest-choice-head .site-item-icon img {
+  width: 26px;
+  height: 26px;
+  object-fit: contain;
+}
+.chest-rules-exceptions {
+  padding-top: 6px;
+  border-top: 1px dashed var(--border);
+}
 .chest-choice-head {
   display: flex;
   flex-wrap: wrap;

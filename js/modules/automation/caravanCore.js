@@ -257,9 +257,12 @@ export const normalizeWishlist = list => [
 ];
 
 /** Список желаний персонажа: особый для персонажа/пати, иначе основной. */
-export function resolveWishlist(rules, charId, partyIds = []) {
+export function resolveWishlist(rules, charId, partyIds = [], chestKey = null) {
+  // У каждого сундука может быть свой основной выбор и свои исключения.
+  // Если для сундука настроек ещё нет, работает прежний общий выбор.
+  const config = chestKey && rules?.chests && Object.hasOwn(rules.chests, chestKey) ? rules.chests[chestKey] : rules;
   const parties = new Set((partyIds || []).map(String));
-  const matched = (rules?.overrides || []).filter(
+  const matched = (config?.overrides || []).filter(
     item =>
       item &&
       ((item.scope === 'character' && String(item.targetId) === String(charId)) ||
@@ -273,7 +276,7 @@ export function resolveWishlist(rules, charId, partyIds = []) {
   }
   if (matched.length === 1)
     return { rewards: normalizeWishlist(matched[0].rewards), conflict: false, source: 'override' };
-  return { rewards: normalizeWishlist(rules?.default), conflict: false, source: 'default' };
+  return { rewards: normalizeWishlist(config?.default), conflict: false, source: 'default' };
 }
 
 /** Первая доступная награда из списка желаний (порядок = приоритет). */
@@ -287,10 +290,10 @@ export function pickChestReward(rewards, wishlist) {
  * Выбор награды на аккаунт: все персонажи одного аккаунта должны прийти к одной
  * награде из содержимого сундука; иначе конфликт/награда не выбрана.
  */
-export function resolveAccountChoice(rules, chestRewards, members) {
+export function resolveAccountChoice(rules, chestRewards, members, chestKey = null) {
   const list = Array.isArray(members) ? members : [];
   const results = list.map(member => {
-    const profile = resolveWishlist(rules, member?.id, member?.partyIds || []);
+    const profile = resolveWishlist(rules, member?.id, member?.partyIds || [], chestKey);
     return {
       charId: String(member?.id ?? ''),
       nick: String(member?.nick ?? ''),

@@ -644,7 +644,8 @@ function bindSettingInputs() {
         refreshUpdateSchedule();
         rescheduleUpdates();
       }
-      if (path.startsWith('tray.') || path.startsWith('browser.')) await applyDesktopSettings();
+      if (path.startsWith('tray.') || path.startsWith('browser.') || path === 'scripts.showWindows')
+        await applyDesktopSettings();
       if (path === 'launcher.switchOnTeamNickClick') {
         try {
           const module = await import('../modules/launcher/teamNickClick.js');

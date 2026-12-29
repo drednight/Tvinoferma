@@ -88,6 +88,7 @@ fn try_take(app: &AppHandle) -> Option<usize> {
 async fn ensure_window(app: &AppHandle, slot: usize) -> Result<WebviewWindow, String> {
     let lbl = label(slot);
     if let Some(w) = app.get_webview_window(&lbl) {
+        crate::windows::apply_automation_watch(&w);
         return Ok(w);
     }
     let dir = app
@@ -108,8 +109,11 @@ async fn ensure_window(app: &AppHandle, slot: usize) -> Result<WebviewWindow, St
         .build()
         .map_err(|e| e.to_string())?;
     tokio::time::sleep(Duration::from_millis(500)).await;
-    app.get_webview_window(&lbl)
-        .ok_or_else(|| "Не удалось создать окно воркера".to_string())
+    let window = app
+        .get_webview_window(&lbl)
+        .ok_or_else(|| "Не удалось создать окно воркера".to_string())?;
+    crate::windows::apply_automation_watch(&window);
+    Ok(window)
 }
 
 fn free_slot(app: &AppHandle, slot: usize) {
@@ -304,6 +308,7 @@ pub async fn acquire(app: &AppHandle, char_id: &str, url: &str) -> Result<TaskWi
         match lease(app, &scope).await {
             Ok((slot, window)) => match cookie_bank::restore_into(app, char_id, &window).await {
                 Ok(_) => {
+                    crate::windows::apply_automation_watch(&window);
                     if !bank_recently_ok(char_id) {
                         let (status, reason) =
                             match crate::auth::check_window_login(&window, 10, &scope).await {
