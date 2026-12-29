@@ -47,6 +47,8 @@ export function mountCompositionEditor(host, c, row) {
       case 'launch':
         return state.parties.find(p => p.id === step.partyId)?.name || 'Выберите пати';
       case 'focus':
+        if (step.direction === 'character')
+          return `Окно: ${state.characters.find(char => String(char.id) === String(step.charId))?.nick || 'выберите персонажа'}`;
         return { next: 'Следующее', previous: 'Предыдущее', leader: 'ПЛ' }[step.direction] || 'ПЛ';
       default:
         return STEP_LABELS[step.type];
@@ -121,15 +123,27 @@ export function mountCompositionEditor(host, c, row) {
       case 'launch':
         return `<label>Пати ${select('partyId', [['', 'Выбрать пати'], ...state.parties.map(p => [p.id, p.name])], step.partyId)}</label>`;
       case 'focus':
-        return select(
+        return `<label>Окно ${select(
           'direction',
           [
             ['next', 'Следующее окно'],
             ['previous', 'Предыдущее окно'],
-            ['leader', 'ПЛ']
+            ['leader', 'ПЛ'],
+            ['character', 'Выбранный персонаж']
           ],
           step.direction
-        );
+        )}</label>${
+          step.direction === 'character'
+            ? `<label>Персонаж ${select(
+                'charId',
+                [
+                  ['', 'Выберите персонажа'],
+                  ...state.characters.map(char => [char.id, `${char.nick}${char.class ? ` — ${char.class}` : ''}`])
+                ],
+                step.charId
+              )}</label><small>Команда активирует окно выбранного персонажа. Назначьте ей сочетание клавиш вверху редактора.</small>`
+            : '<small>Переключает окно среди получателей команды. Для конкретного персонажа выберите «Выбранный персонаж».</small>'
+        }`;
       default:
         return '<small>Ожидает команды «Пауза / продолжить». Остановка отменяет весь план.</small>';
     }
@@ -180,7 +194,7 @@ export function mountCompositionEditor(host, c, row) {
         screen: { type, x: 0, y: 0, button: 'left', count: 1 },
         resize: { type, width: 2560, height: 1400 },
         repeat: { type, device: 'keyboard', mode: 'on' },
-        focus: { type, direction: 'leader' }
+        focus: { type, direction: 'leader', charId: '' }
       }[type] || { type, partyId: '', profileId: '' }
     );
   }
@@ -442,6 +456,10 @@ export function mountCompositionEditor(host, c, row) {
           ? Number(e.target.value)
           : e.target.value;
     if (stepEl) stepEl.querySelector('[data-step-summary]').textContent = summary(object);
+    if (stepEl && object.type === 'focus' && field === 'direction') {
+      draw();
+      return;
+    }
     if (!stepEl && ['repeat', 'parallel', 'perWindow'].includes(field)) updateMode();
     if (!stepEl && ['partyId', 'target', 'scope', 'delivery', 'backgroundMethod', 'leaderSplit'].includes(field)) {
       if (object.delivery === 'background' && isActivityMethod(object.backgroundMethod)) object.perWindow = true;

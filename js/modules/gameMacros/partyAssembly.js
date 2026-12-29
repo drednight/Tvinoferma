@@ -224,6 +224,10 @@ export function openPartyAssemblyDialog(partyId, options = {}) {
         <input type="checkbox" data-batch checked />
         Сначала пригласить всех, потом подтверждать
       </label>
+      <label class="pa-consent" title="После рассылки приглашений отправит клик по «!» сразу всем окнам участников, кроме ПЛ, затем по «Да» — без переключения окон.">
+        <input type="checkbox" data-accept-all />
+        Принимать приглашения сразу во всех окнах (кроме ПЛ: сначала «!», потом «Да»)
+      </label>
       <label class="pa-delay">Задержка перед следующим окном, мс:
         <input class="input setting-num" type="number" min="0" max="1000" step="10" value="120" data-accept-delay />
       </label>
@@ -258,6 +262,16 @@ export function openPartyAssemblyDialog(partyId, options = {}) {
   const q = selector => ov.body.querySelector(selector);
   const status = q('[data-status]');
   const runBtn = ov.foot.querySelector('[data-run]');
+  const batchToggle = q('[data-batch]');
+  const acceptAllToggle = q('[data-accept-all]');
+  const syncAcceptAll = () => {
+    if (!acceptAllToggle) return;
+    const enabled = batchToggle?.checked !== false;
+    acceptAllToggle.disabled = !enabled;
+    if (!enabled) acceptAllToggle.checked = false;
+  };
+  batchToggle?.addEventListener('change', syncAcceptAll);
+  syncAcceptAll();
   const stopBtn = ov.foot.querySelector('[data-stop]');
   const preflight = q('[data-preflight]');
   const groupsBox = q('[data-nick-groups]');
@@ -660,6 +674,7 @@ export function openPartyAssemblyDialog(partyId, options = {}) {
       const acceptDelayValue = String(q('[data-accept-delay]')?.value ?? '').trim();
       const acceptSwitchMs = acceptDelayValue === '' ? NaN : Number(acceptDelayValue);
       const batch = q('[data-batch]')?.checked !== false;
+      const acceptAll = batch && q('[data-accept-all]')?.checked === true;
       const background = q('[data-background]').value === '1';
       const reopenParty = q('[data-reopen]').checked;
       const closeParty = q('[data-close-party]')?.checked !== false;
@@ -679,6 +694,7 @@ export function openPartyAssemblyDialog(partyId, options = {}) {
         delayMs,
         ...(Number.isFinite(acceptSwitchMs) ? { acceptSwitchMs } : {}),
         batch,
+        acceptAll,
         background,
         reopenParty,
         closeParty,
@@ -698,6 +714,7 @@ export function openPartyAssemblyDialog(partyId, options = {}) {
       running = false;
       stopBtn.disabled = true;
       ov.body.querySelectorAll('select,input,button').forEach(el => (el.disabled = false));
+      syncAcceptAll();
       syncRunAvailability();
       setRetry(runSkipped);
       renderHistory();

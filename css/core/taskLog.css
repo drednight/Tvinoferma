@@ -926,6 +926,7 @@ body[data-ui-style='next'] .tf-dock-toggle {
 .sr-item .site-item-icon,
 .promo-log-item .site-item-icon,
 .tr-item-line .site-item-icon {
+  --icon-size: 22px;
   width: 22px;
   height: 22px;
   flex-basis: 22px;

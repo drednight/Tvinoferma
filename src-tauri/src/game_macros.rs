@@ -254,6 +254,209 @@ pub struct ScreenPosition {
     y: i32,
 }
 static GUIDE_TARGET: std::sync::Mutex<Option<(String, Target)>> = std::sync::Mutex::new(None);
+static PREVIEW_STATES: std::sync::Mutex<Vec<(String, serde_json::Value)>> =
+    std::sync::Mutex::new(Vec::new());
+static PREVIEW_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewMarkerInput {
+    target: Target,
+    #[serde(default)]
+    absolute: bool,
+    x: i32,
+    y: i32,
+    label: String,
+}
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PreviewMarker {
+    x: i32,
+    y: i32,
+    label: String,
+}
+struct PreviewGroup {
+    pid: u32,
+    started_at: u64,
+    hwnd: u64,
+    origin_x: i32,
+    origin_y: i32,
+    width: i32,
+    height: i32,
+    markers: Vec<PreviewMarker>,
+}
+fn close_preview_windows(app: &tauri::AppHandle) {
+    if let Ok(mut states) = PREVIEW_STATES.lock() {
+        states.clear();
+    }
+    for (label, window) in app.webview_windows() {
+        if label.starts_with("game-preview-") {
+            let _ = window.close();
+        }
+    }
+}
+#[tauri::command]
+pub async fn game_macro_preview_show(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    markers: Vec<PreviewMarkerInput>,
+) -> Result<(), String> {
+    main_only(&window)?;
+    if markers.is_empty() || markers.len() > 64 {
+        return Err("Invalid preview markers".into());
+    }
+    close_preview_windows(&app);
+    let clients = crate::launcher::launcher_running_details().await?;
+    let self_elevated = crate::launcher::self_elevated();
+    let mut groups: Vec<PreviewGroup> = Vec::new();
+    for input in markers {
+        let label: String = input
+            .label
+            .trim()
+            .chars()
+            .filter(|ch| !ch.is_control())
+            .take(120)
+            .collect();
+        if label.is_empty() {
+            continue;
+        }
+        let client = clients
+            .iter()
+            .find(|c| {
+                c.pid == input.target.pid
+                    && c.started_at == Some(input.target.started_at)
+                    && compatible_integrity(c.elevated, self_elevated)
+            })
+            .ok_or("Client identity changed or integrity level is unavailable")?;
+        let hwnd = client.hwnd.ok_or("No client window")?;
+        if let Some(expected) = input.target.hwnd {
+            if expected != hwnd {
+                return Err("Client identity changed or integrity level is unavailable".into());
+            }
+        }
+        let index = match groups.iter().position(|g| {
+            g.pid == client.pid && g.started_at == input.target.started_at && g.hwnd == hwnd
+        }) {
+            Some(index) => index,
+            None => {
+                #[cfg(windows)]
+                let (origin_x, origin_y, width, height, _) = win::client_screen_rect(hwnd)?;
+                #[cfg(not(windows))]
+                let (origin_x, origin_y, width, height) = {
+                    let _ = hwnd;
+                    return Err("Windows-only preview markers".into());
+                };
+                if !(160..=8000).contains(&width) || !(120..=8000).contains(&height) {
+                    return Err("Invalid client geometry".into());
+                }
+                groups.push(PreviewGroup {
+                    pid: client.pid,
+                    started_at: input.target.started_at,
+                    hwnd,
+                    origin_x,
+                    origin_y,
+                    width,
+                    height,
+                    markers: Vec::new(),
+                });
+                groups.len() - 1
+            }
+        };
+        let group = &mut groups[index];
+        let (rel_x, rel_y) = if input.absolute {
+            (
+                input
+                    .x
+                    .checked_sub(group.origin_x)
+                    .ok_or("Point is outside client area")?,
+                input
+                    .y
+                    .checked_sub(group.origin_y)
+                    .ok_or("Point is outside client area")?,
+            )
+        } else {
+            (input.x, input.y)
+        };
+        if rel_x < 0 || rel_y < 0 || rel_x >= group.width || rel_y >= group.height {
+            return Err("Point is outside client area".into());
+        }
+        group.markers.push(PreviewMarker {
+            x: rel_x,
+            y: rel_y,
+            label,
+        });
+    }
+    if groups.is_empty() {
+        return Err("Invalid preview markers".into());
+    }
+    #[cfg(windows)]
+    {
+        let mut states = PREVIEW_STATES
+            .lock()
+            .map_err(|_| "Preview lock failed".to_string())?;
+        let generation = PREVIEW_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        for (index, group) in groups.iter().enumerate() {
+            let label = format!("game-preview-{generation}-{index}");
+            states.push((
+                label.clone(),
+                serde_json::json!({
+                    "width": group.width,
+                    "height": group.height,
+                    "markers": group.markers,
+                }),
+            ));
+            let preview = tauri::WebviewWindowBuilder::new(
+                &app,
+                &label,
+                tauri::WebviewUrl::App("game-guide.html?mode=preview".into()),
+            )
+            .title("Твиноферма — точки клика")
+            .decorations(false)
+            .transparent(true)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .focused(false)
+            .resizable(false)
+            .shadow(false)
+            .visible(false)
+            .inner_size(group.width as f64, group.height as f64)
+            .build()
+            .map_err(|_| "Cannot open preview markers".to_string())?;
+            preview
+                .set_size(tauri::PhysicalSize::new(
+                    group.width as u32,
+                    group.height as u32,
+                ))
+                .map_err(|_| "Cannot size preview markers".to_string())?;
+            preview
+                .set_position(tauri::PhysicalPosition::new(group.origin_x, group.origin_y))
+                .map_err(|_| "Cannot position preview markers".to_string())?;
+            let _ = preview.set_ignore_cursor_events(true);
+            preview
+                .show()
+                .map_err(|_| "Cannot show preview markers".to_string())?;
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, groups);
+    }
+    Ok(())
+}
+#[tauri::command]
+pub fn game_macro_preview_state(window: tauri::WebviewWindow) -> Result<serde_json::Value, String> {
+    if !window.label().starts_with("game-preview-") {
+        return Err("Only preview overlay may read preview state".into());
+    }
+    let states = PREVIEW_STATES
+        .lock()
+        .map_err(|_| "Preview lock failed".to_string())?;
+    states
+        .iter()
+        .find(|(label, _)| label == window.label())
+        .map(|(_, state)| state.clone())
+        .ok_or_else(|| "Preview state unavailable".into())
+}
 
 static OVERLAY_EXPANDED_SIZE: std::sync::Mutex<Option<tauri::PhysicalSize<u32>>> =
     std::sync::Mutex::new(None);
@@ -386,6 +589,7 @@ pub async fn game_macro_guide(
     initial_point: Option<PointInput>,
 ) -> Result<(), String> {
     main_only(&window)?;
+    close_preview_windows(&app);
     if let Some(old) = app.get_webview_window("game-guide") {
         let _ = old.close();
     }
@@ -509,13 +713,23 @@ pub async fn game_macro_guide_result(
     app: tauri::AppHandle,
     save: bool,
 ) -> Result<(), String> {
-    if window.label() != "game-guide" {
+    let label = window.label().to_string();
+    if label != "game-guide" && !label.starts_with("game-preview-") {
         return Err("Only the guide can confirm its position".into());
     }
     if !save {
         return window.close().map_err(|_| "Cannot close guide".into());
     }
     let url = window.url().map_err(|_| "Cannot read guide mode")?;
+    if url
+        .query_pairs()
+        .any(|(key, value)| key == "mode" && value == "preview")
+    {
+        return window.close().map_err(|_| "Cannot close guide".into());
+    }
+    if label != "game-guide" {
+        return Err("Only the guide can confirm its position".into());
+    }
     if url
         .query_pairs()
         .any(|(key, value)| key == "mode" && value == "size")
@@ -2352,6 +2566,24 @@ mod win {
             }
         }
     }
+    pub fn client_screen_rect(raw: u64) -> Result<(i32, i32, i32, i32, u32), String> {
+        let hwnd = HWND(raw as usize as *mut _);
+        unsafe {
+            let mut r = RECT::default();
+            GetClientRect(hwnd, &mut r).map_err(|_| "Cannot read client area")?;
+            let mut origin = POINT { x: 0, y: 0 };
+            if !ClientToScreen(hwnd, &mut origin).as_bool() {
+                return Err("Cannot convert client origin".into());
+            }
+            Ok((
+                origin.x,
+                origin.y,
+                r.right - r.left,
+                r.bottom - r.top,
+                GetDpiForWindow(hwnd),
+            ))
+        }
+    }
     pub fn point_origin(raw: u64, point: PointInput) -> Result<(i32, i32), String> {
         let hwnd = HWND(raw as usize as *mut _);
         let mut r = RECT::default();
@@ -2510,6 +2742,37 @@ mod win {
                 return Err("Point is outside client area".into());
             }
             Ok(())
+        }
+    }
+    pub(super) fn calibrated_screen_point(
+        raw: u64,
+        pid: u32,
+        point: &super::PointInput,
+    ) -> Result<(i32, i32), String> {
+        let hwnd = HWND(raw as usize as *mut _);
+        unsafe {
+            let mut actual = 0;
+            GetWindowThreadProcessId(hwnd, Some(&mut actual));
+            if actual != pid || !IsWindow(Some(hwnd)).as_bool() {
+                return Err("Game window disappeared".into());
+            }
+            let mut r = RECT::default();
+            GetClientRect(hwnd, &mut r).map_err(|_| "Cannot read client area")?;
+            let dpi = GetDpiForWindow(hwnd);
+            if r.right != point.width || r.bottom != point.height || dpi != point.dpi {
+                return Err("Client size or DPI differs from calibration".into());
+            }
+            if point.x < 0 || point.y < 0 || point.x >= point.width || point.y >= point.height {
+                return Err("Point is outside client area".into());
+            }
+            let mut screen = POINT {
+                x: point.x,
+                y: point.y,
+            };
+            if !ClientToScreen(hwnd, &mut screen).as_bool() {
+                return Err("Cannot convert calibration".into());
+            }
+            Ok((screen.x, screen.y))
         }
     }
     pub(super) fn cursor() -> Result<super::ScreenPoint, String> {
@@ -2715,13 +2978,24 @@ mod win {
             .into_iter()
             .all(|vk| unsafe { GetAsyncKeyState(vk as i32) } >= 0))
     }
-    /// Прочитать текущий текст буфера обмена (CF_UNICODETEXT), чтобы вернуть его после вставки.
-    fn clipboard_text() -> Option<String> {
-        unsafe {
-            if OpenClipboard(None).is_err() {
-                return None;
+    /// Открыть буфер обмена с короткими повторами: его на мгновение может держать игра или другое окно.
+    fn open_clipboard() -> Result<(), String> {
+        for attempt in 0..8 {
+            if unsafe { OpenClipboard(None) }.is_ok() {
+                return Ok(());
             }
-            let mut out = None;
+            if attempt + 1 < 8 {
+                std::thread::sleep(Duration::from_millis(15));
+            }
+        }
+        Err("Cannot open clipboard".into())
+    }
+
+    /// Прочитать текущий текст буфера обмена (CF_UNICODETEXT), чтобы вернуть его после вставки.
+    fn clipboard_text() -> Result<Option<String>, String> {
+        open_clipboard()?;
+        let mut out = None;
+        unsafe {
             if let Ok(handle) = GetClipboardData(CF_UNICODETEXT.0 as u32) {
                 let memory = HGLOBAL(handle.0);
                 let ptr = GlobalLock(memory) as *const u16;
@@ -2737,15 +3011,28 @@ mod win {
                 }
             }
             let _ = CloseClipboard();
-            out
         }
+        Ok(out)
+    }
+
+    fn empty_clipboard() -> Result<(), String> {
+        open_clipboard()?;
+        let result = unsafe {
+            EmptyClipboard()
+                .map_err(|_| "Cannot clear clipboard".to_string())
+                .map(|_| ())
+        };
+        unsafe {
+            let _ = CloseClipboard();
+        }
+        result
     }
 
     /// Положить текст в буфер обмена. Система забирает память себе при успешном SetClipboardData.
     fn set_clipboard_text(text: &str) -> Result<(), String> {
-        unsafe {
-            OpenClipboard(None).map_err(|_| "Cannot open clipboard")?;
-            let result = (|| {
+        open_clipboard()?;
+        let result = unsafe {
+            (|| {
                 EmptyClipboard().map_err(|_| "Cannot clear clipboard")?;
                 let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
                 let memory = GlobalAlloc(GMEM_MOVEABLE, wide.len() * 2)
@@ -2759,10 +3046,12 @@ mod win {
                 SetClipboardData(CF_UNICODETEXT.0 as u32, Some(HANDLE(memory.0)))
                     .map_err(|_| "Cannot set clipboard text")?;
                 Ok(())
-            })();
+            })()
+        };
+        unsafe {
             let _ = CloseClipboard();
-            result
         }
+        result
     }
 
     /// Вставить текст в активное игровое окно через буфер обмена и Ctrl+V.
@@ -2786,8 +3075,10 @@ mod win {
                 return Err("Release modifier keys and retry".into());
             }
 
-            let previous = clipboard_text();
+            let previous = clipboard_text().ok();
             set_clipboard_text(text)?;
+            // Даём Windows/игре увидеть новый буфер до отправки Ctrl+V.
+            std::thread::sleep(Duration::from_millis(30));
 
             let make = |vk: u16, up: bool| INPUT {
                 r#type: INPUT_KEYBOARD,
@@ -2811,22 +3102,27 @@ mod win {
             let up = [make(0x56, true), make(0x11, true)];
             let accepted = guarded_send_input(&down, std::mem::size_of::<INPUT>() as i32);
             if accepted == down.len() as u32 {
-                std::thread::sleep(Duration::from_millis(timing.hold_ms.clamp(10, 200)));
+                std::thread::sleep(Duration::from_millis(timing.hold_ms.clamp(40, 200)));
             }
             let released = guarded_send_input(&up, std::mem::size_of::<INPUT>() as i32);
             if released != up.len() as u32 {
                 let _ = guarded_send_input(&up, std::mem::size_of::<INPUT>() as i32);
             }
 
+            // Игра может читать буфер обмена уже после отпускания Ctrl+V. Не возвращаем
+            // прежний текст слишком рано, иначе в поле иногда вставляется пустая строка.
+            std::thread::sleep(Duration::from_millis(180));
+
             // Вернуть буфер обмена: вставка не должна забирать у пользователя скопированное.
             match previous {
-                Some(value) => {
+                Some(Some(value)) => {
                     let _ = set_clipboard_text(&value);
                 }
+                Some(None) => {
+                    let _ = empty_clipboard();
+                }
                 None => {
-                    let _ = OpenClipboard(None)
-                        .and_then(|_| EmptyClipboard())
-                        .and_then(|_| CloseClipboard());
+                    // Прежний буфер прочитать не удалось — не очищаем чужой текст.
                 }
             }
 
@@ -3449,6 +3745,83 @@ pub fn game_macro_cursor(window: tauri::WebviewWindow) -> Result<ScreenPoint, St
     }
     #[cfg(not(windows))]
     {
+        Err("Windows-only".into())
+    }
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PointerBatchItem {
+    target: Target,
+    point: PointInput,
+}
+#[tauri::command]
+pub async fn game_macro_pointer_batch(
+    window: tauri::WebviewWindow,
+    items: Vec<PointerBatchItem>,
+) -> Result<usize, String> {
+    main_only(&window)?;
+    if items.is_empty() || items.len() > 30 {
+        return Err("Invalid pointer batch".into());
+    }
+    if items
+        .iter()
+        .enumerate()
+        .any(|(i, item)| items[..i].iter().any(|p| p.target.pid == item.target.pid))
+    {
+        return Err("Duplicate pointer target in batch".into());
+    }
+    #[cfg(windows)]
+    {
+        let epoch = crate::input_arbiter::INPUT.epoch();
+        tauri::async_runtime::spawn_blocking(move || {
+            let lease = crate::input_arbiter::INPUT.acquire("pointer-batch", epoch)?;
+            let _binding = lease.bind();
+            let self_elevated = crate::launcher::self_elevated();
+            let mut prepared = Vec::with_capacity(items.len());
+            for item in &items {
+                let client = crate::launcher::macro_client_at(
+                    item.target.pid,
+                    item.target.started_at,
+                    item.target.hwnd,
+                )?;
+                if !compatible_integrity(client.elevated, self_elevated) {
+                    return Err("Game client identity changed or access is unavailable".into());
+                }
+                let hwnd = client.hwnd.ok_or("No game window")?;
+                let (screen_x, screen_y) =
+                    win::calibrated_screen_point(hwnd, item.target.pid, &item.point)?;
+                prepared.push((hwnd, screen_x, screen_y));
+            }
+            let mut first_error = None;
+            let mut clicked = 0usize;
+            for (hwnd, screen_x, screen_y) in &prepared {
+                let result = (|| -> Result<(), String> {
+                    win::mouse_message(*hwnd, *screen_x, *screen_y, 0, false, 0, false)?;
+                    if let Err(error) =
+                        win::mouse_message(*hwnd, *screen_x, *screen_y, 0, true, 0, false)
+                    {
+                        let _ = win::mouse_message(*hwnd, *screen_x, *screen_y, 0, true, 0, false);
+                        return Err(error);
+                    }
+                    Ok(())
+                })();
+                if let Err(error) = result {
+                    first_error.get_or_insert(error);
+                } else {
+                    clicked += 1;
+                }
+            }
+            if let Some(error) = first_error {
+                return Err(error);
+            }
+            Ok(clicked)
+        })
+        .await
+        .map_err(|_| "Pointer batch worker failed")?
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = items;
         Err("Windows-only".into())
     }
 }

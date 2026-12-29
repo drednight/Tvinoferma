@@ -368,6 +368,93 @@ it('background F6→F1 preserves both passes without activating/restoring the le
   ]);
 });
 
+describe('window switch and in-game point preview', () => {
+  it('switches to the chosen character window regardless of block recipients', async () => {
+    state.characters.push({ id: 'b', nick: 'Beta', partyIds: ['p'] });
+    const beta = { ...client, pid: 20, startedAt: 2000, hwnd: 200, title: 'Beta — Воин' };
+    invoke.mockImplementation(async command => (command === 'launcher_running_details' ? [client, beta] : null));
+    state.settings.gameMacros.commands = [
+      {
+        id: 'focus-beta',
+        name: 'К Beta',
+        action: 'composite',
+        blocks: [
+          {
+            name: 'Окно',
+            scope: 'managed',
+            target: 'all',
+            delivery: 'foreground',
+            steps: [{ type: 'focus', direction: 'character', charId: 'b' }]
+          }
+        ]
+      }
+    ];
+    await runtime.run('focus-beta');
+    expect(
+      invoke.mock.calls
+        .filter(([command, args]) => command === 'game_macro_action' && args.action === 'focus')
+        .map(([, args]) => args.target.pid)
+    ).toEqual([20]);
+    expect(invoke.mock.calls.filter(([command]) => command === 'game_macro_action')).toHaveLength(1);
+  });
+  it('shows verified click points over game windows during preview without input', async () => {
+    state.settings.gameMacros.points = [
+      { id: 'point', name: 'test', uiScale: '100%', x: 10, y: 20, width: 800, height: 600, dpi: 96 }
+    ];
+    state.settings.gameMacros.commands = [
+      { id: 'click', name: 'click', action: 'click', target: 'all', pointId: 'point', resourceAllowed: true }
+    ];
+    await runtime.previewCommand('click');
+    expect(invoke.mock.calls.some(([, args]) => ['focus', 'click', 'key'].includes(args?.action))).toBe(false);
+    const shown = invoke.mock.calls.find(([command]) => command === 'game_macro_preview_show');
+    expect(shown).toBeTruthy();
+    expect(shown[1].markers).toEqual([
+      {
+        target: { pid: 10, startedAt: 1000, hwnd: 100 },
+        x: 10,
+        y: 20,
+        label: 'Alpha · test'
+      }
+    ]);
+  });
+  it('shows points of a composite command after checking geometry', async () => {
+    state.settings.gameMacros.points = [
+      { id: 'point', name: 'test', uiScale: '100%', x: 10, y: 20, width: 800, height: 600, dpi: 96 }
+    ];
+    state.settings.gameMacros.commands = [
+      {
+        id: 'plan',
+        name: 'plan',
+        action: 'composite',
+        resourceAllowed: true,
+        blocks: [
+          {
+            partyId: 'p',
+            target: 'all',
+            delivery: 'foreground',
+            steps: [{ type: 'point', pointId: 'point', button: 'left' }]
+          }
+        ]
+      }
+    ];
+    await runtime.previewComposition('plan');
+    const shown = invoke.mock.calls.find(([command]) => command === 'game_macro_preview_show');
+    expect(shown?.[1].markers).toEqual([
+      {
+        target: { pid: 10, startedAt: 1000, hwnd: 100 },
+        x: 10,
+        y: 20,
+        label: 'Alpha · test'
+      }
+    ]);
+    expect(
+      invoke.mock.calls.some(
+        ([, args]) => args?.action === 'focus' || args?.action === 'click' || args?.action === 'key'
+      )
+    ).toBe(false);
+  });
+});
+
 describe('composition input and cancellation', () => {
   const plan = steps => ({
     id: 'plan',
@@ -2156,6 +2243,62 @@ describe('сборка всей пати и сохранённые группы 
       expect(timerDelays.filter(delay => delay === 37)).toHaveLength(2);
     } finally {
       globalThis.setTimeout = originalSetTimeout;
+      vi.useRealTimers();
+    }
+  });
+
+  it('принимает приглашения сразу во всех окнах участников, кроме ПЛ, без переключения', async () => {
+    vi.useFakeTimers();
+    try {
+      state.parties = [{ id: 'p', name: 'Пати' }];
+      state.characters = [
+        { id: 'a', nick: 'Alpha', class: 'Жрец', partyIds: ['p'], partyOrder: { p: 1 } },
+        { id: 'b', nick: 'Beta', class: 'Воин', partyIds: ['p'], partyOrder: { p: 2 } },
+        { id: 'c', nick: 'Gamma', class: 'Лучник', partyIds: ['p'], partyOrder: { p: 3 } }
+      ];
+      state.settings.gameMacros.leaders = { p: 'a' };
+      state.settings.gameMacros.points = points;
+      state.settings.gameMacros.nickGroups = [{ id: 'g', name: 'Друзья', enabled: true, nicks: ['Внешний'] }];
+      const beta = { ...client, pid: 20, hwnd: 200, startedAt: 2000, title: 'Beta — Воин' };
+      const gamma = { ...client, pid: 30, hwnd: 300, startedAt: 3000, title: 'Gamma — Лучник' };
+      invoke.mockImplementation(async (command, args) => {
+        if (command === 'launcher_running_details') return [client, beta, gamma];
+        if (command === 'game_macro_action' && args.action === 'client-info')
+          return { width: 1920, height: 1080, dpi: 96 };
+        return null;
+      });
+      const pending = runtime.runPartyAssembly('p', {
+        points: pointIds,
+        delayMs: 300,
+        acceptAll: true
+      });
+      await vi.advanceTimersByTimeAsync(10000);
+      const result = await pending;
+      expect(result.invited).toBe(3);
+      expect(result.autoAccepted).toBe(2);
+      const batches = invoke.mock.calls
+        .filter(([command]) => command === 'game_macro_pointer_batch')
+        .map(([, args]) => args.items);
+      expect(batches).toHaveLength(2);
+      expect(batches[0].map(item => item.target.pid)).toEqual([20, 30]);
+      expect(batches[0].map(item => [item.point.x, item.point.y])).toEqual([
+        [40, 40],
+        [40, 40]
+      ]);
+      expect(batches[1].map(item => item.target.pid)).toEqual([20, 30]);
+      expect(batches[1].map(item => [item.point.x, item.point.y])).toEqual([
+        [50, 50],
+        [50, 50]
+      ]);
+      expect(
+        invoke.mock.calls.some(
+          ([command, args]) =>
+            command === 'game_macro_action' &&
+            ['focus', 'click'].includes(args?.action) &&
+            [20, 30].includes(args?.target?.pid)
+        )
+      ).toBe(false);
+    } finally {
       vi.useRealTimers();
     }
   });

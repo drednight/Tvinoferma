@@ -15,7 +15,7 @@ export const STEP_LABELS = {
   profile: 'Профиль размещения',
   resize: 'Размер игровой области',
   launch: 'Запуск выбранной пати',
-  focus: 'Следующее / предыдущее окно / ПЛ',
+  focus: 'Следующее / предыдущее окно / ПЛ / персонаж',
   repeat: 'Режим повтора ввода',
   pause: 'Пауза до продолжения'
 };
@@ -92,11 +92,16 @@ export function normalizeComposition(value) {
           case 'launch':
             if (!step.partyId) throw new Error('Выберите пати для запуска.');
             return { ...base, partyId: text(step.partyId) };
-          case 'focus':
-            return {
-              ...base,
-              direction: ['next', 'previous', 'leader'].includes(step.direction) ? step.direction : 'leader'
-            };
+          case 'focus': {
+            const direction = ['next', 'previous', 'leader', 'character'].includes(step.direction)
+              ? step.direction
+              : 'leader';
+            if (direction === 'character') {
+              if (!String(step.charId || '').trim()) throw new Error('Выберите персонажа для переключения окна.');
+              return { ...base, direction, charId: text(step.charId, 80) };
+            }
+            return { ...base, direction };
+          }
           default:
             return base;
         }
@@ -230,7 +235,8 @@ export function compileComposition(command, config) {
             resize: { action: 'resize', width: step.width, height: step.height },
             launch: { action: 'launch', partyId: step.partyId },
             repeat: { action: 'repeat-mode', device: step.device, mode: step.mode },
-            focus: { action: step.direction }
+            focus:
+              step.direction === 'character' ? { action: 'focus', charId: step.charId } : { action: step.direction }
           };
           return {
             kind: 'action',

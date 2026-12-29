@@ -186,6 +186,17 @@ describe('caravan.js: отметка предметов сундука (fill)', 
     expect(document.querySelectorAll('input[name="chest_items[]"]:checked')).toHaveLength(1);
   });
 
+  it('выбор одной награды радиокнопками (новая вёрстка сайта): отмечает выбранный предмет', () => {
+    const html = editDom(chest(), doc => {
+      doc.querySelectorAll('input[name="chest_items[]"]').forEach(b => b.setAttribute('type', 'radio'));
+    });
+    const r = run(html, { mode: 'fill', cartId: '43915985', rewards: ['Серебряный камень жребия x 5'] }, CHEST_URL);
+    expect(r.error).toBeNull();
+    expect(r.data).toMatchObject({ state: 'ready', count: 1 });
+    expect(r.data.names).toEqual(['Серебряный камень жребия x5']);
+    expect(document.querySelectorAll('input[name="chest_items[]"]:checked')).toHaveLength(1);
+  });
+
   it('выбранной награды нет в сундуке → reward_not_found, ничего не отмечено', () => {
     const r = run(chest(), { mode: 'fill', cartId: '43915985', rewards: ['Нет такой награды'] }, CHEST_URL);
     expect(r.error).toBe('reward_not_found');

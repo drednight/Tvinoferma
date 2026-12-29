@@ -30,6 +30,43 @@ it('keeps a neutral fallback rather than guessing an icon from an item name', ()
   expect(siteItemIconHtml('')).toContain('🎁');
 });
 
+it('запоминает иконки предметов с сайта в локальной базе и переиспользует их без текущей картинки', async () => {
+  const { clearItemIconCache, ITEM_ICON_CACHE_KEY } = await import('../js/modules/automation/itemIconCache.js');
+  clearItemIconCache();
+  try {
+    const image = 'https://cdn.pwonline.ru/img/promo_items/item_777.png';
+    const first = document.createElement('div');
+    first.innerHTML = siteItemIconHtml(image, 'Тестовый предмет для кэша x 5');
+    expect(first.querySelector('img').src).toBe(image);
+    const second = document.createElement('div');
+    second.innerHTML = siteItemIconHtml('', 'Тестовый предмет для кэша (5 шт.)');
+    expect(second.querySelector('img').src).toBe(image);
+    const stored = JSON.parse(localStorage.getItem(ITEM_ICON_CACHE_KEY));
+    expect(stored['тестовый предмет для кэша']).toBe(image);
+    expect(siteItemIconHtml('https://evil.test/item.png', 'Неизвестный предмет')).toContain('🎁');
+    expect(siteItemIconHtml('', 'Неизвестный предмет')).toContain('🎁');
+  } finally {
+    clearItemIconCache();
+  }
+});
+
+it('берёт иконки известных предметов из игрового атласа Warden', async () => {
+  const { gameItemIconIndex, gameItemIconHtml, GAME_ITEM_ATLAS_URL } =
+    await import('../js/modules/automation/gameItemIcons.js');
+  expect(gameItemIconIndex('Метеорит x 5')).toBe(gameItemIconIndex('  метеорит '));
+  expect(gameItemIconIndex('Осколок сумеречной души (5 шт.)')).not.toBeNull();
+  expect(gameItemIconIndex('Купон «Гнев Джонса»')).toBe(gameItemIconIndex("Купон 'Гнев Джонса'"));
+  const icon = document.createElement('div');
+  icon.innerHTML = gameItemIconHtml('Осколок сумеречной души');
+  const span = icon.querySelector('.game-item-icon');
+  expect(span).not.toBeNull();
+  expect(span.style.getPropertyValue('--gi-cols')).toBe('128');
+  expect(GAME_ITEM_ATLAS_URL).toContain('assets/icons/game-items.webp');
+  const rendered = siteItemIconHtml('https://cdn.pwonline.ru/img/promo_items/item_1.png', 'Осколок сумеречной души');
+  expect(rendered).toContain('game-item-icon');
+  expect(rendered).not.toContain('<img');
+});
+
 it('crops only the framed promo item preview to its central icon, shared by shop and transfer', () => {
   const image = '//cdn.pwonline.ru/img/promo_items/item_72297.png';
   const el = document.createElement('div');

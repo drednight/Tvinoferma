@@ -108,9 +108,72 @@
       .point #resize {
         display: none;
       }
+      .preview .card,
+      .preview #resize,
+      .preview .cross {
+        display: none;
+      }
+      .preview #markers {
+        position: fixed;
+        inset: 0;
+        overflow: hidden;
+        pointer-events: none;
+      }
+      .preview-marker {
+        position: absolute;
+        width: 0;
+        height: 0;
+      }
+      .preview-cross {
+        position: absolute;
+        left: 0;
+        top: 0;
+        width: 34px;
+        height: 34px;
+        transform: translate(-50%, -50%);
+        border: 2px solid #ffd05b;
+        border-radius: 50%;
+        box-shadow: 0 0 0 2px #0008;
+      }
+      .preview-cross:before,
+      .preview-cross:after {
+        content: '';
+        position: absolute;
+        background: #ffd05b;
+        box-shadow: 0 0 2px #0008;
+      }
+      .preview-cross:before {
+        left: -10px;
+        top: 14px;
+        width: 50px;
+        height: 2px;
+      }
+      .preview-cross:after {
+        left: 14px;
+        top: -10px;
+        width: 2px;
+        height: 50px;
+      }
+      .preview-label {
+        position: absolute;
+        left: 24px;
+        top: -12px;
+        max-width: 340px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        padding: 3px 7px;
+        border: 1px solid #8394b8;
+        border-radius: 6px;
+        background: #151d2fee;
+        color: #f4f7ff;
+        font: 12px system-ui;
+        box-shadow: 0 2px 8px #0008;
+      }
     </style>
   </head>
   <body>
+    <div id="markers" aria-hidden="true"></div>
     <span class="cross"></span><button id="resize" aria-label="Изменить размер рамки">◢</button>
     <section class="card" data-drag>
       <b id="title"></b>

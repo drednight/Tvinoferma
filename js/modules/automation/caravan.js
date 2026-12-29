@@ -810,7 +810,7 @@ export function openCaravanDialog({ ids = [] } = {}) {
     chipsHtml(
       dry
         ? [
-            { icon: '👁', label: 'сундуков найти', value: s.found, tone: 'ok' },
+            { icon: '👁', label: 'сундуков найдено', value: s.found, tone: 'ok' },
             { icon: '➖', label: 'без сундуков', value: s.nothing },
             { icon: '🔴', label: 'нет входа на сайт', value: s.noLogin, tone: 'err' },
             { icon: '❌', label: 'проблем', value: s.failed + s.challenge, tone: 'err' }

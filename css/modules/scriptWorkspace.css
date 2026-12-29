@@ -870,6 +870,12 @@
   height: 42px;
   object-fit: contain;
 }
+.chest-card-head .game-item-icon {
+  --icon-size: 42px;
+  width: 42px;
+  height: 42px;
+  flex-basis: 42px;
+}
 .chest-card-title {
   display: flex;
   flex-direction: column;
@@ -908,6 +914,14 @@
   height: 24px;
   object-fit: contain;
 }
+.chest-reward-chip .game-item-icon,
+.chest-wish-option .game-item-icon,
+.chest-wish-chip .game-item-icon {
+  --icon-size: 24px;
+  width: 24px;
+  height: 24px;
+  flex-basis: 24px;
+}
 .chest-card-accounts {
   font-size: 0.7rem;
   overflow-wrap: anywhere;
@@ -940,6 +954,12 @@
   width: 26px;
   height: 26px;
   object-fit: contain;
+}
+.chest-rules-card .chest-choice-head .game-item-icon {
+  --icon-size: 26px;
+  width: 26px;
+  height: 26px;
+  flex-basis: 26px;
 }
 .chest-rules-exceptions {
   padding-top: 6px;

@@ -43,6 +43,28 @@ it('keeps action controls together and can reorder, edit and delete steps', () =
   editor.dispose();
 });
 
+it('lets a window-switch step choose a specific character', () => {
+  state.parties = [];
+  state.characters = [
+    { id: 'a', nick: 'Alpha', class: 'Воин' },
+    { id: 'b', nick: 'Beta', class: 'Жрец' }
+  ];
+  document.body.innerHTML = '<div id="editor"></div>';
+  const host = document.getElementById('editor');
+  const editor = mountCompositionEditor(host, { partyId: '', commands: [], points: [], profiles: [] }, null);
+  host.querySelector('[data-add-type="focus"]').click();
+  const direction = host.querySelector('[data-step="0"] [data-field="direction"]');
+  direction.value = 'character';
+  direction.dispatchEvent(new Event('change', { bubbles: true }));
+  const char = host.querySelector('[data-step="0"] [data-field="charId"]');
+  expect(char).not.toBeNull();
+  char.value = 'b';
+  char.dispatchEvent(new Event('change', { bubbles: true }));
+  expect(host.querySelector('[data-step="0"] [data-step-summary]').textContent).toContain('Beta');
+  expect(editor.read()[0].steps[0]).toEqual({ type: 'focus', direction: 'character', charId: 'b' });
+  editor.dispose();
+});
+
 it('offers an action library, duplicates steps, undoes deletion and collapses blocks without losing edits', () => {
   state.parties = [];
   state.characters = [];

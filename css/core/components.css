@@ -637,6 +637,7 @@
 
 /* Shared by gifts and transfers; independent of shop layout. */
 .site-item-icon {
+  --icon-size: 28px;
   display: inline-flex;
   width: 28px;
   height: 28px;
@@ -649,6 +650,13 @@
   width: 100%;
   height: 100%;
   object-fit: contain;
+}
+.game-item-icon {
+  background-image: url('/assets/icons/game-items.webp');
+  background-repeat: no-repeat;
+  background-size: calc(var(--icon-size) * var(--gi-cols)) calc(var(--icon-size) * var(--gi-rows));
+  background-position: calc(var(--icon-size) * var(--gi-col) * -1) calc(var(--icon-size) * var(--gi-row) * -1);
+  border-radius: 4px;
 }
 
 /* The 120×80 website preview contains a small centred icon, not item artwork. */

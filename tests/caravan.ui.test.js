@@ -535,7 +535,7 @@ describe('сундуки: карточки с наградами и выбор �
 
   it('основной выбор разделён по сундукам: награды и исключения у каждого сундука свои', async () => {
     const R3 = 'Метеорит x 100';
-    const R4 = 'Точильный камень x 5';
+    const R4 = 'Неведомый камень x 5';
     const second = {
       ...choice,
       cartId: '8',
@@ -586,7 +586,7 @@ describe('сундуки: карточки с наградами и выбор �
     expect(preview).toContain('Томик стихов: Безупречность');
     expect(preview).toContain('Метеорит');
     expect(preview).toContain('Купон «Гнев Джонса»');
-    expect(preview).toContain('Точильный камень');
+    expect(preview).toContain('Неведомый камень');
     mocks.invoke.mockClear();
     $('[data-act="real"]').click();
     await wait(150);

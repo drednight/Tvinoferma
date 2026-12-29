@@ -89,7 +89,7 @@
     "caravan.link": ["a[href*=\"do=activate\"]"],
     "caravan.form": ["form[action*=\"do=activate\"]"],
     "caravan.itemLabel": ["label"],
-    "caravan.itemBox": ["input[type=\"checkbox\"][name=\"chest_items[]\"]"],
+    "caravan.itemBox": ["input[name=\"chest_items[]\"]"],
     "caravan.submit": ["input.chest_submit_button", "form[action*=\"do=activate\"] input[type=\"submit\"]"],
     "caravan.condition": [".img_item_cont span", ".img_item_cont"],
     "caravan.reward": ["i.white"],

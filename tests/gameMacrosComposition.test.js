@@ -57,6 +57,17 @@ it('compiles every primitive and preserves block recipients and absolute mouse m
   });
   expect(a[5].partyId).toBe('other');
 });
+it('compiles switching to a chosen character window and requires a chosen character', () => {
+  const normalized = normalizeComposition([block([{ type: 'focus', direction: 'character', charId: 'b' }])]);
+  expect(normalized[0].steps[0]).toEqual({ type: 'focus', direction: 'character', charId: 'b' });
+  const actions = compositionActions(
+    compileComposition(make([block([{ type: 'focus', direction: 'character', charId: 'b' }])]), config())
+  );
+  expect(actions[0]).toMatchObject({ action: 'focus', charId: 'b' });
+  expect(() => normalizeComposition([block([{ type: 'focus', direction: 'character', charId: '' }])])).toThrow(
+    /персонажа/
+  );
+});
 it('requires click consent, existing points/profiles and valid bounded data', () => {
   const b = [block([{ type: 'screen', button: 'left', x: 1, y: 2 }])];
   expect(() => compileComposition(make(b), config())).toThrow(/Разрешите/);

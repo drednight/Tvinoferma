@@ -61,9 +61,21 @@ const normalize = value =>
     .replace(/ё/g, 'е')
     .replace(/[\u200b-\u200d\ufeff]/g, '')
     .replace(/[–—−]/g, '-')
-    .replace(/[«»“”"]/g, '')
+    .replace(/[«»“”"']/g, '')
     .replace(/\s+/g, ' ')
     .trim();
+function stripPresentation(value) {
+  // Strip presentation-only quantity/binding suffixes; never strip categories or levels.
+  return value
+    .replace(/\s*\((?:привязан(?:ный|ная|ное)?|персональн(?:ый|ая|ое)|непередаваемый)\)\s*[.;,]?$/iu, '')
+    .replace(/\s*\(\s*(?:[×xх]\s*)?\d[\d\s.,]*(?:\s*(?:шт\.?|штук[аи]?|ед\.?))?\s*\)\s*[.;,]?$/iu, '')
+    .replace(/\s*(?:[×xх:]|[-]\s*(?=\d))\s*\d[\d\s.,]*(?:\s*(?:шт\.?|штук[аи]?|ед\.?))?\s*[.;,]?$/iu, '')
+    .trim();
+}
+/** Стабильный ключ предмета для кэша иконок: без количества и пометок привязки. */
+export function itemIconNameKey(value) {
+  return stripPresentation(normalize(value));
+}
 const icons = new Map(
   [...Object.entries(files), ...Object.entries(shared), ...Object.entries(wordings)].map(([name, key]) => [
     normalize(name),
@@ -72,12 +84,7 @@ const icons = new Map(
 );
 export function localItemIcon(name) {
   const exact = normalize(name);
-  // Strip presentation-only quantity/binding suffixes; never strip categories or levels.
-  const item = exact
-    .replace(/\s*\((?:привязан(?:ный|ная|ное)?|персональн(?:ый|ая|ое)|непередаваемый)\)\s*[.;,]?$/iu, '')
-    .replace(/\s*\(\s*(?:[×xх]\s*)?\d[\d\s.,]*(?:\s*(?:шт\.?|штук[аи]?|ед\.?))?\s*\)\s*[.;,]?$/iu, '')
-    .replace(/\s*(?:[×xх:]|[-]\s*(?=\d))\s*\d[\d\s.,]*(?:\s*(?:шт\.?|штук[аи]?|ед\.?))?\s*[.;,]?$/iu, '')
-    .trim();
+  const item = stripPresentation(exact);
   const key = icons.get(exact) || icons.get(item);
   return key ? `${import.meta.env.BASE_URL}assets/icons/items/${key}.webp` : '';
 }

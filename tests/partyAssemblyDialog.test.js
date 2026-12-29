@@ -118,9 +118,14 @@ describe('окно сборки пати', () => {
     openPartyAssemblyDialog('p');
     const body = document.querySelector('.tf-dialog-body');
     const batch = body.querySelector('[data-batch]');
+    const acceptAll = body.querySelector('[data-accept-all]');
     const acceptDelay = body.querySelector('[data-accept-delay]');
     expect(batch).not.toBeNull();
     expect(batch.checked).toBe(true);
+    expect(acceptAll).not.toBeNull();
+    expect(acceptAll.checked).toBe(false);
+    expect(acceptAll.disabled).toBe(false);
+    acceptAll.checked = true;
     expect(acceptDelay.value).toBe('120');
     expect(body.querySelector('[data-delay]').value).toBe('500');
     expect(body.querySelector('[data-party-open-key]').value).toBe('T');
@@ -138,6 +143,9 @@ describe('окно сборки пати', () => {
     social.dispatchEvent(new Event('change', { bubbles: true }));
     acceptDelay.value = '150';
     batch.checked = false;
+    batch.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(acceptAll.disabled).toBe(true);
+    expect(acceptAll.checked).toBe(false);
     const runBtn = document.querySelector('[data-run]');
     expect(runBtn.disabled).toBe(false);
     runBtn.click();
@@ -149,11 +157,29 @@ describe('окно сборки пати', () => {
         delayMs: 500,
         acceptSwitchMs: 150,
         batch: false,
+        acceptAll: false,
         closeParty: true,
         partyOpenKey: 'T',
         leaderCharId: 'b',
         points: { social: '', party: '', nick: 'p2', invite: 'p3', notify: 'p4', accept: 'p5' }
       })
+    );
+  });
+
+  it('передаёт галочку одновременного принятия приглашений во всех окнах', async () => {
+    mocks.running = [{ known: true, charId: 'b', nick: 'Бета', pid: 20 }];
+    mocks.config.partyOpenKeys = { p: 'T' };
+    openPartyAssemblyDialog('p');
+    const body = document.querySelector('.tf-dialog-body');
+    const leaderSelect = body.querySelector('[data-leader-override]');
+    leaderSelect.value = 'b';
+    leaderSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    body.querySelector('[data-accept-all]').checked = true;
+    document.querySelector('[data-run]').click();
+    await vi.waitFor(() => expect(mocks.run).toHaveBeenCalled());
+    expect(mocks.run).toHaveBeenCalledWith(
+      'p',
+      expect.objectContaining({ batch: true, acceptAll: true, partyOpenKey: 'T' })
     );
   });
 });

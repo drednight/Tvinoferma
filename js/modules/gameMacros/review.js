@@ -109,7 +109,13 @@ export function reviewCommand(command, c, state, path = []) {
           text = 'Ждать кнопку «Продолжить»; «Стоп» отменит остаток';
           break;
         case 'focus':
-          text = `Активировать окно: ${step.direction}`;
+          if (step.direction === 'character') {
+            const target = state.characters.find(char => String(char.id) === String(step.charId));
+            text = `Активировать окно персонажа: ${target?.nick || 'не выбран'}`;
+            if (!target) add('error', field, 'Персонаж для переключения окна не найден.');
+          } else {
+            text = `Активировать окно: ${{ next: 'следующее', previous: 'предыдущее', leader: 'ПЛ' }[step.direction] || step.direction}`;
+          }
           break;
         case 'launch':
           text = `Запустить пати ${state.parties.find(p => p.id === step.partyId)?.name || step.partyId || 'не выбрана'}`;

@@ -43,7 +43,8 @@ import {
   validPoint,
   backgroundCompatible,
   orderManagedTargets,
-  partyMembers
+  partyMembers,
+  resolveFocusCharacterRow
 } from './model.js';
 let stopRevision = 0;
 let backgroundRun = false;
@@ -415,6 +416,7 @@ export async function windowTargets(
 ) {
   selected = scopedConfig(selected, command);
   const rows = snapshotRows || (await listMacroWindows());
+  if (command.action === 'focus' && command.charId) return [resolveFocusCharacterRow(state, command.charId, rows)];
   if (command.scope === 'managed') {
     const subset = command.allowManagedSubset && command.target === 'subset';
     const split = command.allowManagedLeaderSplit && ['others', 'leader'].includes(command.target);
@@ -466,6 +468,7 @@ export async function windowTargets(
 export async function commandTargets(command, selected = config(), snapshotRows = null) {
   const excluded = new Set(selected.excludedCommandCharacters || []);
   const rows = snapshotRows || (await listMacroWindows());
+  if (command.action === 'focus' && command.charId) return [resolveFocusCharacterRow(state, command.charId, rows)];
   if (command.delivery === 'background' && command.backgroundMethod === 'hybrid-party' && command.scope !== 'managed') {
     const members = partyMembers(state, selected.partyId);
     const leader = selected.leaders[selected.partyId];
@@ -1097,6 +1100,7 @@ export async function startPartyAssembly(partyId, options = {}) {
       ...(options.background ? { background: true } : {}),
       ...(options.reopenParty ? { reopenParty: true } : {}),
       ...(options.batch !== undefined ? { batch: options.batch } : {}),
+      ...(options.acceptAll !== undefined ? { acceptAll: options.acceptAll } : {}),
       ...(options.acceptSwitchMs !== undefined ? { acceptSwitchMs: options.acceptSwitchMs } : {}),
       ...(options.partyOpenKey !== undefined ? { partyOpenKey: options.partyOpenKey } : {}),
       ...(options.closeParty !== undefined ? { closeParty: options.closeParty } : {}),
@@ -1293,6 +1297,7 @@ export async function runPartyAssembly(partyId, setup = {}) {
     Math.min(1000, Math.round(Number.isFinite(parsedAcceptSwitchMs) ? parsedAcceptSwitchMs : 120))
   );
   const batch = setup.batch !== false;
+  const acceptAll = batch && setup.acceptAll === true;
   const partyOpenKeyRaw = setup.partyOpenKey !== undefined ? setup.partyOpenKey : c.partyOpenKeys?.[partyId] || '';
   const partyOpenKey = chord(partyOpenKeyRaw);
   if (String(partyOpenKeyRaw || '').trim() && !partyOpenKey)
@@ -1419,7 +1424,7 @@ export async function runPartyAssembly(partyId, setup = {}) {
       // приглашением его нужно открыть заново; если окно остаётся — этот режим не включают.
       if (setup.reopenParty) await openPartyWindow({ fast: true });
       await act(leader, 'click', { point: leaderPoints.nick });
-      await wait(inputMs);
+      await wait(Math.max(inputMs, 160));
       // В поле игры Ctrl+A не выделяет текст, поэтому прошлый ник удаляется Backspace'ами
       // от конца строки. Для первого ника поле и так пустое — лишних нажатий нет.
       if (previousNick) {
@@ -1429,7 +1434,7 @@ export async function runPartyAssembly(partyId, setup = {}) {
       }
       await act(leader, 'text', { text: textNick });
       previousNick = textNick;
-      await wait(inputMs);
+      await wait(Math.max(inputMs, 180));
       await act(leader, 'click', { point: leaderPoints.invite });
       await wait(actionMs);
     };
@@ -1467,6 +1472,51 @@ export async function runPartyAssembly(partyId, setup = {}) {
         unconfirmed.push(realNick);
         log(`Warden не подтвердил вступление: ${realNick}.`);
       }
+    };
+    const batchPointerClick = async pairs => {
+      const items = pairs
+        .filter(({ point }) => validPoint(point))
+        .map(({ row, point }) => ({
+          target: {
+            pid: row.pid,
+            startedAt: row.startedAt,
+            ...(row.hwnd ? { hwnd: row.hwnd } : {})
+          },
+          point: {
+            x: point.x,
+            y: point.y,
+            width: point.width,
+            height: point.height,
+            dpi: point.dpi
+          }
+        }));
+      if (!items.length) return 0;
+      return native('game_macro_pointer_batch', { items });
+    };
+    const acceptAllAtOnce = async () => {
+      if (!ownWithWindow.length) return;
+      const members = ownWithWindow.map(item => {
+        const member = item.row;
+        const memberChar = (state.characters || []).find(char => String(char.id) === String(item.charId)) || null;
+        const target = memberPoints.get(member.pid);
+        const label = item.nick || member.nick || member.pid;
+        const beforeIds = liveTeam ? new Set((liveTeam.members || []).map(row => Number(row.id))) : null;
+        return { item, member, memberChar, target, label, beforeIds };
+      });
+      currentStep = `подтверждение всех окон: ${members.length}`;
+      progress(`Сборка пати: подтверждение всех окон сразу (${members.length})…`);
+      log(
+        `Подтверждение сразу во всех окнах (${members.map(entry => entry.label).join(', ')}): ! → Да, окно ПЛ не затрагивается.`
+      );
+      await batchPointerClick(
+        members.filter(entry => entry.target?.notify).map(entry => ({ row: entry.member, point: entry.target.notify }))
+      );
+      await wait(Math.max(actionMs, 200));
+      await checkpoint();
+      await batchPointerClick(members.map(entry => ({ row: entry.member, point: entry.target?.accept })));
+      await wait(actionMs);
+      autoAccepted += members.length;
+      for (const entry of members) await checkWarden(entry.memberChar, entry.label, entry.beforeIds, entry.member.pid);
     };
     const acceptEntry = async (item, idx) => {
       await checkpoint();
@@ -1528,8 +1578,11 @@ export async function runPartyAssembly(partyId, setup = {}) {
     if (batch) {
       for (const item of ownWithWindow) await inviteEntry(item, true);
       for (const item of inviteOnly) await inviteEntry(item, false);
-      for (let i = 0; i < ownWithWindow.length; i++) {
-        await acceptEntry(ownWithWindow[i], i);
+      if (acceptAll) await acceptAllAtOnce();
+      else {
+        for (let i = 0; i < ownWithWindow.length; i++) {
+          await acceptEntry(ownWithWindow[i], i);
+        }
       }
       for (const item of inviteOnly) await confirmInviteOnly(item);
     } else {
@@ -2292,6 +2345,14 @@ async function executeLegacy(command, c, hotkey = false, restore = true, prepare
     return;
   }
 
+  if (command.action === 'focus') {
+    if (rows.length !== 1 || String(rows[0].charId) !== String(command.charId || ''))
+      throw new Error('Персонаж для переключения окна не найден.');
+    await act(rows[0], 'focus');
+    log(`Окно переключено: ${rows[0].nick || rows[0].charId}.`);
+    return;
+  }
+
   if (['next', 'previous'].includes(command.action)) {
     let activeId = cycleId;
     for (const row of rows) {
@@ -2497,6 +2558,25 @@ export async function capturePoint(charId, name, uiScale) {
     void broadcast();
   }
 }
+const previewTarget = row => ({
+  pid: row.pid,
+  startedAt: row.startedAt,
+  ...(row.hwnd ? { hwnd: row.hwnd } : {})
+});
+const previewMarker = (row, point, label = point.name) => ({
+  target: previewTarget(row),
+  x: point.x,
+  y: point.y,
+  label: `${row.nick || row.charId} · ${label}`
+});
+async function showPreviewMarkers(markers) {
+  if (!markers.length) return;
+  try {
+    await native('game_macro_preview_show', { markers });
+  } catch (error) {
+    log(`Не удалось показать точки в игре: ${macroErrorText(error)}`, '', false);
+  }
+}
 export async function previewCommand(id) {
   if (busy) throw new Error('Дождитесь окончания команды.');
   const c = config(),
@@ -2518,11 +2598,12 @@ export async function previewCommand(id) {
       await wait(50);
       await act(row, 'preview', { point });
     }
+    await showPreviewMarkers(plan.map(({ row, point }) => previewMarker(row, point)));
     log(
       `Проверены профили: ${[...new Set(plan.map(({ point }) => `${point.name} (${point.width}×${point.height}, DPI ${point.dpi}, UI ${point.uiScale})`))].join('; ')}. Без кликов.`
     );
     log(
-      `Предпросмотр без клика: ${rows.map(r => r.nick).join(', ')}; точка ${point.name}; клиент ${point.width}×${point.height}, DPI ${point.dpi}, UI ${point.uiScale}. Визуально проверьте соответствие UI на схеме в настройках.`
+      `Предпросмотр без клика: ${rows.map(r => r.nick).join(', ')}; точка ${point.name}; клиент ${point.width}×${point.height}, DPI ${point.dpi}, UI ${point.uiScale}. Точки показаны поверх игровых окон; визуально проверьте соответствие UI.`
     );
     return point;
   } finally {
@@ -3250,7 +3331,8 @@ export async function recorderCursor() {
 async function preflightComposition(plan, c, preview) {
   const actions = compositionActions(plan),
     launched = new Set(),
-    changed = new Set();
+    changed = new Set(),
+    markers = [];
   for (const cmd of actions) validateActivityCommand(cmd, true);
   for (const cmd of actions) {
     await checkpoint();
@@ -3306,16 +3388,34 @@ async function preflightComposition(plan, c, preview) {
       log('Геометрия точки после изменения окон проверяется перед фактическим кликом; предпросмотр не меняет окна.');
       continue;
     }
-    if (cmd.action === 'screen') for (const row of rows) await pointer(row, cmd, null, true);
+    if (cmd.action === 'screen') {
+      for (const row of rows) await pointer(row, cmd, null, true);
+      for (const row of rows)
+        markers.push({
+          target: previewTarget(row),
+          absolute: true,
+          x: cmd.x || 0,
+          y: cmd.y || 0,
+          label: `${row.nick || row.charId} · Экран (${cmd.x || 0}, ${cmd.y || 0})`
+        });
+    }
     if (cmd.action === 'click') {
       const plan = await pointPlan(scoped, cmd, rows, false);
-      for (const { row, point } of plan) await act(row, 'preview', { point });
+      for (const { row, point } of plan) {
+        await act(row, 'preview', { point });
+        markers.push(previewMarker(row, point));
+      }
     } else {
-      for (const row of rows) for (const point of points) await act(row, 'preview', { point });
+      for (const row of rows)
+        for (const point of points) {
+          await act(row, 'preview', { point });
+          markers.push(previewMarker(row, point));
+        }
     }
   }
   if (!preview && actions.some(cmd => ['screen', 'click', 'follow'].includes(cmd.action)))
     log('Автоматическая проверка доступных точек выполнена без кликов. Значение игровых кнопок не распознаётся.');
+  return markers;
 }
 export async function previewComposition(id) {
   if (busy) throw new Error('Сначала остановите команду.');
@@ -3325,7 +3425,8 @@ export async function previewComposition(id) {
     const c = config(),
       cmd = c.commands.find(a => a.id === id);
     if (!cmd || cmd.action !== 'composite') throw new Error('Выберите составную команду.');
-    await preflightComposition(compileComposition(cmd, c), c, true);
+    const markers = await preflightComposition(compileComposition(cmd, c), c, true);
+    await showPreviewMarkers(markers);
     log('План и доступные получатели проверены без ввода; отложенные проверки геометрии указаны выше.');
   } finally {
     busy = false;

@@ -287,6 +287,38 @@ export function normalizeGameMacros(input = {}) {
 export function partyMembers(state, partyId) {
   return charactersInPartyOrdered(state.characters, partyId);
 }
+function resolveCharacterRow(char, rows) {
+  const candidates = rows.filter(r => r.known && r.charId === char.id);
+  const matches = candidates.filter(
+    r => r.startedAt && r.hwnd && (r.elevated === false || (r.elevated === true && r.selfElevated === true))
+  );
+  if (matches.length !== 1 || candidates.length !== 1) {
+    if (candidates.some(r => r.elevated === true))
+      throw new Error(
+        `Окно «${char.nick}» запущено от администратора, а Твиноферма — без этих прав. Запустите саму Твиноферму от администратора через стандартный запрос Windows.`
+      );
+    if (candidates.length > 1)
+      throw new Error(
+        `Найдено несколько окон «${char.nick}». Закройте лишнее окно или исправьте его название через «Названия и значки».`
+      );
+    if (candidates.length)
+      throw new Error(
+        `Не удалось проверить процесс окна «${char.nick}» (права, время запуска или дескриптор окна). Перезапустите клиент обычным способом.`
+      );
+    throw new Error(
+      `Окно «${char.nick}» не распознано. Откройте список игровых окон и проверьте название «Ник — Класс». При одинаковых никах определите нужное окно и привяжите его к персонажу вручную.`
+    );
+  }
+  return { ...matches[0], nick: char.nick, charId: char.id };
+}
+
+/** Строка окна выбранного персонажа для шага «переключиться на окно персонажа». */
+export function resolveFocusCharacterRow(state, charId, rows) {
+  const char = (state.characters || []).find(item => String(item.id) === String(charId));
+  if (!char) throw new Error('Персонаж для переключения окна не найден.');
+  return resolveCharacterRow(char, rows);
+}
+
 export function resolveTargets(state, config, command, rows, excluded = new Set()) {
   if (!['all', 'others', 'leader', 'subset'].includes(command.target)) throw new Error('Укажите получателей явно.');
   const members = partyMembers(state, config.partyId);
@@ -313,30 +345,7 @@ export function resolveTargets(state, config, command, rows, excluded = new Set(
             : true
     )
     .filter(c => !excluded.has(c.id))
-    .map(c => {
-      const candidates = rows.filter(r => r.known && r.charId === c.id);
-      const matches = candidates.filter(
-        r => r.startedAt && r.hwnd && (r.elevated === false || (r.elevated === true && r.selfElevated === true))
-      );
-      if (matches.length !== 1 || candidates.length !== 1) {
-        if (candidates.some(r => r.elevated === true))
-          throw new Error(
-            `Окно «${c.nick}» запущено от администратора, а Твиноферма — без этих прав. Запустите саму Твиноферму от администратора через стандартный запрос Windows.`
-          );
-        if (candidates.length > 1)
-          throw new Error(
-            `Найдено несколько окон «${c.nick}». Закройте лишнее окно или исправьте его название через «Названия и значки».`
-          );
-        if (candidates.length)
-          throw new Error(
-            `Не удалось проверить процесс окна «${c.nick}» (права, время запуска или дескриптор окна). Перезапустите клиент обычным способом.`
-          );
-        throw new Error(
-          `Окно «${c.nick}» не распознано. Откройте список игровых окон и проверьте название «Ник — Класс». При одинаковых никах определите нужное окно и привяжите его к персонажу вручную.`
-        );
-      }
-      return { ...matches[0], nick: c.nick, charId: c.id };
-    });
+    .map(c => resolveCharacterRow(c, rows));
   if (!targets.length) throw new Error('Нет получателей.');
   return targets;
 }
