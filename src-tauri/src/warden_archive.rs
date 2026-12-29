@@ -29,8 +29,10 @@ pub(crate) fn write_zip(archive: &Path, files: &[(String, PathBuf)]) -> Result<u
     let result = (|| -> Result<u64, String> {
         let file = File::create(&temp).map_err(|_| ARCHIVE_ERROR.to_string())?;
         let mut writer = ZipWriter::new(BufWriter::new(file));
+        // Потоки и pcap уже зашифрованы/плохо сжимаются: Stored сильно дешевле
+        // по CPU при остановке записи и почти не увеличивает архив.
         let options = SimpleFileOptions::default()
-            .compression_method(CompressionMethod::Deflated)
+            .compression_method(CompressionMethod::Stored)
             .unix_permissions(0o644);
         let mut total = 0u64;
         for (entry_name, path) in files {

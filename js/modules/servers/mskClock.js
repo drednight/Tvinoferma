@@ -5,6 +5,7 @@
 // без перерисовки и без мерцания. Тик выровнен по границе секунды, чтобы секунды шли точно.
 
 import { mskTimeSeconds } from '../../core/msk.js';
+import { addUiTask } from '../../core/uiScheduler.js';
 
 /** Разметка часов: подпись, смещение пояса и три группы цифр. */
 export function mskClockHtml(value = new Date()) {
@@ -31,15 +32,13 @@ export function mountMskClock(el, { now = () => new Date() } = {}) {
     m: el.querySelector('[data-part="m"]'),
     s: el.querySelector('[data-part="s"]')
   };
-  let timer = 0;
   const tick = () => {
     const d = now();
     const [h, m, s] = (mskTimeSeconds(d) || '--:--:--').split(':');
     if (parts.h.textContent !== h) parts.h.textContent = h;
     if (parts.m.textContent !== m) parts.m.textContent = m;
     if (parts.s.textContent !== s) parts.s.textContent = s;
-    timer = setTimeout(tick, 1000 - (d.getTime() % 1000) + 5);
   };
   tick();
-  return () => clearTimeout(timer);
+  return addUiTask(tick, 1000);
 }

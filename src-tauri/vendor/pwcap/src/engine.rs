@@ -255,19 +255,24 @@ impl Direction {
             ),
         ));
         let plain: Vec<u8> = self.raw[..l].to_vec();
-        out.push(Out::Stream(conn, self.plain_name(), plain.clone()));
+        let mut plain_packets: Vec<(u32, Vec<u8>)> = Vec::new();
         let mut i = 0usize;
         while i < plain.len() {
             match next_frame(&plain, i) {
                 Frame::Ok(op, a, b) => {
-                    self.emit(op, plain[a..b].to_vec(), ts, true, conn, out);
+                    plain_packets.push((op, plain[a..b].to_vec()));
                     i = b;
                 }
                 _ => break,
             }
         }
+        // Отдаём поток без лишней копии plain: пакеты уже собраны из него.
+        out.push(Out::Stream(conn, self.plain_name(), plain));
+        for (op, payload) in plain_packets {
+            self.emit(op, payload, ts, true, conn, out);
+        }
         self.rc4 = Some(Rc4::new(key));
-        let rest: Vec<u8> = self.raw[l..].to_vec();
+        let rest: Vec<u8> = self.raw.split_off(l);
         self.raw = Vec::new();
         if !rest.is_empty() {
             self.run(&rest, ts, conn, out);
@@ -297,11 +302,13 @@ impl Direction {
             return;
         }
         self.bytes_dec += dec.len() as u64;
-        out.push(Out::Stream(conn, self.stream_name(), dec.clone()));
         if self.state == State::Desync {
+            out.push(Out::Stream(conn, self.stream_name(), dec));
             return;
         }
+        // Одна копия в pbuf; сам dec переходит в Out::Stream без clone().
         self.pbuf.extend_from_slice(&dec);
+        out.push(Out::Stream(conn, self.stream_name(), dec));
         let mut i = 0usize;
         loop {
             match next_frame(&self.pbuf, i) {
@@ -324,7 +331,11 @@ impl Direction {
                 }
             }
         }
-        self.pbuf.drain(..i);
+        if i >= self.pbuf.len() {
+            self.pbuf.clear();
+        } else if i > 0 {
+            self.pbuf.drain(..i);
+        }
     }
 
     fn emit(

@@ -14,7 +14,7 @@ import { todayData, daysWord, todayStr } from './today.js';
 import { plannerEventsForDate } from './planner.js';
 import { eventEndTime } from './timeline.js';
 import { dungeonInfoForDate, dungeonStrip, shiftDate } from '../dungeons/schedule.js';
-import { setGuildRefresh } from '../guild/page.js';
+import { setGuildRefresh } from '../guild/refreshBridge.js';
 
 /**
  * Подпись времени записи для списка панели: «19:30–20:00 · ивент», «марафон · весь день»,

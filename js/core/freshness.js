@@ -6,6 +6,7 @@
 
 import { DEFAULT_SETTINGS } from './constants.js';
 import { escapeHtml } from './utils.js';
+import { addUiTask } from './uiScheduler.js';
 
 const HOUR = 3600 * 1000;
 
@@ -177,6 +178,7 @@ export function refreshFreshnessLabels(settings, root = document, now = Date.now
 
 /** Раз в минуту обновляет подписи, чтобы «5 мин назад» не застывало. Возвращает функцию остановки. */
 export function startFreshnessTicker(getSettings, intervalMs = 60000) {
-  const id = setInterval(() => refreshFreshnessLabels(getSettings()), intervalMs);
-  return () => clearInterval(id);
+  return addUiTask(() => {
+    if (typeof document !== 'undefined') refreshFreshnessLabels(getSettings());
+  }, intervalMs);
 }

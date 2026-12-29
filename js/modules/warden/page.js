@@ -28,6 +28,7 @@ import {
 import * as warden from './client.js';
 import { skyFromRealmLevel } from '../characters/skyProgress.js';
 import { formatGameMoney } from '../../core/gameMoney.js';
+import { addUiTask } from '../../core/uiScheduler.js';
 
 const ERROR_TEXT = {
   warden_disabled: 'Warden недоступен в этой сборке.',
@@ -279,8 +280,7 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
     if (closed) return;
     closed = true;
     offSummary();
-    if (poll) clearInterval(poll);
-    poll = null;
+    stopPoll();
     abort.abort();
     if (root._wardenCleanup === cleanup) root._wardenCleanup = null;
   };
@@ -334,6 +334,11 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
     }
   }
 
+  function stopPoll() {
+    if (typeof poll === 'function') poll();
+    poll = null;
+  }
+
   function render() {
     if (!alive()) return;
     const body = [];
@@ -374,7 +379,8 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
       <button type="button" class="btn ghost" data-w-open-folder>📂 Открыть папку записей</button>
       <span class="sd-foot-spacer"></span>
       <button type="button" class="btn ghost" data-w-hide title="Выключить Warden и скрыть его из меню">Выключить Warden</button>`;
-    if (status?.enabled) ensurePoll();
+    if (status?.enabled && capture?.running) ensurePoll();
+    else stopPoll();
   }
 
   function updateLive() {
@@ -385,8 +391,12 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
 
   function ensurePoll() {
     if (poll || closed) return;
-    poll = setInterval(async () => {
-      if (closed || busy || !status?.enabled) return;
+    // Опрашиваем статус только пока запись действительно идёт: в простое у вкладки
+    // нет ни одного периодического запроса. Скрытое окно задача тоже пропускает.
+    let polling = false;
+    poll = addUiTask(async () => {
+      if (polling || closed || busy || !status?.enabled || !capture?.running) return;
+      polling = true;
       try {
         const cap = await warden.wardenCaptureStatus().catch(() => capture);
         if (!alive()) return;
@@ -396,8 +406,10 @@ export function renderWardenPage(root = document.getElementById('warden-root')) 
         else updateLive();
       } catch {
         /* повторим на следующем тике */
+      } finally {
+        polling = false;
       }
-    }, 1500);
+    }, 3000);
   }
 
   async function refresh() {

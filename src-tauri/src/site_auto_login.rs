@@ -35,6 +35,31 @@ impl Drop for Sensitive {
     }
 }
 
+/// Показывает главное окно для ручного подтверждения входа, не забирая фокус.
+///
+/// Фоновая проверка авторизации может идти, когда приложение спрятано в трей, а в
+/// активном окне идёт игра. Обычные `show()/unminimize()/set_focus()` выдернули бы
+/// фокус из игры. `SW_SHOWNOACTIVATE` показывает окно и даёт человеку самому
+/// переключиться на него, когда удобно.
+#[cfg(windows)]
+fn reveal_window_without_activation(main: &WebviewWindow) {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn ShowWindow(hwnd: *mut std::ffi::c_void, cmd: i32) -> i32;
+    }
+    const SW_SHOWNOACTIVATE: i32 = 4;
+    if let Ok(hwnd) = main.hwnd() {
+        unsafe {
+            ShowWindow(hwnd.0, SW_SHOWNOACTIVATE);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn reveal_window_without_activation(main: &WebviewWindow) {
+    let _ = main.show();
+}
+
 fn wipe_string(text: &mut String) {
     unsafe {
         for byte in text.as_mut_vec() {
@@ -595,9 +620,7 @@ async fn drive_auto_login(
             if manual_deadline.is_none() {
                 manual_deadline = Some(Instant::now() + manual_wait);
                 manual_last_notice = Some(Instant::now());
-                let _ = main.show();
-                let _ = main.unminimize();
-                let _ = main.set_focus();
+                reveal_window_without_activation(main);
                 if let Some(nick) = char_nick.filter(|nick| !nick.trim().is_empty()) {
                     let _ = main.set_title(&format!("Подтвердите вход — {}", nick.trim()));
                 }

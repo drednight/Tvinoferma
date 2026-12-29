@@ -5,19 +5,25 @@ use crate::warden::{
     WardenCaptureStatus, WardenDecodeResult, ARCHIVE_SUMMARY_FILE, DECODED_DIR, KEYS_FILE,
     PCAP_FILE,
 };
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufReader, Read, Write};
+use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const SERVER_PORT: u16 = 29000;
 const AUTO_CAPTURE_STOP_GRACE: Duration = Duration::from_secs(30);
-const AUTO_CAPTURE_POLL: Duration = Duration::from_millis(500);
+const AUTO_CAPTURE_POLL: Duration = Duration::from_millis(1500);
 const CONTINUATION_MARKER: &str = "продолжение.json";
+/// Сколько пакетов копим в одной пачке перед отправкой декодеру.
+const LIVE_BATCH_PACKETS: usize = 64;
+
+type LivePcap = pwcap::pcapio::PcapWriter<BufWriter<File>>;
 
 #[cfg(windows)]
 mod tcp_owner {
@@ -113,27 +119,150 @@ mod tcp_owner {
     }
 }
 
+enum LiveControl {
+    /// Установить новую цель записи и (при необходимости) новый pcap.
+    Replace {
+        generation: u64,
+        pcap: LivePcap,
+        target: LiveTarget,
+    },
+    /// Закрыть текущую запись и потоки, оставив движок тёплым.
+    Stop,
+}
+
 enum LiveMsg {
-    Packet(f64, Vec<u8>),
+    Packets {
+        generation: u64,
+        packets: Vec<(f64, Vec<u8>)>,
+    },
     /// Барьер: дождаться обработки всех ранее отправленных пакетов.
     Flush(mpsc::Sender<()>),
+    Control {
+        command: LiveControl,
+        ack: mpsc::Sender<()>,
+    },
+}
+
+#[derive(Default)]
+struct GateState {
+    paused: bool,
+    acks: usize,
+    exited: usize,
+}
+
+/// Атомарная "пауза" потоков захвата на время переключения записи/сегмента:
+/// перед паузой каждый поток отправляет накопленную пачку пакетов, после чего
+/// ждёт продолжения. Пакеты в это время остаются в буфере raw-сокета.
+struct CaptureGate {
+    state: Mutex<GateState>,
+    cv: Condvar,
+    workers: usize,
+}
+
+impl CaptureGate {
+    fn new(workers: usize) -> Self {
+        Self {
+            state: Mutex::new(GateState::default()),
+            cv: Condvar::new(),
+            workers,
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, GateState> {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn pause(&self) {
+        let mut state = self.lock();
+        if state.paused {
+            return;
+        }
+        state.paused = true;
+        state.acks = 0;
+        self.cv.notify_all();
+        while state.paused && state.acks + state.exited < self.workers {
+            state = self
+                .cv
+                .wait(state)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+        }
+    }
+
+    fn resume(&self) {
+        let mut state = self.lock();
+        state.paused = false;
+        self.cv.notify_all();
+    }
+
+    fn abort(&self) {
+        let mut state = self.lock();
+        state.paused = false;
+        self.cv.notify_all();
+    }
+
+    fn worker_exited(&self) {
+        let mut state = self.lock();
+        state.exited += 1;
+        if state.paused {
+            state.acks += 1;
+        }
+        self.cv.notify_all();
+    }
 }
 
 struct CaptureCore {
     stop: Arc<AtomicBool>,
     threads: Vec<JoinHandle<()>>,
     live_thread: JoinHandle<()>,
-    writer: Arc<Mutex<Option<pwcap::pcapio::PcapWriter<std::io::BufWriter<File>>>>>,
     live_tx: mpsc::Sender<LiveMsg>,
-    target: Arc<Mutex<Option<LiveTarget>>>,
+    gate: Arc<CaptureGate>,
+    generation: Arc<AtomicU64>,
     packets: Arc<AtomicU64>,
     bytes: Arc<AtomicU64>,
     skipped: Arc<AtomicU64>,
     keys: Arc<Mutex<usize>>,
-    decoded_packets: Arc<Mutex<u64>>,
+    decoded_packets: Arc<AtomicU64>,
     /// Известные ключи соединений, чтобы новая запись после паузы получила их в свой `ключи.txt`.
     known_keys: Arc<Mutex<Vec<String>>>,
     targets: Vec<[u8; 4]>,
+}
+
+impl CaptureCore {
+    /// Выполнить управляющую команду декодеру между отправленными пачками:
+    /// сначала дождаться паузы потоков захвата, затем барьер очереди и ответ декодера.
+    fn run_control<F>(&self, new_generation: Option<u64>, build: F) -> Result<(), String>
+    where
+        F: FnOnce() -> LiveControl,
+    {
+        self.gate.pause();
+        let result = (|| -> Result<(), String> {
+            // Потоки захвата остановлены и все их пачки уже в очереди.
+            let (flush_tx, flush_rx) = mpsc::channel();
+            if self.live_tx.send(LiveMsg::Flush(flush_tx)).is_ok() {
+                let _ = flush_rx.recv_timeout(Duration::from_secs(3));
+            }
+            let (ack_tx, ack_rx) = mpsc::channel();
+            self.live_tx
+                .send(LiveMsg::Control {
+                    command: build(),
+                    ack: ack_tx,
+                })
+                .map_err(|_| "warden_state_unavailable".to_string())?;
+            ack_rx
+                .recv_timeout(Duration::from_secs(3))
+                .map_err(|_| "warden_state_unavailable".to_string())?;
+            Ok(())
+        })();
+        if result.is_ok() {
+            if let Some(generation) = new_generation {
+                self.generation.store(generation, Ordering::SeqCst);
+            }
+        }
+        self.gate.resume();
+        result
+    }
 }
 
 struct CaptureHandle {
@@ -304,11 +433,12 @@ fn key_line(key: &pwkeys::DerivedKey) -> String {
 
 struct WardenStreamSink {
     dir: PathBuf,
-    files: BTreeMap<String, File>,
+    dir_ready: bool,
+    files: BTreeMap<String, BufWriter<File>>,
     conns: BTreeMap<String, usize>,
     pids: BTreeMap<usize, u32>,
     map_pids: bool,
-    packets: Arc<Mutex<u64>>,
+    packets: Arc<AtomicU64>,
 }
 
 impl WardenStreamSink {
@@ -340,21 +470,35 @@ impl WardenStreamSink {
             .collect();
         let _ = fs::write(self.dir.join("stream_pids.txt"), text);
     }
+
+    fn flush_streams(&mut self) {
+        for file in self.files.values_mut() {
+            let _ = file.flush();
+        }
+    }
 }
 
 impl pwcap::Sink for WardenStreamSink {
     fn on_stream(&mut self, conn: &pwcap::ConnKey, name: &str, data: &[u8]) {
+        let known_conn = self.conns.contains_key(&pwcap::net::conn_str(conn));
         let idx = self.index(conn);
+        // Каталог создаём один раз, PID определяем только для нового соединения,
+        // а не на каждом куске расшифрованного потока.
+        if !self.dir_ready {
+            let _ = fs::create_dir_all(&self.dir);
+            self.dir_ready = true;
+        }
+        if !known_conn {
+            self.note_pid(idx, conn.client_port);
+        }
         let key = format!("{name}_{idx}");
-        let _ = fs::create_dir_all(&self.dir);
-        self.note_pid(idx, conn.client_port);
         if !self.files.contains_key(&key) {
             if let Ok(file) = OpenOptions::new()
                 .create(true)
                 .append(true)
                 .open(self.dir.join(format!("{key}.bin")))
             {
-                self.files.insert(key.clone(), file);
+                self.files.insert(key.clone(), BufWriter::new(file));
             }
         }
         if let Some(file) = self.files.get_mut(&key) {
@@ -363,9 +507,11 @@ impl pwcap::Sink for WardenStreamSink {
     }
 
     fn on_packet(&mut self, _conn: &pwcap::ConnKey, _pkt: &pwcap::Packet) {
-        if let Ok(mut n) = self.packets.lock() {
-            *n += 1;
-        }
+        self.packets.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn finish(&mut self) {
+        self.flush_streams();
     }
 }
 
@@ -375,53 +521,140 @@ struct LiveTarget {
     keys_path: PathBuf,
 }
 
-/// Приёмник, который можно переключать между записями. Когда запись
-/// остановлена, цель пуста: движок продолжает читать пакеты и обновлять
-/// RC4/MPPC, но ничего не пишет на диск.
-struct SwitchSink(Arc<Mutex<Option<LiveTarget>>>);
+/// Приёмник живёт в потоке декодера и не использует мьютекс на каждом пакете:
+/// переключение цели приходит управляющей командой в той же очереди.
+struct SwitchSink {
+    target: Rc<RefCell<Option<LiveTarget>>>,
+    enabled: Rc<Cell<bool>>,
+}
 
 impl pwcap::Sink for SwitchSink {
     fn on_stream(&mut self, conn: &pwcap::ConnKey, name: &str, data: &[u8]) {
-        if let Ok(mut guard) = self.0.lock() {
-            if let Some(target) = guard.as_mut() {
-                pwcap::Sink::on_stream(&mut target.sink, conn, name, data);
-            }
+        if !self.enabled.get() {
+            return;
+        }
+        let mut guard = self.target.borrow_mut();
+        if let Some(target) = guard.as_mut() {
+            pwcap::Sink::on_stream(&mut target.sink, conn, name, data);
         }
     }
 
     fn on_packet(&mut self, conn: &pwcap::ConnKey, pkt: &pwcap::Packet) {
-        if let Ok(mut guard) = self.0.lock() {
-            if let Some(target) = guard.as_mut() {
-                pwcap::Sink::on_packet(&mut target.sink, conn, pkt);
-            }
+        if !self.enabled.get() {
+            return;
+        }
+        let mut guard = self.target.borrow_mut();
+        if let Some(target) = guard.as_mut() {
+            pwcap::Sink::on_packet(&mut target.sink, conn, pkt);
         }
     }
 }
 
-fn flush_live(tx: &mpsc::Sender<LiveMsg>) {
-    let (ack_tx, ack_rx) = mpsc::channel();
-    if tx.send(LiveMsg::Flush(ack_tx)).is_ok() {
-        let _ = ack_rx.recv_timeout(Duration::from_secs(3));
+fn flush_batch(tx: &mpsc::Sender<LiveMsg>, generation: u64, batch: &mut Vec<(f64, Vec<u8>)>) {
+    if batch.is_empty() {
+        return;
     }
+    let packets = std::mem::take(batch);
+    let _ = tx.send(LiveMsg::Packets {
+        generation,
+        packets,
+    });
+}
+
+/// Один поток захвата: копит полезные пакеты в пачку и на паузе переключения
+/// сегмента отправляет её до подтверждения паузы.
+fn capture_worker(
+    mut cap: pwcap::capture::RawCapture,
+    stop: Arc<AtomicBool>,
+    live_tx: mpsc::Sender<LiveMsg>,
+    gate: Arc<CaptureGate>,
+    generation: Arc<AtomicU64>,
+    packets: Arc<AtomicU64>,
+    bytes: Arc<AtomicU64>,
+    skipped: Arc<AtomicU64>,
+    initial_generation: u64,
+) {
+    let mut buf = vec![0u8; 65536];
+    let mut batch: Vec<(f64, Vec<u8>)> = Vec::with_capacity(LIVE_BATCH_PACKETS);
+    let mut local_generation = initial_generation;
+    while !stop.load(Ordering::SeqCst) {
+        {
+            let state = gate.lock();
+            if state.paused {
+                drop(state);
+                flush_batch(&live_tx, local_generation, &mut batch);
+                let mut state = gate.lock();
+                if state.paused {
+                    state.acks += 1;
+                    gate.cv.notify_all();
+                    while state.paused && !stop.load(Ordering::SeqCst) {
+                        state = gate
+                            .cv
+                            .wait(state)
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    }
+                    local_generation = generation.load(Ordering::SeqCst);
+                }
+            }
+        }
+        if stop.load(Ordering::SeqCst) {
+            break;
+        }
+        match cap.recv(&mut buf) {
+            Ok(Some(n)) => {
+                if !pwcap::capture::is_useful_game_packet(&buf[..n]) {
+                    skipped.fetch_add(1, Ordering::Relaxed);
+                    continue;
+                }
+                packets.fetch_add(1, Ordering::Relaxed);
+                bytes.fetch_add(n as u64, Ordering::Relaxed);
+                batch.push((now_ts(), buf[..n].to_vec()));
+                if batch.len() >= LIVE_BATCH_PACKETS {
+                    flush_batch(&live_tx, local_generation, &mut batch);
+                }
+            }
+            Ok(None) => flush_batch(&live_tx, local_generation, &mut batch),
+            Err(_) => {
+                flush_batch(&live_tx, local_generation, &mut batch);
+                break;
+            }
+        }
+    }
+    flush_batch(&live_tx, local_generation, &mut batch);
+    gate.worker_exited();
 }
 
 /// Фоновый декодер живой записи: выводит ключи из рукопожатий и складывает
 /// расшифрованные потоки в `<запись>/расшифровка/` во время захвата.
 ///
-/// После ручной остановки записи поток продолжает работать без цели
-/// (`target = None`), сохраняя состояние RC4/MPPC для следующей записи.
+/// Владеет pcap-писателем и потоками сам, без мьютекса на каждом пакете.
+/// После ручной остановки записи поток продолжает работать без цели,
+/// сохраняя состояние RC4/MPPC для следующей записи.
 fn live_decoder_loop(
     rx: mpsc::Receiver<LiveMsg>,
     keys_path: PathBuf,
-    target: Arc<Mutex<Option<LiveTarget>>>,
+    initial: Option<(u64, LivePcap, LiveTarget)>,
     stop_live: Arc<AtomicBool>,
     keys_count: Arc<Mutex<usize>>,
-    _decoded_packets: Arc<Mutex<u64>>,
     known_keys: Arc<Mutex<Vec<String>>>,
 ) {
+    let target = Rc::new(RefCell::new(None));
+    let enabled = Rc::new(Cell::new(false));
+    let sink = SwitchSink {
+        target: target.clone(),
+        enabled: enabled.clone(),
+    };
     let store = pwcap::KeyStore::new(Some(&keys_path.display().to_string()));
     let mut engine = pwcap::Engine::new(Some(store), SERVER_PORT);
-    engine.add_sink(Box::new(SwitchSink(target.clone())));
+    engine.add_sink(Box::new(sink));
+    let mut pcap: Option<LivePcap> = None;
+    let mut active_generation = 0u64;
+    if let Some((generation, writer, live_target)) = initial {
+        *target.borrow_mut() = Some(live_target);
+        pcap = Some(writer);
+        active_generation = generation;
+        enabled.set(true);
+    }
     let mut deriver = pwkeys::LiveDeriver::new();
     let mut key_pairs: HashSet<([u8; 16], [u8; 16])> = HashSet::new();
     let mut frames = 0u64;
@@ -430,70 +663,148 @@ fn live_decoder_loop(
             break;
         }
         match rx.recv_timeout(Duration::from_millis(150)) {
-            Ok(LiveMsg::Packet(ts, data)) => {
-                frames += 1;
-                if let Some(seg) = pwcap::net::parse_frame(&data, 101, ts) {
-                    let fresh = deriver.feed(&seg);
-                    if !fresh.is_empty() {
-                        let mut lines = Vec::new();
-                        for key in &fresh {
-                            if key_pairs.insert((key.kc, key.ks)) {
-                                if let Ok(mut count) = keys_count.lock() {
-                                    *count = key_pairs.len();
-                                }
-                            }
-                            lines.push(key_line(key));
+            Ok(LiveMsg::Packets {
+                generation,
+                packets,
+            }) => {
+                let active = active_generation != 0 && generation == active_generation;
+                for (ts, data) in packets {
+                    frames += 1;
+                    if active {
+                        if let Some(writer) = pcap.as_mut() {
+                            let _ = writer.write_packet(ts, &data);
                         }
-                        if let Ok(mut known) = known_keys.lock() {
-                            for line in &lines {
-                                if !known.iter().any(|value| value == line) {
-                                    known.push(line.clone());
-                                }
-                            }
-                        }
-                        if let Some(keys_file) = target
-                            .lock()
-                            .ok()
-                            .and_then(|guard| guard.as_ref().map(|t| t.keys_path.clone()))
-                        {
-                            let _ = merge_key_lines(&keys_file, lines.clone());
-                        }
-                        if let Some(store) = engine.keystore_mut() {
-                            for line in &lines {
-                                store.add_line(line);
-                            }
-                        }
-                        engine.poll();
                     }
-                    engine.feed_segment(&seg);
-                    if frames.is_multiple_of(256) {
-                        engine.poll();
+                    enabled.set(active);
+                    if let Some(seg) = pwcap::net::parse_frame(&data, 101, ts) {
+                        let fresh = deriver.feed(&seg);
+                        if !fresh.is_empty() {
+                            let mut lines = Vec::new();
+                            for key in &fresh {
+                                if key_pairs.insert((key.kc, key.ks)) {
+                                    if let Ok(mut count) = keys_count.lock() {
+                                        *count = key_pairs.len();
+                                    }
+                                }
+                                lines.push(key_line(key));
+                            }
+                            if let Ok(mut known) = known_keys.lock() {
+                                for line in &lines {
+                                    if !known.iter().any(|value| value == line) {
+                                        known.push(line.clone());
+                                    }
+                                }
+                            }
+                            let keys_file = target
+                                .borrow()
+                                .as_ref()
+                                .map(|target| target.keys_path.clone());
+                            if let Some(keys_file) = keys_file {
+                                let _ = merge_key_lines(&keys_file, lines.clone());
+                            }
+                            if let Some(store) = engine.keystore_mut() {
+                                for line in &lines {
+                                    store.add_line(line);
+                                }
+                            }
+                            enabled.set(active_generation != 0 && pcap.is_some());
+                            engine.poll();
+                        }
+                        engine.feed_segment(&seg);
+                        if frames.is_multiple_of(256) {
+                            enabled.set(active_generation != 0 && pcap.is_some());
+                            engine.poll();
+                        }
                     }
                 }
+                enabled.set(false);
             }
             Ok(LiveMsg::Flush(ack)) => {
+                if let Some(writer) = pcap.as_mut() {
+                    let _ = writer.flush();
+                }
+                {
+                    let mut guard = target.borrow_mut();
+                    if let Some(target) = guard.as_mut() {
+                        target.sink.flush_streams();
+                    }
+                }
+                enabled.set(active_generation != 0 && pcap.is_some());
                 engine.poll();
+                enabled.set(false);
                 let _ = ack.send(());
             }
-            Err(mpsc::RecvTimeoutError::Timeout) => engine.poll(),
+            Ok(LiveMsg::Control { command, ack }) => {
+                if let Some(mut writer) = pcap.take() {
+                    let _ = writer.flush();
+                }
+                if let Some(mut old) = target.borrow_mut().take() {
+                    old.sink.flush_streams();
+                }
+                enabled.set(false);
+                match command {
+                    LiveControl::Replace {
+                        generation,
+                        pcap: writer,
+                        target: new_target,
+                    } => {
+                        *target.borrow_mut() = Some(new_target);
+                        pcap = Some(writer);
+                        active_generation = generation;
+                        enabled.set(true);
+                    }
+                    LiveControl::Stop => {
+                        active_generation = 0;
+                    }
+                }
+                let _ = ack.send(());
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                enabled.set(active_generation != 0 && pcap.is_some());
+                engine.poll();
+                enabled.set(false);
+            }
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
+    }
+    enabled.set(false);
+    if let Some(mut writer) = pcap.take() {
+        let _ = writer.flush();
+    }
+    if let Some(mut old) = target.borrow_mut().take() {
+        old.sink.flush_streams();
     }
     engine.close();
 }
 
 fn shutdown_capture_core(core: CaptureCore) {
     core.stop.store(true, Ordering::SeqCst);
-    if let Ok(mut writer) = core.writer.lock() {
-        let _ = writer.take();
-    }
-    if let Ok(mut target) = core.target.lock() {
-        let _ = target.take();
-    }
+    core.gate.abort();
     for thread in core.threads {
         let _ = thread.join();
     }
     let _ = core.live_thread.join();
+}
+
+/// Сбросить буферы потоков и pcap в активной записи, чтобы живая сводка и
+/// проверка состава группы видели последние расшифрованные данные.
+pub fn flush_live_output() -> Result<(), String> {
+    let guard = CAPTURE
+        .lock()
+        .map_err(|_| "warden_state_unavailable".to_string())?;
+    let Some(handle) = guard.active.as_ref() else {
+        return Ok(());
+    };
+    let (ack_tx, ack_rx) = mpsc::channel();
+    handle
+        .core
+        .live_tx
+        .send(LiveMsg::Flush(ack_tx))
+        .map_err(|_| "warden_state_unavailable".to_string())?;
+    ack_rx
+        .recv_timeout(Duration::from_secs(3))
+        .map_err(|_| "warden_state_unavailable".to_string())?;
+    Ok(())
 }
 
 pub fn is_admin() -> bool {
@@ -645,7 +956,7 @@ pub fn capture_status() -> Result<WardenCaptureStatus, String> {
             skipped: h.core.skipped.load(Ordering::Relaxed),
             seconds: h.started.elapsed().as_secs_f64(),
             keys_count: h.core.keys.lock().map(|n| *n).unwrap_or(0),
-            decoded_packets: h.core.decoded_packets.lock().map(|n| *n).unwrap_or(0),
+            decoded_packets: h.core.decoded_packets.load(Ordering::Relaxed),
         })
     } else {
         Ok(WardenCaptureStatus {
@@ -732,38 +1043,46 @@ pub fn start_capture(
         }
         let sink = WardenStreamSink {
             dir: streams_dir.clone(),
+            dir_ready: false,
             files: BTreeMap::new(),
             conns: BTreeMap::new(),
             pids: BTreeMap::new(),
             map_pids: true,
             packets: core.decoded_packets.clone(),
         };
-        {
-            let mut wg = core
-                .writer
-                .lock()
-                .map_err(|_| "warden_state_unavailable".to_string())?;
-            // Барьер под замком pcap: пакеты до старта уже обработаны движком,
-            // а новые, начиная со следующего, попадут и в pcap, и в потоки.
-            flush_live(&core.live_tx);
-            core.packets.store(0, Ordering::Relaxed);
-            core.bytes.store(0, Ordering::Relaxed);
-            core.skipped.store(0, Ordering::Relaxed);
-            if let Ok(mut d) = core.decoded_packets.lock() {
-                *d = 0;
-            }
-            if let Ok(mut k) = core.keys.lock() {
+        let new_generation = core
+            .generation
+            .load(Ordering::SeqCst)
+            .saturating_add(1)
+            .max(1);
+        let packets = core.packets.clone();
+        let bytes = core.bytes.clone();
+        let skipped = core.skipped.clone();
+        let decoded_packets = core.decoded_packets.clone();
+        let keys = core.keys.clone();
+        let target_keys = keys_path.clone();
+        // Переключаемся между пачками: старые пакеты не попадут в новую запись,
+        // а первые новые — в старую или в никуда.
+        let switched = core.run_control(Some(new_generation), move || {
+            packets.store(0, Ordering::Relaxed);
+            bytes.store(0, Ordering::Relaxed);
+            skipped.store(0, Ordering::Relaxed);
+            decoded_packets.store(0, Ordering::Relaxed);
+            if let Ok(mut k) = keys.lock() {
                 *k = 0;
             }
-            *wg = Some(writer);
-            let mut tg = core
-                .target
-                .lock()
-                .map_err(|_| "warden_state_unavailable".to_string())?;
-            *tg = Some(LiveTarget {
-                sink,
-                keys_path: keys_path.clone(),
-            });
+            LiveControl::Replace {
+                generation: new_generation,
+                pcap: writer,
+                target: LiveTarget {
+                    sink,
+                    keys_path: target_keys,
+                },
+            }
+        });
+        if let Err(error) = switched {
+            guard.warm = Some(core);
+            return Err(error);
         }
         let status = WardenCaptureStatus {
             running: true,
@@ -789,8 +1108,11 @@ pub fn start_capture(
     }
 
     // Правило брандмауэра нужно до открытия сокетов, иначе входящие пакеты
-    // (в том числе рукопожатие) могут не дойти.
-    pwcap::capture::refresh_firewall_rule();
+    // (в том числе рукопожатие) могут не дойти. Если в этом процессе оно уже
+    // проверено и готово — не запускаем PowerShell повторно на каждый запуск.
+    if !pwcap::capture::firewall_rule().ready() {
+        pwcap::capture::refresh_firewall_rule();
+    }
     let mut caps = Vec::new();
     let mut errors = Vec::new();
     for ip in &targets {
@@ -804,79 +1126,54 @@ pub fn start_capture(
     }
     let writer = pwcap::pcapio::PcapWriter::create(&pcap.display().to_string(), 101)
         .map_err(|e| format!("warden_pcap_write_failed: {e}"))?;
-    let writer = Arc::new(Mutex::new(Some(writer)));
     let stop = Arc::new(AtomicBool::new(false));
     let packets = Arc::new(AtomicU64::new(0));
     let bytes = Arc::new(AtomicU64::new(0));
     let skipped = Arc::new(AtomicU64::new(0));
     let keys_count = Arc::new(Mutex::new(0usize));
-    let decoded_packets = Arc::new(Mutex::new(0u64));
+    let decoded_packets = Arc::new(AtomicU64::new(0));
     let known_keys = Arc::new(Mutex::new(Vec::<String>::new()));
     let sink = WardenStreamSink {
         dir: streams_dir.clone(),
+        dir_ready: false,
         files: BTreeMap::new(),
         conns: BTreeMap::new(),
         pids: BTreeMap::new(),
         map_pids: true,
         packets: decoded_packets.clone(),
     };
-    let target = Arc::new(Mutex::new(Some(LiveTarget {
-        sink,
-        keys_path: keys_path.clone(),
-    })));
+    let worker_count = caps.len();
+    let gate = Arc::new(CaptureGate::new(worker_count));
+    let generation = Arc::new(AtomicU64::new(1));
     let (tx, rx) = mpsc::channel::<LiveMsg>();
     let live_thread = {
         let keys_path = keys_path.clone();
-        let target = target.clone();
         let stop_live = stop.clone();
         let keys_count = keys_count.clone();
-        let decoded_packets = decoded_packets.clone();
         let known_keys = known_keys.clone();
+        let initial = Some((
+            1u64,
+            writer,
+            LiveTarget {
+                sink,
+                keys_path: keys_path.clone(),
+            },
+        ));
         std::thread::spawn(move || {
-            live_decoder_loop(
-                rx,
-                keys_path,
-                target,
-                stop_live,
-                keys_count,
-                decoded_packets,
-                known_keys,
-            );
+            live_decoder_loop(rx, keys_path, initial, stop_live, keys_count, known_keys);
         })
     };
     let mut threads = Vec::new();
-    for mut cap in caps {
-        let writer = writer.clone();
+    for cap in caps {
         let stop = stop.clone();
         let packets = packets.clone();
         let bytes = bytes.clone();
         let skipped = skipped.clone();
         let tx = tx.clone();
+        let gate = gate.clone();
+        let generation = generation.clone();
         threads.push(std::thread::spawn(move || {
-            let mut buf = vec![0u8; 65536];
-            while !stop.load(Ordering::SeqCst) {
-                match cap.recv(&mut buf) {
-                    Ok(Some(n)) => {
-                        if !pwcap::capture::is_useful_game_packet(&buf[..n]) {
-                            skipped.fetch_add(1, Ordering::Relaxed);
-                            continue;
-                        }
-                        packets.fetch_add(1, Ordering::Relaxed);
-                        bytes.fetch_add(n as u64, Ordering::Relaxed);
-                        let ts = now_ts();
-                        if let Ok(mut w) = writer.lock() {
-                            if let Some(w) = w.as_mut() {
-                                let _ = w.write_packet(ts, &buf[..n]);
-                            }
-                            // Отправка под тем же замком: остановка ставит барьер
-                            // и гарантирует, что всё из pcap уже обработано декодером.
-                            let _ = tx.send(LiveMsg::Packet(ts, buf[..n].to_vec()));
-                        }
-                    }
-                    Ok(None) => continue,
-                    Err(_) => break,
-                }
-            }
+            capture_worker(cap, stop, tx, gate, generation, packets, bytes, skipped, 1);
         }));
     }
     let status = WardenCaptureStatus {
@@ -896,9 +1193,9 @@ pub fn start_capture(
         stop,
         threads,
         live_thread,
-        writer,
         live_tx: tx,
-        target,
+        gate,
+        generation,
         packets,
         bytes,
         skipped,
@@ -965,44 +1262,45 @@ pub fn rotate_capture(
     }
     let sink = WardenStreamSink {
         dir: streams_dir.clone(),
+        dir_ready: false,
         files: BTreeMap::new(),
         conns: BTreeMap::new(),
         pids: BTreeMap::new(),
         map_pids: true,
         packets: h.core.decoded_packets.clone(),
     };
-    {
-        let mut wg = h
-            .core
-            .writer
-            .lock()
-            .map_err(|_| "warden_state_unavailable".to_string())?;
-        // Барьер и переключение под одним замком: пакеты до переключения
-        // остаются в старом сегменте, после — уже в новом.
-        flush_live(&h.core.live_tx);
-        if let Some(w) = wg.as_mut() {
-            let _ = w.flush();
-        }
-        let _ = wg.take();
-        h.core.packets.store(0, Ordering::Relaxed);
-        h.core.bytes.store(0, Ordering::Relaxed);
-        h.core.skipped.store(0, Ordering::Relaxed);
-        if let Ok(mut d) = h.core.decoded_packets.lock() {
-            *d = 0;
-        }
-        if let Ok(mut k) = h.core.keys.lock() {
+    let new_generation = h
+        .core
+        .generation
+        .load(Ordering::SeqCst)
+        .saturating_add(1)
+        .max(1);
+    let packets = h.core.packets.clone();
+    let bytes = h.core.bytes.clone();
+    let skipped = h.core.skipped.clone();
+    let decoded_packets = h.core.decoded_packets.clone();
+    let keys = h.core.keys.clone();
+    let target_keys = keys_path.clone();
+    let switched = h.core.run_control(Some(new_generation), move || {
+        packets.store(0, Ordering::Relaxed);
+        bytes.store(0, Ordering::Relaxed);
+        skipped.store(0, Ordering::Relaxed);
+        decoded_packets.store(0, Ordering::Relaxed);
+        if let Ok(mut k) = keys.lock() {
             *k = 0;
         }
-        *wg = Some(writer);
-        let mut tg = h
-            .core
-            .target
-            .lock()
-            .map_err(|_| "warden_state_unavailable".to_string())?;
-        *tg = Some(LiveTarget {
-            sink,
-            keys_path: keys_path.clone(),
-        });
+        LiveControl::Replace {
+            generation: new_generation,
+            pcap: writer,
+            target: LiveTarget {
+                sink,
+                keys_path: target_keys,
+            },
+        }
+    });
+    if let Err(error) = switched {
+        let _ = fs::remove_dir_all(recording_dir);
+        return Err(error);
     }
     let old_dir = h.recording_dir.clone();
     let old_name = h.recording_name.clone();
@@ -1028,7 +1326,8 @@ pub fn rotate_capture(
     drop(guard);
 
     // Старый сегмент обрабатываем уже после переключения: новая запись идёт.
-    if old_pcap.is_file() {
+    let has_known_keys = known_keys.lock().map(|v| !v.is_empty()).unwrap_or(false);
+    if !has_known_keys && old_pcap.is_file() {
         let derived = pwkeys::derive(&old_pcap);
         let lines: Vec<String> = derived.iter().map(key_line).collect();
         if !lines.is_empty() {
@@ -1053,6 +1352,7 @@ fn write_stop_summary(dir: &Path, recording_name: &str) -> Result<(), String> {
     let value = serde_json::json!({
         "ok": true,
         "recording": recording_name,
+        "parserVersion": crate::warden::SUMMARY_PARSER_VERSION,
         "characters": characters,
     });
     let bytes = serde_json::to_vec(&value).map_err(|_| "warden_summary_failed".to_string())?;
@@ -1134,28 +1434,18 @@ fn stop_capture_handle(h: CaptureHandle, keep_warm: bool) -> Result<WardenCaptur
         skipped: h.core.skipped.load(Ordering::Relaxed),
         seconds: h.started.elapsed().as_secs_f64(),
         keys_count: h.core.keys.lock().map(|n| *n).unwrap_or(0),
-        decoded_packets: h.core.decoded_packets.lock().map(|n| *n).unwrap_or(0),
+        decoded_packets: h.core.decoded_packets.load(Ordering::Relaxed),
     };
-    // Отсоединяем запись от тёплого захвата: барьер гарантирует, что все
-    // пакеты из pcap уже обработаны движком, затем потоки закрываются.
-    {
-        let mut writer = h
-            .core
-            .writer
-            .lock()
-            .map_err(|_| "warden_state_unavailable".to_string())?;
-        flush_live(&h.core.live_tx);
-        if let Some(w) = writer.as_mut() {
-            let _ = w.flush();
-        }
-        let _ = writer.take();
-        if let Ok(mut target) = h.core.target.lock() {
-            *target = None;
-        }
+    // Отсоединяем запись от тёплого захвата: декодер сам сбросит pcap и
+    // буферы потоков, затем поток продолжит обновлять RC4/MPPC без записи.
+    if let Err(error) = h.core.run_control(None, || LiveControl::Stop) {
+        shutdown_capture_core(h.core);
+        return Err(error);
     }
-    // Дополнительно выводим ключи из pcap: на случай, если живой поток
-    // не успел обработать рукопожатие до остановки.
-    if h.pcap.is_file() {
+    // Дополнительно выводим ключи из pcap только если живой поток не получил
+    // ни одного ключа: иначе это лишнее полное чтение pcap при остановке.
+    let has_live_keys = h.core.keys.lock().map(|count| *count > 0).unwrap_or(false);
+    if !has_live_keys && h.pcap.is_file() {
         let derived = pwkeys::derive(&h.pcap);
         let lines: Vec<String> = derived.iter().map(key_line).collect();
         if !lines.is_empty() {
@@ -1295,9 +1585,10 @@ pub fn decode_recording(recording_dir: &Path) -> Result<WardenDecodeResult, Stri
 
     let store = pwcap::KeyStore::new(Some(&keys_path.display().to_string()));
     let mut engine = pwcap::Engine::new(Some(store), SERVER_PORT);
-    let packets = Arc::new(Mutex::new(0u64));
+    let packets = Arc::new(AtomicU64::new(0));
     engine.add_sink(Box::new(WardenStreamSink {
         dir: decoded_dir.clone(),
+        dir_ready: false,
         files: BTreeMap::new(),
         conns: BTreeMap::new(),
         pids: BTreeMap::new(),
@@ -1316,7 +1607,7 @@ pub fn decode_recording(recording_dir: &Path) -> Result<WardenDecodeResult, Stri
         }
     }
     engine.close();
-    let packet_count = packets.lock().map(|n| *n).unwrap_or(0);
+    let packet_count = packets.load(Ordering::Relaxed);
     if packet_count == 0 {
         return Err("warden_decode_no_packets".to_string());
     }

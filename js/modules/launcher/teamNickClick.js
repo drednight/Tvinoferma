@@ -14,6 +14,10 @@ import { refreshRunningWindows, runningWindows } from './runningWindows.js';
 import { wardenGameNicknames } from '../warden/liveSync.js';
 import { buildNickCandidates, resolveTeamNickClick } from './teamNickMatch.js';
 
+// Функция временно спрятана и отключена: код и команды оставлены для развития,
+// но хук мыши, OCR и переключение окон не запускаются. См. docs/FEATURES-STATUS.md.
+const FEATURE_ENABLED = false;
+
 const SWITCH_DEBOUNCE_MS = 400;
 const ERROR_TOAST_INTERVAL_MS = 5000;
 
@@ -23,11 +27,11 @@ let busy = false;
 let lastSwitchAt = 0;
 let lastErrorAt = 0;
 
-const enabled = () => state.settings?.launcher?.switchOnTeamNickClick !== false;
+const enabled = () => FEATURE_ENABLED && state.settings?.launcher?.switchOnTeamNickClick === true;
 
 /** Включить или выключить фоновое наблюдение за кликами в окне игры. */
 export async function syncTeamNickClick() {
-  if (!isTauri()) return false;
+  if (!FEATURE_ENABLED || !isTauri()) return false;
   const { invoke } = await import('@tauri-apps/api/core');
   return invoke('party_click_watch', { enabled: enabled() });
 }
@@ -88,7 +92,7 @@ export async function switchPartyNickUnderCursor() {
 
 /** Однократная инициализация слушателя и хука по текущей настройке. */
 export function initTeamNickClick() {
-  if (!isTauri()) return Promise.resolve(false);
+  if (!FEATURE_ENABLED || !isTauri()) return Promise.resolve(false);
   if (!listeningPromise) {
     listeningPromise = (async () => {
       try {

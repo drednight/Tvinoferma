@@ -389,7 +389,7 @@ export async function launchGroup(title, characters, opts = {}) {
     if (typeof opts.cancelled === 'function')
       macroCancelTimer = setInterval(() => {
         if (opts.cancelled()) task.cancel();
-      }, 100);
+      }, 250);
     task.onCancel(() => {
       signal.cancelled = true;
       // Не ждём таймаута появления клиента (60 с): просим Rust прервать текущий

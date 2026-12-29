@@ -504,6 +504,7 @@ pub fn run() {
             warden::warden_capture_status,
             warden::warden_open_recordings,
             warden::warden_summary,
+            warden::warden_live_team,
             warden::warden_summary_reset,
         ])
         .build(context)

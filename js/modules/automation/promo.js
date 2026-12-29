@@ -587,9 +587,11 @@ export function openPromoDialog({ ids = [] } = {}) {
       // Скрытая настройка: служебная фраза вместо кода переключает страницу клана и ничего не запускает
       if (isSecretPhrase(codesRaw)) {
         const { toggleGuild } = await import('../guild/state.js');
-        const { applyGuildVisibility } = await import('../guild/page.js');
+        const { bindGuild, applyGuildVisibility, startGuildDailySync } = await import('../guild/page.js');
         await toggleGuild();
+        bindGuild();
         applyGuildVisibility();
+        startGuildDailySync();
         dlg.close();
         return;
       }

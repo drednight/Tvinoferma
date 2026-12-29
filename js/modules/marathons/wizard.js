@@ -1555,7 +1555,13 @@ export function openMarathonWizard(opts = {}) {
           : 'Марафон создан',
       'success'
     );
-    onSavedCallback?.(openId);
+    if (onSavedCallback) {
+      onSavedCallback(openId);
+    } else {
+      // Страница марафонов теперь загружается лениво: если мастер открыт из другого
+      // раздела, подгружаем её при сохранении, чтобы открыть созданный марафон.
+      void import('./page.js').then(page => page.openMarathon(openId)).catch(() => {});
+    }
   }
 
   if (opts.parsedSite) {

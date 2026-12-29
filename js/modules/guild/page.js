@@ -37,8 +37,7 @@ const START_DELAY_MS = 60 * 1000;
 const MSK_OFFSET_MS = 3 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** Перерисовка всего «Сегодня» — её кладёт todayView.js: нужна, когда меняется календарь. */
-let refreshToday = null;
+import { currentGuildRefresh } from './refreshBridge.js';
 let backgroundStarted = false;
 /** Окно клана было поднято приложением ради входа — после успешного входа его стоит спрятать. */
 let loginPromptShown = false;
@@ -52,16 +51,11 @@ function writesAvailable() {
 }
 
 /**
- * todayView.js сообщает, как перерисовать «Сегодня» целиком.
- * Отдельная страница клана убрана, поэтому перерисовать можно только панель, а изменился
- * календарь — нужен весь экран.
+ * Отдельная страница клана убрана, поэтому перерисовать можно только панель, а
+ * изменился календарь — нужен весь экран «Сегодня» (его перерисовку кладёт todayView).
  */
-export function setGuildRefresh(fn) {
-  refreshToday = typeof fn === 'function' ? fn : null;
-}
-
 function renderTodayNow() {
-  (refreshToday || renderGuildToday)();
+  (currentGuildRefresh() || renderGuildToday)();
 }
 
 /** Показывает или прячет панель клана на «Сегодня» по флагу. */
@@ -229,7 +223,7 @@ function syncErrorText(error) {
  * При `login`/`page` повторяет попытку: сессия окна клана может ещё не установиться,
  * пока пользователь входит — тогда сводка и опросы появятся сразу, без ручного «Обновить».
  */
-export async function syncGuild({ silent = false, retries = 3 } = {}) {
+export async function syncGuild({ silent = false, retries = 3, openOnLogin = true } = {}) {
   for (let attempt = 0; ; attempt += 1) {
     let report;
     try {
@@ -240,10 +234,11 @@ export async function syncGuild({ silent = false, retries = 3 } = {}) {
         await new Promise(resolve => setTimeout(resolve, 4000));
         continue;
       }
-      if (code === 'login' && !loginPromptShown) {
+      if (code === 'login' && openOnLogin && !loginPromptShown) {
         // Сессия окна клана не активна: поднимаем видимое окно, чтобы пользователь
         // вошёл один раз. После входа окно остаётся открытым, скрытое для обмена
-        // делит с ним профиль и получает сессию.
+        // делит с ним профиль и получает сессию. Фоновая проверка по расписанию
+        // окно не открывает: она не должна забирать фокус у игры, пока приложение в трее.
         loginPromptShown = true;
         await openGuild().catch(() => {});
       }
@@ -266,7 +261,7 @@ export async function autoSync() {
   if (!isTauri() || !guildEnabled() || !writesAvailable()) return;
   const journal = backgroundTask('Обновление клана');
   try {
-    if (!(await syncGuild({ silent: true }))) {
+    if (!(await syncGuild({ silent: true, openOnLogin: false }))) {
       journal.finish('Сводка клана не обновлена.', 'warn');
       return;
     }
@@ -323,6 +318,9 @@ export function startGuildDailySync() {
  *  (но останется живым), и отметки уйдут автоматически. */
 function promptGuildLogin() {
   if (loginPromptShown) return;
+  // Очередь ответов может сработать в фоне при свёрнутом в трей приложении.
+  // Не открываем окно поверх игры, пока пользователь сам не откроет Твиноферму.
+  if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
   loginPromptShown = true;
   openGuild().catch(() => {});
 }

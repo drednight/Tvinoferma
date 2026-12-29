@@ -8,7 +8,7 @@
 
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager};
 
 pub(crate) const PCAP_FILE: &str = "запись.pcap";
@@ -16,6 +16,9 @@ pub(crate) const KEYS_FILE: &str = "ключи.txt";
 pub(crate) const DECODED_DIR: &str = "расшифровка";
 #[cfg_attr(not(feature = "warden-private"), allow(dead_code))]
 pub(crate) const ARCHIVE_SUMMARY_FILE: &str = "сводка.json";
+/// Версия разбора сводки. Старые архивы без неё пересобираются один раз;
+/// новые читаются из сохранённой сводки без повторного разбора потоков.
+pub(crate) const SUMMARY_PARSER_VERSION: u32 = 2;
 const SUMMARY_RESET_FILE: &str = "_summary_reset";
 const ROOT_ENV: &str = "TVINOFERMA_WARDEN_DIR";
 const MAX_NAME_LEN: usize = 255;
@@ -471,14 +474,24 @@ pub async fn warden_summary(
             let Some(obj) = summary.as_object_mut() else {
                 return Err("warden_summary_failed".to_string());
             };
-            // Продолженные архивы хранят расшифрованные потоки: пересобираем сводку
-            // актуальным разбором, чтобы старые сводки не теряли проходки/деньги/статы.
-            if let Some(fresh) = crate::warden_parse::gems::scan_archive(&path) {
-                if !fresh.is_empty() {
-                    if let Ok(value) = serde_json::to_value(&fresh) {
-                        obj.insert("characters".to_string(), value);
+            // Продолженные архивы хранят расшифрованные потоки: старые сводки
+            // пересобираем актуальным разбором, а свежие читаем как есть.
+            let stored_version = obj
+                .get("parserVersion")
+                .and_then(|value| value.as_u64())
+                .unwrap_or(0) as u32;
+            if stored_version < SUMMARY_PARSER_VERSION {
+                if let Some(fresh) = crate::warden_parse::gems::scan_archive(&path) {
+                    if !fresh.is_empty() {
+                        if let Ok(value) = serde_json::to_value(&fresh) {
+                            obj.insert("characters".to_string(), value);
+                        }
                     }
                 }
+                obj.insert(
+                    "parserVersion".to_string(),
+                    serde_json::json!(SUMMARY_PARSER_VERSION),
+                );
             }
             obj.insert("ok".to_string(), serde_json::json!(true));
             obj.insert("recording".to_string(), serde_json::json!(recording));
@@ -486,22 +499,63 @@ pub async fn warden_summary(
             obj.remove("arena");
             return Ok(summary);
         }
+        let _ = crate::warden_private::flush_live_output();
         let dir_for_parse = path.clone();
+        let parse_started = Instant::now();
         let characters = tauri::async_runtime::spawn_blocking(move || {
             crate::warden_parse::gems::scan_dir(&dir_for_parse)
         })
         .await
         .map_err(|_| "warden_summary_failed".to_string())?;
+        let scan_ms = parse_started.elapsed().as_millis() as u64;
         Ok(serde_json::json!({
             "ok": true,
             "recording": recording,
             "archive": false,
+            "parserVersion": SUMMARY_PARSER_VERSION,
+            "scanMs": scan_ms,
             "characters": characters,
         }))
     }
     #[cfg(not(feature = "warden-private"))]
     {
         let _ = (recording, path);
+        Err("warden_disabled".to_string())
+    }
+}
+
+/// Лёгкий состав группы лидера для подтверждения приглашений в сборке пати.
+/// Читает только хвост потока окна `pid`, без полного разбора записи.
+#[tauri::command]
+pub async fn warden_live_team(app: AppHandle, pid: u32) -> Result<serde_json::Value, String> {
+    ensure_enabled()?;
+    #[cfg(feature = "warden-private")]
+    {
+        let _ = &app;
+        let Some((recording, dir)) = crate::warden_private::active_recording() else {
+            return Ok(serde_json::json!({
+                "ok": true,
+                "recording": null,
+                "known": false,
+                "team": null,
+            }));
+        };
+        let _ = crate::warden_private::flush_live_output();
+        let (known, team) = tauri::async_runtime::spawn_blocking(move || {
+            crate::warden_parse::gems::scan_live_team(&dir, pid)
+        })
+        .await
+        .map_err(|_| "warden_summary_failed".to_string())?;
+        Ok(serde_json::json!({
+            "ok": true,
+            "recording": recording,
+            "known": known,
+            "team": team,
+        }))
+    }
+    #[cfg(not(feature = "warden-private"))]
+    {
+        let _ = (app, pid);
         Err("warden_disabled".to_string())
     }
 }

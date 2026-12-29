@@ -107,12 +107,12 @@ describe('сопоставление клика с окном персонажа
 });
 
 describe('настройка переключения', () => {
-  it('включена по умолчанию и выключается только явным false', () => {
-    expect(DEFAULT_SETTINGS.launcher.switchOnTeamNickClick).toBe(true);
-    expect(normalizeState({}).settings.launcher.switchOnTeamNickClick).toBe(true);
+  it('выключена по умолчанию и включается только явным true', () => {
+    expect(DEFAULT_SETTINGS.launcher.switchOnTeamNickClick).toBe(false);
+    expect(normalizeState({}).settings.launcher.switchOnTeamNickClick).toBe(false);
     expect(
-      normalizeState({ settings: { launcher: { switchOnTeamNickClick: false } } }).settings.launcher
+      normalizeState({ settings: { launcher: { switchOnTeamNickClick: true } } }).settings.launcher
         .switchOnTeamNickClick
-    ).toBe(false);
+    ).toBe(true);
   });
 });

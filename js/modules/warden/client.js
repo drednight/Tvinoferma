@@ -19,4 +19,6 @@ export const wardenCaptureStatus = () => call('warden_capture_status');
 export const wardenCaptureStop = () => call('warden_capture_stop');
 export const wardenCaptureRotate = () => call('warden_capture_rotate');
 export const wardenSummary = name => call('warden_summary', { name: name || null });
+// Лёгкая проверка состава группы только по хвосту потока лидера (для сборки пати).
+export const wardenLiveTeam = pid => call('warden_live_team', { pid });
 export const wardenSummaryReset = () => call('warden_summary_reset');

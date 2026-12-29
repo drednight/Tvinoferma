@@ -198,6 +198,36 @@ pub fn extract_full(s2c: &[u8], packets: &[Pkt]) -> (Option<SelfStats>, Option<S
     (Some(base), Some(sets))
 }
 
+/// Дополнить лучшие сеты ПА/ПЗ по новому фрагменту потока, не меняя
+/// уже найденные стартовые характеристики (для инкрементального разбора).
+pub fn extend_sets(
+    s2c: &[u8],
+    packets: &[Pkt],
+    base: &SelfStats,
+    current: Option<&StatsSets>,
+) -> Option<StatsSets> {
+    let snaps = snapshots(s2c, packets);
+    if snaps.is_empty() {
+        return None;
+    }
+    let mut sets = current.cloned().unwrap_or_else(|| StatsSets {
+        pa: base.clone(),
+        pz: base.clone(),
+    });
+    for snap in &snaps {
+        if buff_score(&snap.stats, base) >= 3 {
+            continue;
+        }
+        if snap.stats.pa > sets.pa.pa {
+            sets.pa = snap.stats.clone();
+        }
+        if snap.stats.pz > sets.pz.pz {
+            sets.pz = snap.stats.clone();
+        }
+    }
+    Some(sets)
+}
+
 /// Стартовые (не бафнутые) характеристики персонажа в потоке `s2c`.
 pub fn extract(s2c: &[u8], packets: &[Pkt]) -> Option<SelfStats> {
     extract_full(s2c, packets).0

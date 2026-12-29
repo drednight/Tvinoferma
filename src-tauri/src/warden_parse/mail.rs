@@ -279,14 +279,39 @@ fn event_from_letter(action: &str, letter: &MailLetter) -> MailEvent {
 /// Собрать состояние почты по одному расшифрованному потоку `s2c`.
 /// `None` — в потоке нет почтовых пакетов.
 pub fn extract(s2c: &[u8], packets: &[Pkt]) -> Option<MailState> {
+    extract_incremental(None, s2c, packets)
+}
+
+/// Продолжить состояние почты новым фрагментом потока (для инкрементального
+/// разбора живой записи). Открытые письма из прежнего состояния сохраняются
+/// при повторном `4203`, а действия `4209`/`4211` применяются к старому списку.
+pub fn extract_incremental(
+    initial: Option<MailState>,
+    s2c: &[u8],
+    packets: &[Pkt],
+) -> Option<MailState> {
     let mut ordered: Vec<&Pkt> = packets
         .iter()
         .filter(|p| matches!(p.opcode, 4201 | 4203 | 4205 | 4209 | 4211))
         .collect();
+    if ordered.is_empty() {
+        return initial;
+    }
     ordered.sort_by_key(|p| p.offset);
 
-    let mut state = MailState::default();
+    let mut state = initial.unwrap_or_default();
     let mut opened: HashMap<String, (Option<String>, Vec<MailAttachment>)> = HashMap::new();
+    for mail in &state.mails {
+        if mail.opened {
+            opened.insert(
+                format!(
+                    "{}:{}:{}:{}",
+                    mail.index, mail.time, mail.subject, mail.sender
+                ),
+                (mail.body.clone(), mail.attachments.clone()),
+            );
+        }
+    }
 
     for p in ordered {
         let Some(body) = s2c.get(p.body..p.body + p.len) else {
@@ -599,6 +624,52 @@ mod tests {
         let state2 = extract(&data2, &[p3, p4]).unwrap();
         assert!(!state2.snapshot_stale);
         assert_eq!(state2.count, Some(1));
+    }
+
+    #[test]
+    fn incremental_chunk_keeps_list_and_applies_actions() {
+        let r0 = mail_record(0, 1_798_000_000, "Активка", "GM");
+        let r1 = mail_record(1, 1_798_000_100, "Подарок", "GM");
+        let mut data1 = Vec::new();
+        let p1 = pkt(&mut data1, 4203, &payload_4203(&[r0.clone(), r1]));
+        let first = extract(&data1, &[p1]).expect("список почты");
+
+        let mut data2 = Vec::new();
+        let p2 = pkt(
+            &mut data2,
+            4205,
+            &payload_4205(&r0, "Текст письма", Some((42_765, 25))),
+        );
+        let second = extract_incremental(Some(first), &data2, &[p2]).expect("почта после 4205");
+        assert_eq!(second.count, Some(2));
+        assert_eq!(second.mails.len(), 2);
+        let opened = &second.mails[0];
+        assert_eq!(opened.subject, "Активка");
+        assert_eq!(opened.body.as_deref(), Some("Текст письма"));
+        assert_eq!(
+            opened.attachments,
+            vec![MailAttachment {
+                item_id: 42_765,
+                count: 25
+            }]
+        );
+
+        let mut data3 = Vec::new();
+        let mut del = header_bytes();
+        del.push(1);
+        let p3 = pkt(&mut data3, 4209, &del);
+        let third = extract_incremental(Some(second), &data3, &[p3]).expect("почта после 4209");
+        assert_eq!(third.count, Some(1));
+        assert_eq!(third.mails.len(), 1);
+        assert_eq!(third.mails[0].subject, "Активка");
+        assert_eq!(
+            third.events.last().map(|e| e.action.as_str()),
+            Some("deleted")
+        );
+        assert_eq!(
+            third.events.last().map(|e| e.subject.as_str()),
+            Some("Подарок")
+        );
     }
 
     #[test]

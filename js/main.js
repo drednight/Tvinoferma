@@ -40,11 +40,7 @@ import {
 import { runTodayAction } from './modules/characters/list.js';
 import { renderToday } from './modules/dashboard/todayView.js';
 import { refreshRunningWindows } from './modules/launcher/runningWindows.js';
-import { initTeamNickClick } from './modules/launcher/teamNickClick.js';
 import { bindParties, renderParties } from './modules/parties/index.js';
-import { bindMarathons, renderMarathons, resetMarathonView } from './modules/marathons/page.js';
-import { bindRunes, renderRunes } from './modules/runes/index.js';
-import { mountGameMacros } from './modules/gameMacros/panel.js';
 import { bindTools, renderTools } from './modules/tools/index.js';
 import { initTaskLog } from './core/taskLog.js';
 import { initStickyHeader } from './core/stickyHeader.js';
@@ -55,9 +51,7 @@ import { mountServerStatus } from './modules/servers/serverStatusView.js';
 import { mountMskClock } from './modules/servers/mskClock.js';
 import { loadServerStatusOnStartup, startServerStatusScheduler } from './modules/servers/serverStatus.js';
 import { initNavBadges, refreshNavBadges } from './core/navBadges.js';
-import { bindGuild, applyGuildVisibility, startGuildDailySync } from './modules/guild/page.js';
 import { applySections, resolveSection } from './core/sections.js';
-import { bindFinance, renderFinance } from './modules/finance/page.js';
 
 // === ИМПОРТ ФУНКЦИЙ ДЛЯ FAB ===
 import { initUiActions, updateFabVisibility } from './core/uiActions.js';
@@ -444,9 +438,6 @@ export async function boot() {
     try {
       bindCharacters();
       initRunningWindowsTracking();
-      void initTeamNickClick().catch(error => {
-        console.warn('[BOOT] Team nick click watcher failed:', error);
-      });
       console.log('[BOOT] Characters bound.');
     } catch (e) {
       console.error('[BOOT ERROR] Failed to bind Characters:', e);
@@ -461,22 +452,12 @@ export async function boot() {
     }
 
     try {
-      bindMarathons();
-
-      // === ИНИЦИАЛИЗАЦИЯ СЛУШАТЕЛЯ ПОИСКА МАРАФОНОВ ===
-      // Это должно быть после bindMarathons, чтобы DOM был готов
+      // Тяжёлые разделы (марафоны, руны, банк, макросы) подгружаются при первом
+      // открытии вкладки. Здесь остаётся только лёгкий слушатель событий поиска.
       await initDiscoveryListener();
       console.log('[BOOT] Marathon discovery listener initialized.');
     } catch (e) {
-      console.error('[BOOT ERROR] Failed to bind/render Marathons:', e);
-      const marList = document.getElementById('marathon-list');
-      if (marList) marList.innerHTML = '<div class="empty-state" style="color:red;">Ошибка загрузки марафонов.</div>';
-    }
-
-    try {
-      bindRunes();
-    } catch (e) {
-      console.error('[BOOT ERROR] Failed to bind Runes:', e);
+      console.error('[BOOT ERROR] Failed to init marathon discovery listener:', e);
     }
 
     try {
@@ -492,20 +473,17 @@ export async function boot() {
       console.error('[BOOT ERROR] Failed to bind Settings:', e);
     }
 
-    try {
-      bindFinance();
-    } catch (e) {
-      console.error('[BOOT ERROR] Failed to bind Finance:', e);
-    }
-
-    // Клан Eternals: скрытая страница, по умолчанию выключена
-    try {
-      bindGuild();
-      applyGuildVisibility();
-      // Во время восстановления не запускаем фоновые обновления на неполном состоянии.
-      if (!startupReadOnly) startGuildDailySync();
-    } catch (e) {
-      console.error('[BOOT ERROR] Failed to bind Guild:', e);
+    // Клан Eternals: скрытая панель, по умолчанию выключена и не загружается впустую.
+    if (state.settings?.guild?.enabled === true) {
+      try {
+        const guild = await import('./modules/guild/page.js');
+        guild.bindGuild();
+        guild.applyGuildVisibility();
+        // Во время восстановления не запускаем фоновые обновления на неполном состоянии.
+        if (!startupReadOnly) guild.startGuildDailySync();
+      } catch (e) {
+        console.error('[BOOT ERROR] Failed to bind Guild:', e);
+      }
     }
 
     // 4. Привязка навигации по вкладкам и счётчиков разделов
@@ -678,14 +656,27 @@ function renderActiveTab(sectionName) {
         if (isTauri()) refreshRunningWindows().catch(() => {});
         break;
       case 'marathons':
-        resetMarathonView(); // клик по вкладке всегда возвращает к списку марафонов
-        renderMarathons();
+        void import('./modules/marathons/page.js')
+          .then(m => {
+            m.bindMarathons();
+            m.resetMarathonView(); // клик по вкладке всегда возвращает к списку марафонов
+            m.renderMarathons();
+          })
+          .catch(error => console.error('[BOOT] Marathons load failed:', error));
         break;
       case 'runes':
-        renderRunes();
+        void import('./modules/runes/index.js')
+          .then(m => {
+            const root = document.getElementById('runes-root');
+            if (root?.dataset.runesBound) m.renderRunes();
+            else m.bindRunes();
+          })
+          .catch(error => console.error('[BOOT] Runes load failed:', error));
         break;
       case 'game-macros':
-        mountGameMacros(document.getElementById('game-macros-root'));
+        void import('./modules/gameMacros/panel.js')
+          .then(m => m.mountGameMacros(document.getElementById('game-macros-root')))
+          .catch(error => console.error('[BOOT] Game macros load failed:', error));
         break;
       case 'tools':
         renderTools();
@@ -707,7 +698,12 @@ function renderActiveTab(sectionName) {
           });
         break;
       case 'finance':
-        renderFinance();
+        void import('./modules/finance/page.js')
+          .then(m => {
+            m.bindFinance();
+            m.renderFinance();
+          })
+          .catch(error => console.error('[BOOT] Finance load failed:', error));
         break;
       case 'settings':
         renderSettings();

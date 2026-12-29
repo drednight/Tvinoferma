@@ -5,6 +5,7 @@
 import { escapeHtml } from '../../core/utils.js';
 import { formatAge } from '../../core/freshness.js';
 import { getServerStatus, onServerStatus } from './serverStatus.js';
+import { addUiTask } from '../../core/uiScheduler.js';
 
 /** Подпись справа от заголовка: «обновлено 5 мин назад» / «⏳ обновляю…» / «не удалось обновить, данные от …». */
 export function serverStatusMeta(snapshot, now = Date.now()) {
@@ -64,9 +65,9 @@ export function mountServerStatus(el, { tickMs = 60000 } = {}) {
   };
   draw();
   const off = onServerStatus(draw);
-  const id = setInterval(draw, tickMs);
+  const stop = addUiTask(draw, tickMs);
   return () => {
     off();
-    clearInterval(id);
+    stop();
   };
 }

@@ -339,17 +339,11 @@ mod win {
     /// `INVALID_HANDLE_VALUE` — снимок не создался.
     const INVALID_HANDLE_VALUE: isize = -1;
 
-    /// Все процессы системы: (имя образа, PID).
-    ///
-    /// Быстрый способ: снимок делается прямо в нашем процессе за доли миллисекунды.
-    /// Раньше здесь запускался `tasklist` — внешний процесс, 0.2–0.5 с на каждый опрос, а
-    /// в цикле ожидания клиента игры он опрашивался каждые полсекунды.
-    pub fn all_processes() -> Vec<(String, u32)> {
-        let mut list: Vec<(String, u32)> = Vec::new();
+    fn scan_processes(mut visit: impl FnMut(&ProcessEntry32W)) {
         unsafe {
             let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
             if snapshot as isize == INVALID_HANDLE_VALUE {
-                return list;
+                return;
             }
             let size = std::mem::size_of::<ProcessEntry32W>() as u32;
             let mut entry = ProcessEntry32W {
@@ -358,11 +352,7 @@ mod win {
             };
             if Process32FirstW(snapshot, &mut entry) != 0 {
                 loop {
-                    let name = String::from_utf16_lossy(&entry.sz_exe_file);
-                    list.push((
-                        name.trim_end_matches('\0').to_string(),
-                        entry.th32_process_id,
-                    ));
+                    visit(&entry);
                     entry.dw_size = size;
                     if Process32NextW(snapshot, &mut entry) == 0 {
                         break;
@@ -371,7 +361,82 @@ mod win {
             }
             CloseHandle(snapshot);
         }
+    }
+
+    fn entry_name(entry: &ProcessEntry32W) -> String {
+        let len = entry
+            .sz_exe_file
+            .iter()
+            .position(|&c| c == 0)
+            .unwrap_or(entry.sz_exe_file.len());
+        String::from_utf16_lossy(&entry.sz_exe_file[..len])
+    }
+
+    fn entry_ascii_prefix(entry: &ProcessEntry32W, prefix: &str) -> bool {
+        let bytes = prefix.as_bytes();
+        if entry.sz_exe_file.len() < bytes.len() {
+            return false;
+        }
+        bytes.iter().enumerate().all(|(i, &b)| {
+            let c = entry.sz_exe_file[i];
+            c <= 127 && (c as u8).eq_ignore_ascii_case(&b)
+        })
+    }
+
+    fn entry_ascii_eq(entry: &ProcessEntry32W, name: &str) -> bool {
+        if !entry_ascii_prefix(entry, name) {
+            return false;
+        }
+        entry.sz_exe_file.get(name.len()).copied().unwrap_or(0) == 0
+    }
+
+    /// Все процессы системы: (имя образа, PID).
+    ///
+    /// Быстрый способ: снимок делается прямо в нашем процессе за доли миллисекунды.
+    /// Раньше здесь запускался `tasklist` — внешний процесс, 0.2–0.5 с на каждый опрос, а
+    /// в цикле ожидания клиента игры он опрашивался каждые полсекунды.
+    pub fn all_processes() -> Vec<(String, u32)> {
+        let mut list: Vec<(String, u32)> = Vec::new();
+        scan_processes(|entry| {
+            list.push((entry_name(entry), entry.th32_process_id));
+        });
         list
+    }
+
+    /// Только клиенты игры: имя процесса проверяется прямо в UTF-16 без
+    /// создания строк для сотен чужих процессов.
+    pub fn client_processes() -> Vec<(String, u32)> {
+        let mut list: Vec<(String, u32)> = Vec::new();
+        scan_processes(|entry| {
+            if entry_ascii_prefix(entry, super::CLIENT_PREFIX) {
+                list.push((entry_name(entry), entry.th32_process_id));
+            }
+        });
+        list
+    }
+
+    /// Одним снимком процессов: PID клиентов игры и PID GameCenter.
+    pub fn client_and_gamecenter_pids() -> (Vec<u32>, Vec<u32>) {
+        let (mut clients, mut gamecenters) = (Vec::new(), Vec::new());
+        scan_processes(|entry| {
+            if entry_ascii_prefix(entry, super::CLIENT_PREFIX) {
+                clients.push(entry.th32_process_id);
+            } else if entry_ascii_eq(entry, super::GAMECENTER_EXE) {
+                gamecenters.push(entry.th32_process_id);
+            }
+        });
+        (clients, gamecenters)
+    }
+
+    /// PID всех запущенных GameCenter без строк для чужих процессов.
+    pub fn gamecenter_pids() -> Vec<u32> {
+        let mut pids = Vec::new();
+        scan_processes(|entry| {
+            if entry_ascii_eq(entry, super::GAMECENTER_EXE) {
+                pids.push(entry.th32_process_id);
+            }
+        });
+        pids
     }
 
     /// Полный путь образа процесса. `None` — не удалось (например, процесс от администратора,
@@ -1300,6 +1365,15 @@ mod win {
     pub fn all_processes() -> Vec<(String, u32)> {
         Vec::new()
     }
+    pub fn client_processes() -> Vec<(String, u32)> {
+        Vec::new()
+    }
+    pub fn client_and_gamecenter_pids() -> (Vec<u32>, Vec<u32>) {
+        (Vec::new(), Vec::new())
+    }
+    pub fn gamecenter_pids() -> Vec<u32> {
+        Vec::new()
+    }
     pub fn process_image_path(_pid: u32) -> Option<String> {
         None
     }
@@ -1589,14 +1663,11 @@ fn is_client_image(name: &str) -> bool {
 
 /// Все запущенные клиенты игры: (имя образа, PID).
 ///
-/// Снимок процессов делается прямо здесь (см. `win::all_processes`). Раньше запускался
+/// Снимок процессов делается прямо здесь (см. `win::client_processes`). Раньше запускался
 /// `tasklist` — внешний процесс на 0.2–0.5 с, а в цикле ожидания нового клиента игры он
 /// опрашивался каждые полсекунды: на запуск десяти окон это сотни запусков и десятки секунд.
 fn client_processes() -> Result<Vec<(String, u32)>, String> {
-    Ok(win::all_processes()
-        .into_iter()
-        .filter(|(name, _)| is_client_image(name))
-        .collect())
+    Ok(win::client_processes())
 }
 
 /// PID всех запущенных клиентов игры.
@@ -1695,7 +1766,8 @@ fn await_new_client(
                 cancelled: true,
             });
         }
-        if let Some(pid) = new_client_pid(before, &client_pids().unwrap_or_default()) {
+        let (client_pids, gamecenter_pids) = win::client_and_gamecenter_pids();
+        if let Some(pid) = new_client_pid(before, &client_pids) {
             return Ok(ClientWait {
                 pid,
                 dialog_clicked: !pressed.is_empty(),
@@ -1708,7 +1780,13 @@ fn await_new_client(
                 cancelled: false,
             });
         }
-        let windows = win::all_windows();
+        // Окна читаем только у процессов GameCenter (диалог и выбор аккаунта
+        // принадлежат им), а не у всех окон Windows на каждом шаге ожидания.
+        let windows = if gamecenter_pids.is_empty() {
+            Vec::new()
+        } else {
+            win::windows_of(&gamecenter_pids)
+        };
         if expect_dialog && Instant::now() < dialog_deadline {
             let dialogs: Vec<_> = windows
                 .iter()
@@ -1718,7 +1796,8 @@ fn await_new_client(
                 .collect();
             if let Some(candidate) = fresh_launch_dialog(&dialogs, &pressed) {
                 // Recheck both the client and ownership immediately before posting input.
-                if let Some(pid) = new_client_pid(before, &client_pids().unwrap_or_default()) {
+                let (client_pids, _) = win::client_and_gamecenter_pids();
+                if let Some(pid) = new_client_pid(before, &client_pids) {
                     return Ok(ClientWait {
                         pid,
                         dialog_clicked: !pressed.is_empty(),
@@ -2598,11 +2677,7 @@ struct GcClosed {
 
 /// PID всех запущенных GameCenter.
 fn gamecenter_pids() -> Vec<u32> {
-    win::all_processes()
-        .into_iter()
-        .filter(|(name, _)| name.eq_ignore_ascii_case(GAMECENTER_EXE))
-        .map(|(_, pid)| pid)
-        .collect()
+    win::gamecenter_pids()
 }
 
 /// Путь образа GameCenter. `None` — узнать не удалось (обычно процесс от администратора).

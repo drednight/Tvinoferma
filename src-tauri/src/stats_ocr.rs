@@ -189,9 +189,27 @@ mod imp {
             })
     }
 
+    thread_local! {
+        /// Создание OCR-движка заметно дорогое; переиспользуем его на потоке.
+        static OCR_ENGINE: std::cell::RefCell<Option<(OcrEngine, String)>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    fn cached_engine() -> Result<(OcrEngine, String), String> {
+        OCR_ENGINE.with(|cell| {
+            let mut slot = cell.borrow_mut();
+            if let Some((engine, language)) = slot.as_ref() {
+                return Ok((engine.clone(), language.clone()));
+            }
+            let (engine, language) = make_engine()?;
+            *slot = Some((engine.clone(), language.clone()));
+            Ok((engine, language))
+        })
+    }
+
     /// Читает картинку (PNG/JPEG в байтах) и возвращает строки с координатами.
     pub fn recognize(image: &[u8]) -> Result<StatsOcrResult, String> {
-        let (engine, language) = make_engine()?;
+        let (engine, language) = cached_engine()?;
 
         let decoded = image::load_from_memory(image)
             .map_err(|e| format!("Не удалось прочитать картинку: {}", e))?;

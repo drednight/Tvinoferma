@@ -17,7 +17,10 @@ static FIREWALL_STATE: std::sync::Mutex<Option<(std::time::Instant, Firewall)>> 
 #[cfg(windows)]
 fn firewall_state() -> Firewall {
     match FIREWALL_STATE.lock() {
-        Ok(g) => g.as_ref().map(|(_, st)| st.clone()).unwrap_or(Firewall::Unknown),
+        Ok(g) => g
+            .as_ref()
+            .map(|(_, st)| st.clone())
+            .unwrap_or(Firewall::Unknown),
         Err(_) => Firewall::Unknown,
     }
 }
@@ -70,9 +73,7 @@ impl Firewall {
     /// Что сказать человеку и что сделать.
     pub fn hint(&self) -> String {
         match self {
-            Firewall::Unknown => {
-                "правило создаётся автоматически при первом захвате".to_string()
-            }
+            Firewall::Unknown => "правило создаётся автоматически при первом захвате".to_string(),
             Firewall::Ready => "правило есть — входящие кадры доходят".to_string(),
             Firewall::NotAdmin => {
                 "нет прав администратора: запустите PWtool от имени администратора".to_string()
@@ -283,7 +284,9 @@ mod imp {
         }
         let exe = match std::env::current_exe() {
             Ok(p) => p.to_string_lossy().into_owned(),
-            Err(e) => return Firewall::Failed(format!("не удалось узнать путь к программе: {}", e)),
+            Err(e) => {
+                return Firewall::Failed(format!("не удалось узнать путь к программе: {}", e))
+            }
         };
         let name = super::FIREWALL_RULE_NAME;
         // Один вызов PowerShell: и проверяем правило, и создаём, если его нет
@@ -446,7 +449,7 @@ mod imp {
                     &one as *const c_int as *const c_char,
                     4,
                 );
-                let to: u32 = 500; // мс: recv просыпается, чтобы проверить Ctrl+C
+                let to: u32 = 100; // мс: короткий таймаут сбрасывает пачку и проверяет Ctrl+C
                 setsockopt(
                     s,
                     SOL_SOCKET,

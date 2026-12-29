@@ -848,7 +848,7 @@ async function readWardenState(leaderCharacter, leaderPid = null) {
     const status = await wardenCaptureStatus().catch(() => null);
     if (!status?.running) return null;
     const { syncWardenNow } = await import('../warden/liveSync.js');
-    const summary = await syncWardenNow().catch(() => null);
+    const summary = await syncWardenNow(null, { maxAgeMs: 1500 }).catch(() => null);
     return {
       team: wardenTeamFromSummary(summary, leaderCharacter, leaderPid),
       summary,
@@ -857,6 +857,20 @@ async function readWardenState(leaderCharacter, leaderPid = null) {
   } catch {
     return null;
   }
+}
+
+/**
+ * Свежий состав группы лидера. Обычно читается только хвост потока лидера
+ * (лёгкая команда Warden); полный разбор — только как запасной вариант.
+ */
+async function readLiveTeamSummary(leaderPid = null) {
+  if (leaderPid != null) {
+    const { fetchWardenTeamSummary } = await import('../warden/liveSync.js');
+    const live = await fetchWardenTeamSummary(leaderPid).catch(() => null);
+    if (live) return live;
+  }
+  const { syncWardenNow } = await import('../warden/liveSync.js');
+  return syncWardenNow(null, { maxAgeMs: 1500 }).catch(() => null);
 }
 
 /**
@@ -869,12 +883,11 @@ async function waitWardenConfirmation(
   timeoutMs
 ) {
   const deadline = performance.now() + Math.max(600, timeoutMs);
-  const { syncWardenNow } = await import('../warden/liveSync.js');
   let latestTeam = leaderCharacter?.gameTeam || null;
   let latestNick = '';
   while (performance.now() <= deadline) {
     await checkpoint();
-    const summary = await syncWardenNow().catch(() => null);
+    const summary = await readLiveTeamSummary(leaderPid);
     const team = wardenTeamFromSummary(summary, leaderCharacter, leaderPid);
     if (team) latestTeam = team;
     latestNick = wardenRealNick(summary, pid, character) || latestNick;
@@ -887,7 +900,7 @@ async function waitWardenConfirmation(
           return { confirmed: true, team, realNick: latestNick || nick, summary };
       }
     }
-    await wait(200);
+    await wait(250);
   }
   return { confirmed: false, team: latestTeam, realNick: latestNick || nick };
 }
@@ -1552,8 +1565,7 @@ export async function runPartyAssembly(partyId, setup = {}) {
       const beforeIds = liveTeam ? new Set((liveTeam.members || []).map(row => Number(row.id))) : null;
       // Участнику без окна пати не отправляется автоматическое подтверждение: не ждём таймаут,
       // а один раз проверяем, не появился ли он в составе по свежей сводке Warden.
-      const { syncWardenNow } = await import('../warden/liveSync.js');
-      const summary = await syncWardenNow().catch(() => null);
+      const summary = await readLiveTeamSummary(leader.pid);
       const team = wardenTeamFromSummary(summary, leaderChar, leader.pid);
       if (team) liveTeam = team;
       const realNick =

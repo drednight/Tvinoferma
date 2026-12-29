@@ -17,7 +17,10 @@ import { skyFromRealmLevel } from '../characters/skyProgress.js';
 import { wardenEnabled, wardenSyncOptions } from './state.js';
 import * as warden from './client.js';
 
-const POLL_MS = 2000;
+// Сводка читается не слишком часто: полный разбор растёт вместе с записью.
+// Интервал сам увеличивается, если очередной разбор занял заметное время.
+const POLL_MS = 10_000;
+const POLL_MAX_MS = 60_000;
 const STAT_LIMIT = 1_000_000_000;
 const STAT_KEYS = [
   'endurance',
@@ -82,7 +85,22 @@ let pollTimer = null;
 let polling = false;
 let wasRunning = false;
 let lastRecordingName = null;
+let lastSummaryAt = 0;
+let lastWorkMs = 0;
+let lastDiagnostics = {
+  at: 0,
+  workMs: 0,
+  pollMs: POLL_MS,
+  scanMs: null,
+  rows: 0,
+  recording: null
+};
 let applyQueue = Promise.resolve();
+
+/** Диагностика фонового опроса Warden (для консоли и отладки нагрузки). */
+export function wardenLiveDiagnostics() {
+  return { ...lastDiagnostics };
+}
 
 function mergeOwners() {
   sessionOwners = { ...sessionOwners, ...launchedOwners() };
@@ -188,10 +206,20 @@ export function wardenGameNicknames(summary = cachedSummary) {
 
 async function rerenderCharacters() {
   try {
-    const { renderCharacters } = await import('../characters/list.js');
-    renderCharacters();
-    const { renderParties } = await import('../parties/index.js');
-    renderParties();
+    if (typeof document === 'undefined') return;
+    // Перерисовываем только видимую вкладку: скрытые разделы отрисуются при переходе
+    // в них, поэтому не тратим CPU на невидимый DOM.
+    const section = document.querySelector('.page.active')?.dataset?.section;
+    if (section === 'characters') {
+      const [{ renderCharacters }, { withPreservedScroll }] = await Promise.all([
+        import('../characters/list.js'),
+        import('../../core/scrollPreservation.js')
+      ]);
+      withPreservedScroll(renderCharacters, { scope: document.body, key: 'characters', focus: false });
+    } else if (section === 'parties') {
+      const { renderParties } = await import('../parties/index.js');
+      renderParties();
+    }
   } catch {
     /* вне интерфейса (тесты/фон) перерисовка не обязательна */
   }
@@ -503,9 +531,36 @@ export function clearWardenSummary() {
     characters: []
   };
   lastRecordingName = null;
+  lastSummaryAt = 0;
   clearWardenNickChoices();
   publishSummary(empty);
   return empty;
+}
+
+/**
+ * Лёгкая сводка с составом группы лидера: читается только хвост его потока.
+ * Остальные строки (ники/игровые ID) берутся из последней полной сводки.
+ */
+export async function fetchWardenTeamSummary(pid) {
+  const num = Number(pid);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  const live = await warden.wardenLiveTeam(num).catch(() => null);
+  if (!live?.ok || live.known !== true) return null;
+  const cached = cachedSummary;
+  const rows = Array.isArray(cached?.characters) ? cached.characters.map(row => ({ ...row })) : [];
+  if (live.team && Array.isArray(live.team.members)) {
+    const at = rows.findIndex(row => row?.pid != null && String(row.pid) === String(num));
+    const previous = at >= 0 ? rows[at] : { character_id: null, character: '', pid: num };
+    const next = { ...previous, pid: num, team: live.team };
+    if (at >= 0) rows[at] = next;
+    else rows.push(next);
+  }
+  return {
+    ...(cached || {}),
+    ok: true,
+    recording: live.recording ?? cached?.recording ?? null,
+    characters: rows
+  };
 }
 
 export function onWardenSummary(fn) {
@@ -515,6 +570,7 @@ export function onWardenSummary(fn) {
 
 function publishSummary(summary) {
   cachedSummary = summary;
+  lastSummaryAt = Date.now();
   for (const fn of summaryListeners) {
     try {
       fn(summary);
@@ -525,30 +581,67 @@ function publishSummary(summary) {
 }
 
 function stopPollTimer() {
-  if (pollTimer) clearInterval(pollTimer);
+  if (pollTimer) clearTimeout(pollTimer);
   pollTimer = null;
 }
 
-async function liveTick() {
+function schedulePoll(delay) {
+  stopPollTimer();
+  pollTimer = setTimeout(() => {
+    pollTimer = null;
+    void pollOnce();
+  }, delay);
+}
+
+function adaptiveDelay() {
+  // Если разбор занял 200 мс — опрашиваем раз в 10 с; 3 с — раз в 30 с; максимум 60 с.
+  return Math.min(POLL_MAX_MS, Math.max(POLL_MS, Math.round(lastWorkMs * 10)));
+}
+
+async function pollOnce() {
   if (polling) return;
   if (!wardenEnabled()) {
     stopPollTimer();
     return;
   }
+  const started = performance.now();
+  let keep = true;
+  try {
+    keep = await liveTick();
+  } catch (error) {
+    console.warn('[WARDEN] live sync tick failed:', error);
+  }
+  lastWorkMs = performance.now() - started;
+  const delay = adaptiveDelay();
+  lastDiagnostics = { ...lastDiagnostics, at: Date.now(), workMs: lastWorkMs, pollMs: delay };
+  if (lastWorkMs > 1500) console.debug('[WARDEN] live diagnostics', wardenLiveDiagnostics());
+  if (keep && wardenEnabled() && !pollTimer) schedulePoll(delay);
+}
+
+async function liveTick() {
+  if (polling) return false;
+  if (!wardenEnabled()) {
+    stopPollTimer();
+    return false;
+  }
   polling = true;
   try {
     const cap = await warden.wardenCaptureStatus().catch(() => null);
-    if (!cap) return;
+    if (!cap) return true;
     if (cap.running) {
       wasRunning = true;
       if (cap.recording) lastRecordingName = cap.recording;
       mergeOwners();
       const summary = await warden.wardenSummary(lastRecordingName).catch(() => null);
       if (summary) {
+        lastDiagnostics.scanMs =
+          summary.scanMs != null && Number.isFinite(Number(summary.scanMs)) ? Number(summary.scanMs) : null;
+        lastDiagnostics.rows = Array.isArray(summary.characters) ? summary.characters.length : 0;
+        lastDiagnostics.recording = summary.recording ?? cap.recording ?? null;
         await applyWardenSummary(summary);
         publishSummary(summary);
       }
-      return;
+      return true;
     }
     if (wasRunning) {
       wasRunning = false;
@@ -562,6 +655,7 @@ async function liveTick() {
       }
     }
     stopPollTimer();
+    return false;
   } finally {
     polling = false;
   }
@@ -569,14 +663,22 @@ async function liveTick() {
 
 /** Запустить фоновое слежение (пока идёт запись) и один раз применить итог после остановки. */
 export function ensureWardenLiveSync() {
-  if (!pollTimer) pollTimer = setInterval(() => void liveTick(), POLL_MS);
-  void liveTick();
+  if (!wardenEnabled()) return;
+  if (pollTimer || polling) return;
+  void pollOnce();
 }
 
-/** Явно прочитать и применить сводку (например, сразу после остановки записи). */
-export async function syncWardenNow(name = null) {
+/**
+ * Явно прочитать и применить сводку (например, сразу после остановки записи).
+ * maxAgeMs позволяет переиспользовать недавно полученную сводку без нового полного разбора.
+ */
+export async function syncWardenNow(name = null, { maxAgeMs = 0 } = {}) {
   mergeOwners();
   const target = name || lastRecordingName || null;
+  if (maxAgeMs > 0 && cachedSummary && lastSummaryAt && Date.now() - lastSummaryAt <= maxAgeMs) {
+    const cachedName = cachedSummary.recording ?? null;
+    if (!target || !cachedName || String(cachedName) === String(target)) return cachedSummary;
+  }
   const summary = await warden.wardenSummary(target).catch(() => null);
   if (!summary) return null;
   await applyWardenSummary(summary);
