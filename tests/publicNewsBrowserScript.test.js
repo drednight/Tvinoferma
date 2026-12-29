@@ -55,6 +55,17 @@ it('waits when the pathname matches but the previous article or index query is s
     history.replaceState(null, '', original);
   }
 });
+it('does not treat the always-present SmartCaptcha script on normal PW pages as a challenge', () => {
+  window.__TF_PUBLIC_PROMO_NEWS = { article: true, url: window.location.href.split('#')[0] };
+  const result = runPageScript(
+    'promo_news_public.js',
+    '<head><script src="https://smartcaptcha.yandexcloud.net/captcha.js?render=onload"></script></head><body><article><h1>Новость</h1><p><a href="https://pw.mail.ru/pin/PWNEREID">PWNEREID</a></p></article></body>',
+    'TF_PUBLIC_NEWS_V1_'
+  );
+  expect(result.error).toBeNull();
+  expect(result.data.html).toContain('PWNEREID');
+});
+
 it('accepts a large real news article (>128 KiB after cleanup) and rejects only above 512 KiB', () => {
   window.__TF_PUBLIC_PROMO_NEWS = { article: true, url: window.location.href.split('#')[0] };
   const big = runPageScript(

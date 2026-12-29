@@ -1,11 +1,7 @@
 {
   "version": 1,
   "selectors": {
-    "common.challengeScript": [
-      "script[src*=\"bp_chl\"]",
-      "script[src*=\"captcha\"]",
-      "iframe[src*=\"captcha\"]"
-    ],
+    "common.challengeScript": ["script[src*=\"bp_chl\"]", ".SmartCaptcha-Overlay_visible"],
 
     "balance.container": [".points_info"],
     "balance.value": ["strong"],
