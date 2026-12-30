@@ -83,19 +83,38 @@ const repeatSettingsHtml = c => {
       <p class="muted">Клавиатура и мышь включаются независимо. Изменения применятся после сохранения; если повтор уже запущен, новые настройки перезапустят его.</p>
       <div class="gm-repeat-summary" data-gm-repeat-summary role="status" aria-live="polite"></div>
     </div>
+    <fieldset class="gm-repeat-global" data-repeat-global-input>
+      <legend>🌐 Глобальный ввод в активное окно</legend>
+      <p class="gm-repeat-lead">Чтобы повтор работал в активное окно, отметьте <b>оба пункта</b> — клавиатуру и мышь. Без глобального ввода клавиатурный повтор не запускается, а мышь передаёт только оконные сообщения. Подтверждение запрашивается при каждом сохранении.</p>
+      <div class="gm-repeat-global-grid">
+        <div class="gm-repeat-global-option">
+          <label class="gm-field gm-repeat-toggle-row">
+            <span class="gm-repeat-check"><input type="checkbox" data-gm-keyboard-global-input ${c.mirrorKeyboardGlobalInput ? 'checked' : ''}></span>
+            <span><b>Клавиатура — глобальный ввод + WM_KEYDOWN</b><small>Экспериментальный метод. Активное окно получает системное нажатие, остальным дополнительно отправляется WM_KEYDOWN.</small></span>
+          </label>
+          <label class="gm-field gm-repeat-consent" data-gm-hybrid-consent-row ${c.mirrorKeyboardGlobalInput ? '' : 'hidden'}>
+            <span class="gm-repeat-check"><input type="checkbox" data-gm-hybrid-consent></span>
+            <span><b>Подтверждаю глобальный ввод клавиатуры</b><small>Нужно отметить при каждом сохранении включённого клавиатурного метода.</small></span>
+          </label>
+        </div>
+        <div class="gm-repeat-global-option">
+          <label class="gm-field gm-repeat-toggle-row">
+            <span class="gm-repeat-check"><input type="checkbox" data-gm-mouse-global-input ${c.mirrorMouseGlobalInput ? 'checked' : ''}></span>
+            <span><b>Мышь — глобальный ввод + оконные сообщения</b><small>Экспериментально: SendInput нажимает кнопку в активном окне у курсора, получателям дополнительно уходят оконные сообщения.</small></span>
+          </label>
+          <label class="gm-field gm-repeat-consent" data-gm-mouse-global-consent-row ${c.mirrorMouseGlobalInput ? '' : 'hidden'}>
+            <span class="gm-repeat-check"><input type="checkbox" data-gm-mouse-global-consent></span>
+            <span><b>Подтверждаю глобальный ввод мыши</b><small>Нужно отметить при каждом сохранении включённого мышиного метода.</small></span>
+          </label>
+        </div>
+      </div>
+      <p class="gm-hybrid-warning" data-gm-hybrid-warning>Не включайте повтор в чате, при вводе паролей/секретов или для расходных действий. Сначала проверьте одну безопасную клавишу на одном твине.</p>
+    </fieldset>
     <div class="gm-repeat-settings-grid">
       <fieldset class="gm-repeat-device" data-repeat-keyboard>
         <legend>⌨ Повтор клавиатуры</legend>
         <p class="gm-repeat-lead">Передаёт нажатия клавиш из одного окна в остальные. Чат и ввод паролей не распознаются — не используйте повтор при вводе секретов.</p>
-        <label class="gm-field gm-repeat-toggle-row">
-          <span class="gm-repeat-check"><input type="checkbox" data-gm-keyboard-global-input ${c.mirrorKeyboardGlobalInput ? 'checked' : ''}></span>
-          <span><b>Глобальный ввод + WM_KEYDOWN</b><small>Экспериментальный метод. Без него повтор клавиатуры не запускается.</small></span>
-        </label>
-        <p class="gm-hybrid-warning" data-gm-hybrid-warning>Не включайте повтор в чате, при вводе паролей/секретов или для расходных действий. Сначала проверьте одну безопасную клавишу на одном твине.</p>
-        <label class="gm-field gm-repeat-consent" data-gm-hybrid-consent-row ${c.mirrorKeyboardGlobalInput ? '' : 'hidden'}>
-          <span class="gm-repeat-check"><input type="checkbox" data-gm-hybrid-consent></span>
-          <span><b>Подтверждаю глобальный ввод в активное окно</b><small>Подтверждение запрашивается при каждом сохранении включённого метода.</small></span>
-        </label>
+        <p class="gm-repeat-hint">Включается галочкой «Клавиатура» в общем блоке глобального ввода выше.</p>
         <div class="gm-repeat-fields">
           <label class="gm-field">Откуда брать клавиши
             <select data-gm-keyboard-source>${options(
@@ -129,14 +148,7 @@ const repeatSettingsHtml = c => {
       <fieldset class="gm-repeat-device" data-repeat-mouse>
         <legend>🖱 Повтор мыши</legend>
         <p class="gm-repeat-lead">Передаёт клики в другие окна по абсолютным экранным координатам. Каждое окно-получатель должно содержать эту точку; возможен расход игровых ресурсов.</p>
-        <label class="gm-field gm-repeat-toggle-row">
-          <span class="gm-repeat-check"><input type="checkbox" data-gm-mouse-global-input ${c.mirrorMouseGlobalInput ? 'checked' : ''}></span>
-          <span><b>Глобальный ввод мыши + оконные сообщения</b><small>Экспериментально: SendInput нажимает кнопку в активном окне у курсора, получателям дополнительно уходят оконные сообщения.</small></span>
-        </label>
-        <label class="gm-field gm-repeat-consent" data-gm-mouse-global-consent-row ${c.mirrorMouseGlobalInput ? '' : 'hidden'}>
-          <span class="gm-repeat-check"><input type="checkbox" data-gm-mouse-global-consent></span>
-          <span><b>Подтверждаю глобальный ввод мыши</b><small>Подтверждение запрашивается при каждом сохранении включённого метода.</small></span>
-        </label>
+        <p class="gm-repeat-hint">Включается галочкой «Мышь» в общем блоке глобального ввода выше.</p>
         <label class="gm-field">Откуда брать движения и клики
           <select data-gm-mirror-source>
             <option value="any" ${c.mirrorSource === 'any' ? 'selected' : ''}>Любое распознанное игровое окно</option>
@@ -235,7 +247,9 @@ function updateRepeatSummary(modal) {
     value('[data-gm-gate-modifier]') ? `порог мыши: ${value('[data-gm-gate-modifier]')}` : ''
   ].filter(Boolean);
   const keyboardScope = `источник «${REPEAT_SOURCE_LABELS[keyboardSource] || keyboardSource}» · получатели «${REPEAT_TARGET_LABELS[keyboardTargets] || keyboardTargets}»`;
+  const bothGlobal = keyboardOn && mouseGlobalOn;
   const lines = [
+    `Глобальный ввод в активное окно: клавиатура ${keyboardOn ? '✓' : '—'} · мышь ${mouseGlobalOn ? '✓' : '—'}${bothGlobal ? '' : ' · для работы в активном окне отметьте оба пункта'}`,
     keyboardOn
       ? `Клавиатура: глобальный ввод включён · ${keyboardScope}`
       : `Клавиатура: выключена — включите глобальный ввод и подтвердите его · ${keyboardScope}`,
