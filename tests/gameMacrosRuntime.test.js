@@ -453,12 +453,12 @@ describe('window switch and in-game point preview', () => {
       )
     ).toBe(false);
   });
-  it('registers the group-panel hotkey that switches to the character under the cursor', async () => {
+  it('ignores the disabled group-panel hotkey even if it is saved in old settings', async () => {
     state.settings.gameMacros.enabled = true;
     state.settings.gameMacros.partyPanelHotkey = 'CTRL+ALT+F9';
     await runtime.configure();
     const bindings = invoke.mock.calls.filter(([command]) => command === 'game_macro_bindings').at(-1)[1].bindings;
-    expect(bindings).toContainEqual({ id: 'party-panel-hotkey', chord: 'CTRL+ALT+F9' });
+    expect(bindings.some(binding => binding.id === 'party-panel-hotkey')).toBe(false);
   });
   it('shows command points only on the selected character and can show all compatible points', async () => {
     state.characters.push({ id: 'b', nick: 'Beta', partyIds: ['p'] });

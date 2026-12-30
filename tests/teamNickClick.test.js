@@ -1,6 +1,7 @@
 // Клик по нику в игровом окне группы: выбор строки под курсором и сопоставление с окнами.
 // Позиции строк не запоминаются, поэтому перестановка участников должна находить новый ник.
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
 import {
   buildNickCandidates,
   normalizeNickText,
@@ -114,5 +115,12 @@ describe('настройка переключения', () => {
       normalizeState({ settings: { launcher: { switchOnTeamNickClick: true } } }).settings.launcher
         .switchOnTeamNickClick
     ).toBe(true);
+  });
+
+  it('спрятана из настроек повтора и не регистрируется в горячих клавишах', () => {
+    expect(readFileSync('js/modules/launcher/teamNickClick.js', 'utf8')).toMatch(/const FEATURE_ENABLED = false/);
+    expect(readFileSync('js/modules/gameMacros/panel.js', 'utf8')).not.toMatch(/data-repeat-team-panel/);
+    expect(readFileSync('js/modules/gameMacros/runtime.js', 'utf8')).not.toMatch(/party-panel-hotkey/);
+    expect(readFileSync('docs/FEATURES-STATUS.md', 'utf8')).toContain('Настройки повтора ввода');
   });
 });

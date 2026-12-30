@@ -305,11 +305,9 @@ async function applyConfig() {
         .filter(([partyId, chord]) => chord && (state.parties || []).some(party => party.id === partyId))
         .map(([partyId, chord]) => ({ id: `party-assembly:${partyId}`, chord }))
     : [];
-  const panelBinding = c.partyPanelHotkey ? [{ id: 'party-panel-hotkey', chord: c.partyPanelHotkey }] : [];
   const bindings = c.enabled
     ? [
         { id: 'stop', chord: 'CTRL+ALT+PAUSE' },
-        ...panelBinding,
         ...partyBindings,
         ...c.commands.filter(row => row.hotkey && commandReady(c, row)).map(row => ({ id: row.id, chord: row.hotkey }))
       ]
@@ -2672,11 +2670,7 @@ export async function initGameMacros() {
   await listen('game-macro-hotkey', event => {
     const id = String(event.payload);
     if (id === 'stop') stop();
-    else if (id === 'party-panel-hotkey') {
-      void import('../launcher/teamNickClick.js')
-        .then(module => module.switchPartyNickUnderCursor())
-        .catch(error => log(macroErrorText(error), 'Переключение окна', true));
-    } else if (id.startsWith('party-assembly:') && PARTY_ASSEMBLY_ENABLED) {
+    else if (id.startsWith('party-assembly:') && PARTY_ASSEMBLY_ENABLED) {
       const partyId = id.slice('party-assembly:'.length);
       if (!partyId) {
         log('Горячая клавиша сборки пати: сначала выберите пати в настройках макросов.');

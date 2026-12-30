@@ -16,9 +16,8 @@ import { state } from '../../core/state.js';
 import { persist } from '../../core/storage.js';
 import { escapeHtml as esc } from '../../core/utils.js';
 import { toast, showModal } from '../../core/ui.js';
-import { normalizeGameMacros, partyMembers, validPoint, commandVisible, chord } from './model.js';
+import { normalizeGameMacros, partyMembers, validPoint, commandVisible } from './model.js';
 import { commandLabels, openCommandEditor } from './editor.js';
-import { keyboardButton } from './keyboardPicker.js';
 import {
   config,
   getExecutionHistory,
@@ -72,71 +71,185 @@ const targetLabel = row =>
     : { all: 'Вся выбранная пати', others: 'Участники, кроме ПЛ', leader: 'Только ПЛ', subset: 'Отмеченные участники' }[
         row.target
       ];
-const repeatSettingsHtml = c =>
-  `<p>Режимы включаются независимо. Смена настроек не гарантирует обработку игрой. Экстренная остановка: Ctrl+Alt+Pause.</p><div class="gm-repeat-settings-grid"><fieldset class="gm-repeat-device" data-repeat-keyboard><legend>⌨ Повтор клавиатуры</legend><p>Копирует клавиши; чат не распознаётся, включая ввод секретов.</p><p class="gm-field">Способ клавиатурного повтора: <strong>Глобальный ввод + WM_KEYDOWN — эксперимент</strong>. Другие способы повтора скрыты.</p><label class="gm-field"><input type="checkbox" data-gm-keyboard-global-input ${c.mirrorKeyboardGlobalInput ? 'checked' : ''}> Включить глобальный ввод клавиатуры<small>Настройка выключена по умолчанию. При включении настоящий системный ввод приходит в активное окно; получателям дополнительно отправляется WM_KEYDOWN. Активное окно-источник может получить дубликат; при смене фокуса ввод может попасть в постороннее приложение. Для источника-ПЛ выбранной пати дополнительная инъекция подавляется. Работа в игре не подтверждена.</small></label><p class="gm-hybrid-warning" data-gm-hybrid-warning>Не включайте повтор в чате, при вводе паролей/секретов или для расходных действий. Сначала проверьте одну безопасную клавишу на одном твине.</p><label class="gm-field" data-gm-hybrid-consent-row ${c.mirrorKeyboardGlobalInput ? '' : 'hidden'}><input type="checkbox" data-gm-hybrid-consent> Подтверждаю глобальный ввод в активное окно<small>Подтверждение запрашивается при каждом сохранении включённого эксперимента.</small></label><label class="gm-field">Источник только клавиатуры<select data-gm-keyboard-source>${[
-    ['shared', 'Как общий источник'],
-    ['any', 'Любое распознанное игровое окно'],
-    ['leader', 'Только ПЛ выбранной пати']
-  ]
-    .map(([value, label]) => option(value, label, c.mirrorKeyboardSource))
-    .join('')}</select></label><label class="gm-field">Получатели клавиатуры<select data-gm-keyboard-targets>${[
-    ['all', 'Все остальные распознанные окна'],
-    ['party', 'Выбранная пати'],
-    ['others', 'Пати, кроме ПЛ'],
-    ['leader', 'Только ПЛ выбранной пати']
-  ]
-    .map(([value, label]) => option(value, label, c.mirrorKeyboardTargets))
-    .join(
-      ''
-    )}</select><small>Адресная WM_KEYDOWN не возвращается в окно-источник. При включённом глобальном вводе SendInput попадает в реально активное окно и может продублировать физическое нажатие; для источника-ПЛ выбранной пати дополнительная инъекция подавляется. Для ввода только ПЛ из окна твина выберите источник «Любое окно» и получателя «Только ПЛ». Настройки мыши не меняются.</small></label></fieldset><fieldset class="gm-repeat-device" data-repeat-mouse><legend>🖱 Повтор мыши</legend><p>Координаты абсолютные: каждое окно-получатель должно содержать эту экранную точку. Возможен расход ресурсов.</p><label class="gm-field"><input type="checkbox" data-gm-mouse-global-input ${c.mirrorMouseGlobalInput ? 'checked' : ''}> Глобальный ввод мыши + оконные сообщения — эксперимент<small>SendInput нажимает кнопку в реальном активном окне у текущего указателя, а получателям также отправляются оконные сообщения. Активное окно может сработать повторно; курсор должен оставаться в точке события. В игре не проверено.</small></label><label class="gm-field" data-gm-mouse-global-consent-row ${c.mirrorMouseGlobalInput ? '' : 'hidden'}><input type="checkbox" data-gm-mouse-global-consent> Подтверждаю глобальный ввод мыши<small>Подтверждение запрашивается при каждом сохранении включённого эксперимента.</small></label><label class="gm-field">Источник мыши (также источник клавиатуры при выборе «Как общий источник»)<select data-gm-mirror-source><option value="any" ${c.mirrorSource === 'any' ? 'selected' : ''}>Любое распознанное игровое окно</option><option value="leader" ${c.mirrorSource === 'leader' ? 'selected' : ''}>Только ПЛ выбранной пати</option></select><small>Получатели — все остальные проверенные клиенты. Изменение настроек обновляет повтор, не сбрасывая выбранные режимы.</small></label><label class="gm-field">ЛКМ только твинам — модификатор<select data-gm-twins-modifier>${[
-    ['', 'Выключено'],
-    ['CTRL', 'Ctrl'],
-    ['ALT', 'Alt'],
-    ['SHIFT', 'Shift'],
-    ['CTRL+ALT', 'Ctrl + Alt'],
-    ['CTRL+SHIFT', 'Ctrl + Shift'],
-    ['ALT+SHIFT', 'Alt + Shift'],
-    ['CTRL+ALT+SHIFT', 'Ctrl + Alt + Shift']
-  ]
-    .map(
-      ([value, label]) =>
-        `<option value="${value}" ${c.mirrorTwinsModifier === value ? 'selected' : ''}>${label}</option>`
-    )
-    .join(
-      ''
-    )}</select><small>Работает при включённом повторе мыши в активном окне ПЛ выбранной пати. Зажмите ровно выбранные модификаторы и нажмите ЛКМ: исходный клик блокируется, остальным проверенным клиентам отправляется ЛКМ без модификаторов. Без модификатора — обычный повтор. Выбранные служебные модификаторы с ПЛ не повторяются клавиатурой. При ошибке клик не передаётся ПЛ вместо твинов; повтор останавливается. Работа в PW требует проверки.</small></label><label class="gm-field">Мышь только в активном окне — модификатор<select data-gm-active-modifier>${[
-    ['', 'Выключено'],
-    ['CTRL', 'Ctrl'],
-    ['ALT', 'Alt'],
-    ['SHIFT', 'Shift'],
-    ['CTRL+ALT', 'Ctrl + Alt'],
-    ['CTRL+SHIFT', 'Ctrl + Shift'],
-    ['ALT+SHIFT', 'Alt + Shift'],
-    ['CTRL+ALT+SHIFT', 'Ctrl + Alt + Shift']
-  ]
-    .map(
-      ([value, label]) =>
-        `<option value="${value}" ${c.mirrorActiveModifier === value ? 'selected' : ''}>${label}</option>`
-    )
-    .join(
-      ''
-    )}</select><small>При включённом повторе мыши удерживайте ровно выбранные модификаторы: ЛКМ, ПКМ, средняя и боковые кнопки остаются только в активном игровом окне, без копирования остальным клиентам. Сам повтор остаётся включённым. Клавиатурный повтор не меняется. При совпадении с «ЛКМ только твинам» приоритет у активного окна. Модификаторы не удаляются из локального клика: игра получает обычный Ctrl/Shift/Alt + клик.</small></label><label class="gm-field">Повтор мыши только при зажатом модификаторе<select data-gm-gate-modifier>${[
-    ['', 'Выключено — передавать мышь всегда'],
-    ['CTRL', 'Ctrl'],
-    ['ALT', 'Alt'],
-    ['SHIFT', 'Shift'],
-    ['CTRL+ALT', 'Ctrl + Alt'],
-    ['CTRL+SHIFT', 'Ctrl + Shift'],
-    ['ALT+SHIFT', 'Alt + Shift'],
-    ['CTRL+ALT+SHIFT', 'Ctrl + Alt + Shift']
-  ]
-    .map(
-      ([value, label]) =>
-        `<option value="${value}" ${c.mirrorGateModifier === value ? 'selected' : ''}>${label}</option>`
-    )
-    .join(
-      ''
-    )}</select><small>При включённом повторе мыши кнопки передаются остальным проверенным клиентам только пока зажаты ровно выбранные модификаторы (Win не учитывается). Без модификатора клики остаются только в активном окне, исходный клик не блокируется. Передача кнопки запоминается до отпускания: клавишу можно отпустить раньше кнопки. Клавиатурный повтор не меняется, а служебные модификаторы не копируются клавиатурой. При совпадении с «Мышь только в активном окне» приоритет у активного окна; «ЛКМ только твинам» сохраняет приоритет для своего жеста.</small></label></fieldset><fieldset class="gm-repeat-device" data-repeat-team-panel><legend>🎯 Переключение на окно персонажа из панели группы</legend><p>Клик по нику или панели участника в игровом окне группы переключает на окно этого персонажа. Можно назначить клавишу или сочетание: наведите курсор на ник/панель в окне группы и нажмите её — откроется окно этого персонажа.</p><label class="gm-field"><input type="checkbox" data-gm-team-nick-click ${state.settings?.launcher?.switchOnTeamNickClick !== false ? 'checked' : ''}> Переключать по клику на ник / панель в группе<small>Ник определяется по области вокруг курсора (OCR Windows), поэтому порядок строк в группе не важен. Клик самой игры не блокируется.</small></label><label class="gm-field">Клавиша или сочетание для переключения под курсором<input class="input" data-gm-team-panel-hotkey value="${esc(c.partyPanelHotkey || '')}" placeholder="F8 или CTRL+ALT+F8"><small>Любая клавиша или поддерживаемое сочетание. Работает при включённом переключателе «Сочетания клавиш».</small></label></fieldset></div>`;
+const repeatSettingsHtml = c => {
+  const options = (items, selected) => items.map(([value, label]) => option(value, label, selected)).join('');
+  return `
+    <div class="gm-repeat-intro">
+      <div class="gm-repeat-steps" aria-label="Как настроить повтор">
+        <span><b>1</b> Включите нужный метод</span>
+        <span><b>2</b> Выберите источник и получателей</span>
+        <span><b>3</b> Запустите повтор кнопкой</span>
+      </div>
+      <p class="muted">Клавиатура и мышь включаются независимо. Изменения применятся после сохранения; если повтор уже запущен, новые настройки перезапустят его.</p>
+      <div class="gm-repeat-summary" data-gm-repeat-summary role="status" aria-live="polite"></div>
+    </div>
+    <div class="gm-repeat-settings-grid">
+      <fieldset class="gm-repeat-device" data-repeat-keyboard>
+        <legend>⌨ Повтор клавиатуры</legend>
+        <p class="gm-repeat-lead">Передаёт нажатия клавиш из одного окна в остальные. Чат и ввод паролей не распознаются — не используйте повтор при вводе секретов.</p>
+        <label class="gm-field gm-repeat-toggle-row">
+          <span class="gm-repeat-check"><input type="checkbox" data-gm-keyboard-global-input ${c.mirrorKeyboardGlobalInput ? 'checked' : ''}></span>
+          <span><b>Глобальный ввод + WM_KEYDOWN</b><small>Экспериментальный метод. Без него повтор клавиатуры не запускается.</small></span>
+        </label>
+        <p class="gm-hybrid-warning" data-gm-hybrid-warning>Не включайте повтор в чате, при вводе паролей/секретов или для расходных действий. Сначала проверьте одну безопасную клавишу на одном твине.</p>
+        <label class="gm-field gm-repeat-consent" data-gm-hybrid-consent-row ${c.mirrorKeyboardGlobalInput ? '' : 'hidden'}>
+          <span class="gm-repeat-check"><input type="checkbox" data-gm-hybrid-consent></span>
+          <span><b>Подтверждаю глобальный ввод в активное окно</b><small>Подтверждение запрашивается при каждом сохранении включённого метода.</small></span>
+        </label>
+        <div class="gm-repeat-fields">
+          <label class="gm-field">Откуда брать клавиши
+            <select data-gm-keyboard-source>${options(
+              [
+                ['shared', 'Как общий источник'],
+                ['any', 'Любое распознанное игровое окно'],
+                ['leader', 'Только ПЛ выбранной пати']
+              ],
+              c.mirrorKeyboardSource
+            )}</select>
+            <small>«Как общий источник» использует выбор из раздела мыши.</small>
+          </label>
+          <label class="gm-field">Кому передавать
+            <select data-gm-keyboard-targets>${options(
+              [
+                ['all', 'Все остальные распознанные окна'],
+                ['party', 'Выбранная пати'],
+                ['others', 'Пати, кроме ПЛ'],
+                ['leader', 'Только ПЛ выбранной пати']
+              ],
+              c.mirrorKeyboardTargets
+            )}</select>
+            <small>Окно-источник не получает собственную адресную передачу.</small>
+          </label>
+        </div>
+        <details class="gm-repeat-details">
+          <summary>Подробнее о методе и ограничениях</summary>
+          <p>Глобальный ввод SendInput приходит в активное окно; получателям дополнительно отправляется WM_KEYDOWN. Активное окно может получить дубликат, а при смене фокуса ввод может попасть в постороннее приложение. Для источника «ПЛ выбранной пати» лишняя отправка подавляется. Работа в игре требует проверки.</p>
+        </details>
+      </fieldset>
+      <fieldset class="gm-repeat-device" data-repeat-mouse>
+        <legend>🖱 Повтор мыши</legend>
+        <p class="gm-repeat-lead">Передаёт клики в другие окна по абсолютным экранным координатам. Каждое окно-получатель должно содержать эту точку; возможен расход игровых ресурсов.</p>
+        <label class="gm-field gm-repeat-toggle-row">
+          <span class="gm-repeat-check"><input type="checkbox" data-gm-mouse-global-input ${c.mirrorMouseGlobalInput ? 'checked' : ''}></span>
+          <span><b>Глобальный ввод мыши + оконные сообщения</b><small>Экспериментально: SendInput нажимает кнопку в активном окне у курсора, получателям дополнительно уходят оконные сообщения.</small></span>
+        </label>
+        <label class="gm-field gm-repeat-consent" data-gm-mouse-global-consent-row ${c.mirrorMouseGlobalInput ? '' : 'hidden'}>
+          <span class="gm-repeat-check"><input type="checkbox" data-gm-mouse-global-consent></span>
+          <span><b>Подтверждаю глобальный ввод мыши</b><small>Подтверждение запрашивается при каждом сохранении включённого метода.</small></span>
+        </label>
+        <label class="gm-field">Откуда брать движения и клики
+          <select data-gm-mirror-source>
+            <option value="any" ${c.mirrorSource === 'any' ? 'selected' : ''}>Любое распознанное игровое окно</option>
+            <option value="leader" ${c.mirrorSource === 'leader' ? 'selected' : ''}>Только ПЛ выбранной пати</option>
+          </select>
+          <small>Получатели — все остальные проверенные клиенты.</small>
+        </label>
+        <details class="gm-repeat-details" data-gm-mouse-advanced>
+          <summary>Ограничения кликов <span class="muted" data-gm-mouse-rules-count></span></summary>
+          <div class="gm-repeat-fields">
+            <label class="gm-field">ЛКМ только твинам — модификатор
+              <select data-gm-twins-modifier>${options(
+                [
+                  ['', 'Выключено'],
+                  ['CTRL', 'Ctrl'],
+                  ['ALT', 'Alt'],
+                  ['SHIFT', 'Shift'],
+                  ['CTRL+ALT', 'Ctrl + Alt'],
+                  ['CTRL+SHIFT', 'Ctrl + Shift'],
+                  ['ALT+SHIFT', 'Alt + Shift'],
+                  ['CTRL+ALT+SHIFT', 'Ctrl + Alt + Shift']
+                ],
+                c.mirrorTwinsModifier
+              )}</select>
+              <small>При зажатом модификаторе исходный клик в окне ПЛ блокируется, остальным уходит ЛКМ без модификаторов.</small>
+            </label>
+            <label class="gm-field">Мышь только в активном окне — модификатор
+              <select data-gm-active-modifier>${options(
+                [
+                  ['', 'Выключено'],
+                  ['CTRL', 'Ctrl'],
+                  ['ALT', 'Alt'],
+                  ['SHIFT', 'Shift'],
+                  ['CTRL+ALT', 'Ctrl + Alt'],
+                  ['CTRL+SHIFT', 'Ctrl + Shift'],
+                  ['ALT+SHIFT', 'Alt + Shift'],
+                  ['CTRL+ALT+SHIFT', 'Ctrl + Alt + Shift']
+                ],
+                c.mirrorActiveModifier
+              )}</select>
+              <small>При зажатом модификаторе клик остаётся только в активном окне и не копируется.</small>
+            </label>
+            <label class="gm-field">Повтор мыши только при зажатом модификаторе
+              <select data-gm-gate-modifier>${options(
+                [
+                  ['', 'Выключено — передавать мышь всегда'],
+                  ['CTRL', 'Ctrl'],
+                  ['ALT', 'Alt'],
+                  ['SHIFT', 'Shift'],
+                  ['CTRL+ALT', 'Ctrl + Alt'],
+                  ['CTRL+SHIFT', 'Ctrl + Shift'],
+                  ['ALT+SHIFT', 'Alt + Shift'],
+                  ['CTRL+ALT+SHIFT', 'Ctrl + Alt + Shift']
+                ],
+                c.mirrorGateModifier
+              )}</select>
+              <small>Мышь передаётся остальным только пока зажат выбранный модификатор; без него клик остаётся в активном окне.</small>
+            </label>
+          </div>
+          <p>При совпадении ограничений приоритет у «Мышь только в активном окне», затем у «ЛКМ только твинам». Клавиатурный повтор эти модификаторы не меняет.</p>
+        </details>
+      </fieldset>
+    </div>`;
+};
+const REPEAT_SOURCE_LABELS = {
+  shared: 'как общий источник',
+  any: 'любое распознанное игровое окно',
+  leader: 'только ПЛ выбранной пати'
+};
+const REPEAT_TARGET_LABELS = {
+  all: 'все остальные окна',
+  party: 'выбранная пати',
+  others: 'пати без ПЛ',
+  leader: 'только ПЛ выбранной пати'
+};
+
+/** Понятная сводка выбранных параметров в окне настроек повтора. */
+function updateRepeatSummary(modal) {
+  if (!modal) return;
+  const checked = selector => modal.querySelector(selector)?.checked === true;
+  const value = selector => modal.querySelector(selector)?.value || '';
+  const keyboardOn = checked('[data-gm-keyboard-global-input]');
+  const mouseGlobalOn = checked('[data-gm-mouse-global-input]');
+  const keyboardConsentRow = modal.querySelector('[data-gm-hybrid-consent-row]');
+  if (keyboardConsentRow) keyboardConsentRow.hidden = !keyboardOn;
+  const mouseConsentRow = modal.querySelector('[data-gm-mouse-global-consent-row]');
+  if (mouseConsentRow) mouseConsentRow.hidden = !mouseGlobalOn;
+
+  const mouseSource = value('[data-gm-mirror-source]') === 'leader' ? 'leader' : 'any';
+  const keyboardSourceValue = value('[data-gm-keyboard-source]');
+  const keyboardSource = keyboardSourceValue === 'shared' ? mouseSource : keyboardSourceValue;
+  const keyboardTargets = value('[data-gm-keyboard-targets]');
+  const mouseRules = [
+    value('[data-gm-twins-modifier]') ? `ЛКМ твинам: ${value('[data-gm-twins-modifier]')}` : '',
+    value('[data-gm-active-modifier]') ? `только активное окно: ${value('[data-gm-active-modifier]')}` : '',
+    value('[data-gm-gate-modifier]') ? `порог мыши: ${value('[data-gm-gate-modifier]')}` : ''
+  ].filter(Boolean);
+  const keyboardScope = `источник «${REPEAT_SOURCE_LABELS[keyboardSource] || keyboardSource}» · получатели «${REPEAT_TARGET_LABELS[keyboardTargets] || keyboardTargets}»`;
+  const lines = [
+    keyboardOn
+      ? `Клавиатура: глобальный ввод включён · ${keyboardScope}`
+      : `Клавиатура: выключена — включите глобальный ввод и подтвердите его · ${keyboardScope}`,
+    mouseGlobalOn
+      ? `Мышь: глобальный ввод включён · источник «${REPEAT_SOURCE_LABELS[mouseSource]}»`
+      : `Мышь: оконные сообщения без глобального ввода · источник «${REPEAT_SOURCE_LABELS[mouseSource]}»`,
+    mouseRules.length ? `Ограничения кликов: ${mouseRules.join('; ')}` : 'Ограничения кликов: не заданы'
+  ];
+  const summary = modal.querySelector('[data-gm-repeat-summary]');
+  if (summary) summary.textContent = lines.join(' · ');
+  const rulesCount = modal.querySelector('[data-gm-mouse-rules-count]');
+  if (rulesCount) rulesCount.textContent = mouseRules.length ? `· активно: ${mouseRules.length}` : '· не заданы';
+}
+
 export function mountGameMacros(host) {
   if (!host) return;
   activeHost = host;
@@ -322,8 +435,7 @@ export function mountGameMacros(host) {
       'mirrorSource',
       'mirrorTwinsModifier',
       'mirrorActiveModifier',
-      'mirrorGateModifier',
-      'partyPanelHotkey'
+      'mirrorGateModifier'
     ];
     const opened = config();
     const revision = JSON.stringify(keys.map(key => opened[key]));
@@ -354,15 +466,6 @@ export function mountGameMacros(host) {
           toast('Подтвердите экспериментальный глобальный ввод мыши.', 'error');
           return false;
         }
-        const panelHotkeyRaw = value('[data-gm-team-panel-hotkey]').trim();
-        const partyPanelHotkey = panelHotkeyRaw ? chord(panelHotkeyRaw) : '';
-        if (panelHotkeyRaw && !partyPanelHotkey) {
-          toast('Пример сочетания: F8 или CTRL+ALT+F8.', 'error');
-          return false;
-        }
-        const teamNickClick = modal.querySelector('[data-gm-team-nick-click]')?.checked !== false;
-        const previousLauncher = state.settings.launcher;
-        const previousTeamNickClick = previousLauncher?.switchOnTeamNickClick !== false;
         try {
           await save({
             mirrorKeyboardGlobalInput: keyboardGlobalInput,
@@ -372,42 +475,19 @@ export function mountGameMacros(host) {
             mirrorSource: value('[data-gm-mirror-source]'),
             mirrorTwinsModifier: value('[data-gm-twins-modifier]'),
             mirrorActiveModifier: value('[data-gm-active-modifier]'),
-            mirrorGateModifier: value('[data-gm-gate-modifier]'),
-            partyPanelHotkey
+            mirrorGateModifier: value('[data-gm-gate-modifier]')
           });
-          if (previousTeamNickClick !== teamNickClick) {
-            state.settings.launcher = { ...(previousLauncher || {}), switchOnTeamNickClick: teamNickClick };
-            try {
-              await persist();
-            } catch (error) {
-              state.settings.launcher = previousLauncher;
-              throw error;
-            }
-            const module = await import('../launcher/teamNickClick.js');
-            await module.syncTeamNickClick().catch(() => {});
-          }
         } catch (error) {
           toast(error?.message || 'Не удалось сохранить настройки повтора.', 'error');
           return false;
         }
       }
     });
-    const keyboardGlobalInput = modal?.querySelector('[data-gm-keyboard-global-input]');
-    const keyboardConsentRow = modal?.querySelector('[data-gm-hybrid-consent-row]');
-    const mouseGlobalInput = modal?.querySelector('[data-gm-mouse-global-input]');
-    const mouseConsentRow = modal?.querySelector('[data-gm-mouse-global-consent-row]');
-    keyboardGlobalInput?.addEventListener('change', () => {
-      if (keyboardConsentRow) keyboardConsentRow.hidden = !keyboardGlobalInput.checked;
-    });
-    mouseGlobalInput?.addEventListener('change', () => {
-      if (mouseConsentRow) mouseConsentRow.hidden = !mouseGlobalInput.checked;
-    });
-    const panelHotkey = modal?.querySelector('[data-gm-team-panel-hotkey]');
-    if (panelHotkey) {
-      const tools = document.createElement('div');
-      tools.className = 'gm-key-tools';
-      tools.append(keyboardButton(panelHotkey));
-      panelHotkey.closest('label')?.after(tools);
+    if (modal) {
+      modal
+        .querySelectorAll('input, select')
+        .forEach(el => el.addEventListener('change', () => updateRepeatSummary(modal)));
+      updateRepeatSummary(modal);
     }
   };
   host.querySelector('[data-gm-multi-trial]').onclick = () =>

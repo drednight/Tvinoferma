@@ -394,18 +394,38 @@ it('requires explicit per-save consent for experimental keyboard global input', 
   await vi.waitFor(() => expect(state.settings.gameMacros.mirrorKeyboardGlobalInput).toBe(true));
 });
 
-it('assigns any key or chord to switch to the character whose group panel is under the cursor', async () => {
+it('hides disabled group-panel switching from repeat settings', () => {
   document.querySelector('[data-gm-repeat-config]').click();
-  const fieldset = document.querySelector('[data-repeat-team-panel]');
-  expect(fieldset).not.toBeNull();
-  expect(fieldset.querySelector('legend').textContent).toContain('из панели группы');
-  expect(fieldset.querySelector('[data-gm-team-nick-click]').checked).toBe(true);
-  const hotkey = fieldset.querySelector('[data-gm-team-panel-hotkey]');
-  expect(fieldset.querySelector('.gm-key-tools button')).not.toBeNull();
-  hotkey.value = 'ctrl+alt+f9';
-  hotkey.dispatchEvent(new Event('change', { bubbles: true }));
-  document.querySelector('.modal-footer .primary').click();
-  await vi.waitFor(() => expect(state.settings.gameMacros.partyPanelHotkey).toBe('CTRL+ALT+F9'));
+  expect(document.querySelector('[data-repeat-team-panel]')).toBeNull();
+  expect(document.querySelector('[data-gm-team-nick-click]')).toBeNull();
+  expect(document.querySelector('[data-gm-team-panel-hotkey]')).toBeNull();
+  expect(document.querySelector('.gm-repeat-modal').textContent).not.toContain('из панели группы');
+});
+
+it('shows a clear live summary of the selected repeat settings', () => {
+  document.querySelector('[data-gm-repeat-config]').click();
+  const summary = document.querySelector('[data-gm-repeat-summary]');
+  expect(document.querySelectorAll('.gm-repeat-steps span')).toHaveLength(3);
+  expect(summary.textContent).toContain('Клавиатура');
+  expect(summary.textContent).toContain('Мышь');
+  const source = document.querySelector('[data-gm-keyboard-source]');
+  source.value = 'leader';
+  source.dispatchEvent(new Event('change', { bubbles: true }));
+  const targets = document.querySelector('[data-gm-keyboard-targets]');
+  targets.value = 'party';
+  targets.dispatchEvent(new Event('change', { bubbles: true }));
+  expect(summary.textContent).toContain('только ПЛ выбранной пати');
+  expect(summary.textContent).toContain('выбранная пати');
+  const keyboard = document.querySelector('[data-gm-keyboard-global-input]');
+  keyboard.checked = true;
+  keyboard.dispatchEvent(new Event('change', { bubbles: true }));
+  expect(summary.textContent).toContain('глобальный ввод включён');
+  expect(document.querySelector('[data-gm-hybrid-consent-row]').hidden).toBe(false);
+  const activeModifier = document.querySelector('[data-gm-active-modifier]');
+  activeModifier.value = 'SHIFT';
+  activeModifier.dispatchEvent(new Event('change', { bubbles: true }));
+  expect(summary.textContent).toContain('только активное окно: SHIFT');
+  expect(document.querySelector('[data-gm-mouse-rules-count]').textContent).toContain('1');
 });
 
 it('offers per-command point preview and all-points preview on the selected character', async () => {

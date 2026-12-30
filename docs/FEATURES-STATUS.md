@@ -19,24 +19,31 @@
 
 **Текущее состояние:**
 - значение настройки `launcher.switchOnTeamNickClick` по умолчанию `false`;
-- галочка убрана из «Настройки → Запуск игры»;
+- галочка убрана из «Настройки → Запуск игры», а блок «Переключение на окно
+  персонажа из панели группы» полностью убран из окна «Настройки повтора ввода»;
 - `initTeamNickClick()` больше не вызывается при старте приложения;
 - в `js/modules/launcher/teamNickClick.js` стоит жёсткий флаг `FEATURE_ENABLED = false`:
   `syncTeamNickClick()` и `initTeamNickClick()` сразу возвращают `false`, хук мыши
   и OCR не запускаются;
 - обработчик переключателя в `js/settings/settings.js` удалён;
+- сохранённый `partyPanelHotkey` больше не регистрируется в глобальных сочетаниях
+  (`runtime.js`), событие `party-panel-hotkey` не обрабатывается, старое значение
+  настройки не включает функцию;
 - Rust-команды `party_click_watch` и `launcher_ocr_client_nick` и модули
   `party_click.rs`, `teamNickClick.js`, `teamNickMatch.js` оставлены для будущего
   включения.
 
 **Где лежит код:** `src-tauri/src/party_click.rs`, `src-tauri/src/launcher.rs`
 (`launcher_ocr_client_nick`), `js/modules/launcher/teamNickClick.js`,
-`js/modules/launcher/teamNickMatch.js`.
+`js/modules/launcher/teamNickMatch.js`, `js/modules/gameMacros/runtime.js`,
+`js/modules/gameMacros/panel.js` (окно настроек повтора).
 
 **Чтобы вернуть позже:** вернуть `<label>` с `data-setting="launcher.switchOnTeamNickClick"`
 в `index.html`, вернуть импорт и вызов `initTeamNickClick()` в `js/main.js`, включить
-`FEATURE_ENABLED = true` в `teamNickClick.js` и вернуть обработчик переключателя в
-`js/settings/settings.js`. После включения проверить хук и OCR на реальных окнах.
+`FEATURE_ENABLED = true` в `teamNickClick.js`, вернуть поле/сохранение
+`partyPanelHotkey` в окне настроек повтора, регистрацию `party-panel-hotkey` в
+`runtime.js` и обработчик переключателя в `js/settings/settings.js`. После включения
+проверить хук и OCR на реальных окнах.
 
 ### 2. Автообновление превью окон
 
