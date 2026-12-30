@@ -1,6 +1,6 @@
 [package]
 name = "tvinoferma"
-version = "4.0.1"
+version = "4.0.2"
 description = "Менеджер персонажей Твинофермы"
 authors = ["#Дреднайт"]
 license = "MIT"

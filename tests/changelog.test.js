@@ -10,10 +10,11 @@ describe('разбор CHANGELOG.md', () => {
   it('настоящий файл: выпуски сверху вниз, версии и даты на месте', () => {
     const releases = parseChangelog(real);
     expect(releases.length).toBeGreaterThanOrEqual(15);
-    // Сверху идёт последний стабильный выпуск 4.0.1, затем 4.0.0.
-    expect(releases[0].version).toBe('4.0.1');
-    expect(releases[0].date).toBe('2026-12-26');
-    expect(releases[0].lead).toContain('Обновление после 4.0.0');
+    // Сверху идёт последний стабильный выпуск 4.0.2, затем 4.0.1 и 4.0.0.
+    expect(releases[0].version).toBe('4.0.2');
+    expect(releases[0].date).toBe('2026-12-30');
+    expect(releases[0].lead).toContain('Обновление после 4.0.1');
+    expect(releases[1].version).toBe('4.0.1');
     const v400 = releases.find(r => r.version === '4.0.0');
     expect(v400?.date).toBe('2026-12-25');
     expect(v400?.lead).toContain('Крупное обновление после 3.0.0');
@@ -71,8 +72,8 @@ describe('HTML истории', () => {
     // Все выпуски свёрнуты: в списке видно последние пять, более старые — за прокруткой
     expect(items[0].hasAttribute('open')).toBe(false);
     expect(items[1].hasAttribute('open')).toBe(false);
-    expect(items[0].querySelector('.uh-ver').textContent).toBe('Версия 4.0.1');
-    expect(items[0].querySelector('.uh-date').textContent).toBe('2026-12-26');
+    expect(items[0].querySelector('.uh-ver').textContent).toBe('Версия 4.0.2');
+    expect(items[0].querySelector('.uh-date').textContent).toBe('2026-12-30');
     const v400 = items.find(d => d.querySelector('.uh-ver').textContent === 'Версия 4.0.0');
     expect(v400?.querySelector('.uh-date').textContent).toBe('2026-12-25');
     const v230 = items.find(d => d.querySelector('.uh-ver').textContent.includes('2.3.0'));
