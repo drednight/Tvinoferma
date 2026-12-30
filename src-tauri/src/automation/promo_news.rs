@@ -225,8 +225,15 @@ async fn browser_page(app: AppHandle, url: &str, article: bool) -> Result<Value,
         }
     }
     .await;
-    // Unload article timers/resources; keep only the isolated reader infrastructure.
-    let _ = window.navigate(Url::parse("about:blank").map_err(|_| "news_client")?);
+    // Закрываем скрытое окно после чтения: иначе оно навсегда держит отдельное
+    // окружение WebView2 (browser, GPU, renderer, службы и crashpad) и сотни МБ памяти.
+    let _ = window.destroy();
+    for _ in 0..20 {
+        if app.get_webview_window(LABEL).is_none() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     match &result {
         Ok(_) => crate::parsers::tf_log(
             &app,

@@ -268,6 +268,8 @@ describe('фоновый журнал без уведомлений', () => {
     const rs = readFileSync('src-tauri/src/automation/transfer.rs', 'utf8');
     const fn = rs.slice(rs.indexOf('pub async fn read_server_status'), rs.indexOf('pub async fn transfer_items'));
     expect(fn).not.toContain('tf_log');
+    expect(fn).toContain('task.finish(None, true, false)');
+    expect(fn).not.toContain('task.finish(None, false');
     expect(rs).toContain('const STATUS_SCOPE: &str = QUIET_SCOPE;');
   });
 });

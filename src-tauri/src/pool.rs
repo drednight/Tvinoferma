@@ -278,11 +278,7 @@ impl Drop for TaskWin {
 
 /// Окно профиля персонажа (без банка кук). Нужно как запасной путь, когда
 /// сессия из банка оказалась устаревшей, а в профиле персонажа вход ещё есть.
-pub async fn acquire_profile(
-    app: &AppHandle,
-    char_id: &str,
-    url: &str,
-) -> Result<TaskWin, String> {
+pub async fn acquire_profile(app: &AppHandle, char_id: &str, url: &str) -> Result<TaskWin, String> {
     let scope = format!("char:{}", char_id);
     if crate::parsers::is_scope_cancelled(&scope) {
         return Err("cancelled".into());
@@ -319,16 +315,15 @@ pub async fn acquire(app: &AppHandle, char_id: &str, url: &str) -> Result<TaskWi
                             };
                         if status == "online" {
                             mark_bank_ok(char_id);
-                        } else if status == "offline"
-                            && reason.as_deref() == Some("not_logged_in")
+                        } else if status == "offline" && reason.as_deref() == Some("not_logged_in")
                         {
                             debug_println!(
                                 "[POOL] {}: сессия из банка кук не авторизована, удаляю и захожу через профиль",
                                 char_id
                             );
                             cookie_bank::wipe_scope(&window).await;
-                            let _ = cookie_bank::bank_forget(app.clone(), char_id.to_string())
-                                .await;
+                            let _ =
+                                cookie_bank::bank_forget(app.clone(), char_id.to_string()).await;
                             free_slot(app, slot);
                             return acquire_profile(app, char_id, url).await;
                         }
@@ -366,14 +361,16 @@ pub async fn acquire(app: &AppHandle, char_id: &str, url: &str) -> Result<TaskWi
 
 /// Окно без входа в аккаунт: отдельный служебный профиль `key` для публичных страниц сайта
 /// (например, «Статус серверов»). Окна персонажей не трогает, аккаунты не нужны.
+/// Служебное окно принадлежит задаче и закрывается при `finish`, чтобы не держать
+/// лишнее окружение WebView2 в памяти.
 pub async fn acquire_anonymous(app: &AppHandle, key: &str, url: &str) -> Result<TaskWin, String> {
-    let (window, created_here) = get_or_create_hidden_window(app, key, url).await?;
+    let (window, _) = get_or_create_hidden_window(app, key, url).await?;
     Ok(TaskWin {
         app: app.clone(),
         _scope: None,
         cleaned: false,
         window,
-        kind: Kind::Profile { created_here },
+        kind: Kind::Profile { created_here: true },
     })
 }
 

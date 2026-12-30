@@ -128,6 +128,14 @@ pub(crate) fn profile_label(user_data_dir: &str) -> String {
         "просмотр новости".to_string()
     } else if let Some(slot) = raw.strip_prefix("_pool_") {
         format!("пул {}", slot)
+    } else if raw == "_server_status_" {
+        "статус серверов".to_string()
+    } else if raw == "_title_scanner_v4_" {
+        "сканер марафонов".to_string()
+    } else if raw == "_detail_parser_v4_" {
+        "разбор марафона".to_string()
+    } else if raw == "_news_reader_" {
+        "чтение новости".to_string()
     } else {
         format!("профиль {}", raw)
     }
@@ -826,6 +834,12 @@ mod tests {
         assert_eq!(
             profile_label(r"C:\Users\Me\AppData\Local\cache\public-promo-news-viewer-v1\EBWebView"),
             "просмотр новости"
+        );
+        assert_eq!(
+            profile_label(
+                r"C:\Users\Me\AppData\Roaming\pw-sync-profiles\_server_status_\EBWebView"
+            ),
+            "статус серверов"
         );
     }
 
