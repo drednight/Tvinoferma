@@ -20,6 +20,8 @@ pub struct AppProcessInfo {
     pub role: String,
     /// Имя профиля WebView2 (например, основной или профиль скрытого окна).
     pub profile: Option<String>,
+    /// Корневой процесс окружения: основной процесс, помощник или browser WebView2.
+    pub group_pid: u32,
     pub start_time_ms: Option<u64>,
     pub cpu_percent: f64,
     pub working_set_bytes: u64,
@@ -35,6 +37,19 @@ pub struct AppProcessInfo {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct AppProcessGroup {
+    pub root_pid: u32,
+    /// `main`, `helper` или `webview`.
+    pub root_role: String,
+    pub profile: Option<String>,
+    pub process_count: usize,
+    pub cpu_percent: f64,
+    pub working_set_bytes: u64,
+    pub private_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AppProcessesSnapshot {
     pub supported: bool,
     pub sampled_at_ms: u64,
@@ -43,6 +58,7 @@ pub struct AppProcessesSnapshot {
     pub total_working_set_bytes: u64,
     pub total_private_bytes: u64,
     pub processes: Vec<AppProcessInfo>,
+    pub groups: Vec<AppProcessGroup>,
     pub warning: Option<String>,
 }
 
@@ -92,13 +108,28 @@ pub(crate) fn profile_label(user_data_dir: &str) -> String {
         .split(['\\', '/'])
         .filter(|part| !part.is_empty())
         .collect();
-    let last = parts.last().copied().unwrap_or(clean);
-    if last.eq_ignore_ascii_case("EBWebView") {
+    let mut idx = parts.len().saturating_sub(1);
+    // WebView2 создаёт внутри указанной папки подпапку EBWebView, поэтому берём
+    // родительскую папку — именно она различает основное окно, пул и профили.
+    if parts
+        .get(idx)
+        .is_some_and(|part| part.eq_ignore_ascii_case("EBWebView"))
+        && idx > 0
+    {
+        idx -= 1;
+    }
+    let raw = parts.get(idx).copied().unwrap_or("");
+    let lower = raw.to_ascii_lowercase();
+    if raw.is_empty() || lower.contains("tvinoferma") {
         "основной".to_string()
-    } else if let Some(slot) = last.strip_prefix("_pool_") {
+    } else if lower == "anonymous-public-news" {
+        "новости (фон)".to_string()
+    } else if lower == "public-promo-news-viewer-v1" {
+        "просмотр новости".to_string()
+    } else if let Some(slot) = raw.strip_prefix("_pool_") {
         format!("пул {}", slot)
     } else {
-        last.to_string()
+        format!("профиль {}", raw)
     }
 }
 
@@ -420,6 +451,8 @@ mod imp {
     fn collect_process(
         entry: &ProcEntry,
         role: &str,
+        profile: Option<String>,
+        group_pid: u32,
         now_instant: Instant,
         prev_at: Option<Instant>,
         prev: &HashMap<u32, CpuSample>,
@@ -438,17 +471,8 @@ mod imp {
         let mut handles = 0u32;
         let mut io_read_bytes = 0u64;
         let mut io_write_bytes = 0u64;
-        let mut profile = None;
         if !handle.is_null() {
             unsafe {
-                let cmd = command_line(handle);
-                if let Some(cmd) = cmd.as_deref() {
-                    if role.starts_with("webview_") {
-                        if let Some(dir) = command_line_arg(cmd, "user-data-dir") {
-                            profile = Some(profile_label(&dir));
-                        }
-                    }
-                }
                 let mut creation = FileTime::default();
                 let mut exit = FileTime::default();
                 let mut kernel = FileTime::default();
@@ -522,6 +546,7 @@ mod imp {
                 name: entry.name.clone(),
                 role: role.to_string(),
                 profile,
+                group_pid,
                 start_time_ms,
                 cpu_percent: percent,
                 working_set_bytes,
@@ -608,40 +633,123 @@ mod imp {
             }
         };
         let mut next_samples = HashMap::new();
-        let mut processes = Vec::new();
+        let mut roles: HashMap<u32, (&'static str, Option<String>)> = HashMap::new();
         for pid in &selected {
             let Some(entry) = by_pid.get(pid) else {
                 continue;
             };
             let name_lower = entry.name.to_ascii_lowercase();
             let role = if *pid == current_pid {
-                "main"
+                ("main", None)
             } else if name_lower == current_name {
-                "helper"
+                ("helper", None)
             } else if name_lower == WEBVIEW_EXE {
-                // Роль WebView2 определяем по командной строке; для этого нужен дескриптор.
+                // Роль WebView2 и профиль определяем за один проход по командной строке.
                 let handle = open_process(*pid);
-                let role = if handle.is_null() {
-                    "webview_other"
+                if handle.is_null() {
+                    ("webview_other", None)
                 } else {
                     let cmd = command_line(handle);
                     unsafe {
                         CloseHandle(handle);
                     }
-                    classify_webview_role(cmd.as_deref().unwrap_or(""))
-                };
-                role
+                    let cmd = cmd.as_deref().unwrap_or("");
+                    let profile =
+                        command_line_arg(cmd, "user-data-dir").map(|dir| profile_label(&dir));
+                    (classify_webview_role(cmd), profile)
+                }
             } else {
                 continue;
             };
-            let (info, sample) =
-                collect_process(entry, role, now_instant, prev_at, &prev, now_ticks, cores);
+            roles.insert(*pid, role);
+        }
+        let group_root = |pid: u32| -> u32 {
+            let mut current = pid;
+            for _ in 0..16 {
+                let parent = by_pid.get(&current).map(|entry| entry.ppid).unwrap_or(0);
+                let parent_is_webview = roles
+                    .get(&parent)
+                    .is_some_and(|(role, _)| role.starts_with("webview_"));
+                if !parent_is_webview {
+                    break;
+                }
+                current = parent;
+            }
+            current
+        };
+        let mut processes = Vec::new();
+        for pid in &selected {
+            let Some(entry) = by_pid.get(pid) else {
+                continue;
+            };
+            let Some((role, profile)) = roles.get(pid) else {
+                continue;
+            };
+            let (info, sample) = collect_process(
+                entry,
+                role,
+                profile.clone(),
+                group_root(*pid),
+                now_instant,
+                prev_at,
+                &prev,
+                now_ticks,
+                cores,
+            );
             if let Some(sample) = sample {
                 next_samples.insert(info.pid, sample);
             }
             processes.push(info);
         }
         processes.sort_by_key(|p| (role_priority(&p.role), p.pid));
+        let mut group_map: HashMap<u32, Vec<&AppProcessInfo>> = HashMap::new();
+        for process in &processes {
+            group_map
+                .entry(process.group_pid)
+                .or_default()
+                .push(process);
+        }
+        let mut groups: Vec<AppProcessGroup> = group_map
+            .into_iter()
+            .map(|(root_pid, list)| {
+                let root_role = if root_pid == current_pid {
+                    "main".to_string()
+                } else if roles
+                    .get(&root_pid)
+                    .is_some_and(|(role, _)| *role == "helper")
+                {
+                    "helper".to_string()
+                } else {
+                    "webview".to_string()
+                };
+                let profile = roles
+                    .get(&root_pid)
+                    .and_then(|(_, profile)| profile.clone())
+                    .or_else(|| list.iter().find_map(|p| p.profile.clone()));
+                let cpu_percent =
+                    ((list.iter().map(|p| p.cpu_percent).sum::<f64>()) * 100.0).round() / 100.0;
+                AppProcessGroup {
+                    root_pid,
+                    root_role,
+                    profile,
+                    process_count: list.len(),
+                    cpu_percent,
+                    working_set_bytes: list.iter().map(|p| p.working_set_bytes).sum(),
+                    private_bytes: list.iter().map(|p| p.private_bytes).sum(),
+                }
+            })
+            .collect();
+        groups.sort_by(|a, b| {
+            let order = |role: &str| match role {
+                "main" => 0,
+                "webview" => 1,
+                _ => 2,
+            };
+            order(&a.root_role)
+                .cmp(&order(&b.root_role))
+                .then_with(|| b.private_bytes.cmp(&a.private_bytes))
+                .then_with(|| a.root_pid.cmp(&b.root_pid))
+        });
         let total_cpu_percent =
             ((processes.iter().map(|p| p.cpu_percent).sum::<f64>()) * 100.0).round() / 100.0;
         let total_working_set_bytes = processes.iter().map(|p| p.working_set_bytes).sum();
@@ -660,6 +768,7 @@ mod imp {
             total_working_set_bytes,
             total_private_bytes,
             processes,
+            groups,
             warning: inaccessible_important.then(|| {
                 "Часть данных процессов недоступна: возможно, они запущены от имени администратора."
                     .to_string()
@@ -681,6 +790,7 @@ mod imp {
             total_working_set_bytes: 0,
             total_private_bytes: 0,
             processes: Vec::new(),
+            groups: Vec::new(),
             warning: Some("Диагностика процессов доступна только в Windows.".to_string()),
         }
     }
@@ -701,6 +811,22 @@ mod tests {
         );
         assert_eq!(profile_label(&dir), "основной");
         assert_eq!(profile_label(r"C:\x\_pool_2"), "пул 2");
+        assert_eq!(
+            profile_label(r"C:\Users\Me\AppData\Roaming\pw-sync-profiles\_pool_2\EBWebView"),
+            "пул 2"
+        );
+        assert_eq!(
+            profile_label(r"C:\Users\Me\AppData\Local\pw-sync-profiles\abc123\EBWebView"),
+            "профиль abc123"
+        );
+        assert_eq!(
+            profile_label(r"C:\Users\Me\AppData\Local\cache\anonymous-public-news\EBWebView"),
+            "новости (фон)"
+        );
+        assert_eq!(
+            profile_label(r"C:\Users\Me\AppData\Local\cache\public-promo-news-viewer-v1\EBWebView"),
+            "просмотр новости"
+        );
     }
 
     #[test]
@@ -739,6 +865,14 @@ mod tests {
             .find(|p| p.pid == std::process::id())
             .expect("текущий процесс должен быть в снимке");
         assert_eq!(main.role, "main");
+        assert_eq!(main.group_pid, main.pid);
         assert!(main.accessible);
+        let main_group = snap
+            .groups
+            .iter()
+            .find(|group| group.root_pid == main.pid)
+            .expect("группа основного процесса должна быть в снимке");
+        assert_eq!(main_group.root_role, "main");
+        assert!(main_group.process_count >= 1);
     }
 }

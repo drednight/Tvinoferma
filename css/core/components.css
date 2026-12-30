@@ -725,6 +725,28 @@
 .app-proc-table-detailed {
   min-width: 1180px;
 }
+.app-proc-group-row td {
+  padding: 10px 12px;
+  background: var(--surface-2);
+  border-top: 1px solid var(--border-strong);
+  border-bottom: 1px solid var(--border-strong);
+}
+.app-proc-table tbody .app-proc-group-row:first-child td {
+  border-top: 0;
+}
+.app-proc-group-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+.app-proc-group-head b {
+  color: var(--text);
+  font-size: 0.86rem;
+}
+.app-proc-group-head .muted {
+  font-size: 0.76rem;
+}
 .app-proc-modal {
   display: grid;
   gap: 4px;

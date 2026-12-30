@@ -1,8 +1,8 @@
 // js/settings/processesPanel.js
-// Панель «Процессы Твинофермы» в настройках и подробное модальное окно.
+// Кнопка «Процессы Твинофермы» в настройках и подробное модальное окно.
 // Показывает потребление основного процесса, помощника администратора и
-// процессов WebView2. Опрос идёт только пока панель/окно открыты и видимы;
-// в фоне таймеров нет.
+// процессов WebView2, сгруппированных по окружениям. Опрос идёт только пока
+// модальное окно открыто и видимо; в настройках списка и фоновых таймеров нет.
 
 import { escapeHtml, copyToClipboard } from '../core/utils.js';
 import { toast, showModal } from '../core/ui.js';
@@ -21,10 +21,11 @@ export const PROCESS_ROLE_LABELS = {
   webview_other: 'WebView2 · процесс'
 };
 
-let timer = null;
-let busy = false;
-let lastSnapshot = null;
-let lastFetchAt = 0;
+export const PROCESS_GROUP_LABELS = {
+  main: 'Твиноферма · основное окно',
+  helper: 'Помощник администратора',
+  webview: 'WebView2'
+};
 
 let modalOverlay = null;
 let modalTimer = null;
@@ -53,6 +54,82 @@ function formatDateTime(ms) {
 }
 
 const roleLabel = role => PROCESS_ROLE_LABELS[role] || role || 'Процесс';
+const isWebviewRole = role => typeof role === 'string' && role.startsWith('webview_');
+
+/** Собрать группы WebView2/основного процесса; старые снимки без groups тоже поддерживаются. */
+export function processesWithGroups(snapshot) {
+  const processes = (Array.isArray(snapshot?.processes) ? snapshot.processes : []).map(process => ({ ...process }));
+  const byPid = new Map(processes.map(process => [Number(process.pid), process]));
+  for (const process of processes) {
+    if (process.groupPid) continue;
+    if (!isWebviewRole(process.role)) {
+      process.groupPid = Number(process.pid);
+      continue;
+    }
+    let current = Number(process.pid);
+    for (let depth = 0; depth < 16; depth++) {
+      const parent = byPid.get(current);
+      if (!parent) break;
+      const parentPid = Number(parent.parentPid);
+      const parentProcess = byPid.get(parentPid);
+      if (!parentProcess || !isWebviewRole(parentProcess.role)) break;
+      current = parentPid;
+    }
+    process.groupPid = current;
+  }
+  return processes;
+}
+
+export function processGroups(snapshot) {
+  const processes = processesWithGroups(snapshot);
+  if (Array.isArray(snapshot?.groups) && snapshot.groups.length) {
+    return { processes, groups: snapshot.groups.map(group => ({ ...group })) };
+  }
+  const byGroup = new Map();
+  for (const process of processes) {
+    const pid = Number(process.groupPid);
+    let group = byGroup.get(pid);
+    if (!group) {
+      const root = processes.find(item => Number(item.pid) === pid);
+      const rootRole = !root
+        ? 'webview'
+        : root.role === 'main'
+          ? 'main'
+          : root.role === 'helper'
+            ? 'helper'
+            : 'webview';
+      group = {
+        rootPid: pid,
+        rootRole,
+        profile: root?.profile || null,
+        processCount: 0,
+        cpuPercent: 0,
+        workingSetBytes: 0,
+        privateBytes: 0
+      };
+      byGroup.set(pid, group);
+    }
+    group.processCount += 1;
+    group.cpuPercent += Number(process.cpuPercent) || 0;
+    group.workingSetBytes += Number(process.workingSetBytes) || 0;
+    group.privateBytes += Number(process.privateBytes) || 0;
+    if (!group.profile && process.profile) group.profile = process.profile;
+  }
+  const order = role => (role === 'main' ? 0 : role === 'webview' ? 1 : 2);
+  const groups = [...byGroup.values()]
+    .map(group => ({
+      ...group,
+      cpuPercent: Math.round(group.cpuPercent * 100) / 100
+    }))
+    .sort((a, b) => order(a.rootRole) - order(b.rootRole) || b.privateBytes - a.privateBytes || a.rootPid - b.rootPid);
+  return { processes, groups };
+}
+
+export function processGroupTitle(group) {
+  if (group.rootRole === 'main') return PROCESS_GROUP_LABELS.main;
+  if (group.rootRole === 'helper') return PROCESS_GROUP_LABELS.helper;
+  return `${PROCESS_GROUP_LABELS.webview} · ${group.profile || 'профиль'}`;
+}
 
 function selectorsIn(root) {
   return {
@@ -125,14 +202,28 @@ export function renderProcessesSnapshot(root, snapshot, { detailed = false } = {
       <div class="app-proc-card"><span>Частная память</span><b>${escapeHtml(formatProcessBytes(snapshot.totalPrivateBytes))}</b></div>
     </div>`;
   }
-  const processes = Array.isArray(snapshot.processes) ? snapshot.processes : [];
+  const { processes, groups } = processGroups(snapshot);
   if (table) {
     if (!processes.length) {
       table.innerHTML = '<p class="muted">Процессы не найдены.</p>';
     } else if (detailed) {
+      const body = [];
+      for (const group of groups) {
+        const rows = processes.filter(process => Number(process.groupPid) === Number(group.rootPid));
+        if (!rows.length) continue;
+        body.push(`<tr class="app-proc-group-row" data-processes-group="${Number(group.rootPid)}" data-group-role="${escapeHtml(group.rootRole || '')}">
+          <td colspan="15">
+            <div class="app-proc-group-head">
+              <b>${escapeHtml(processGroupTitle(group))}</b>
+              <span class="muted">PID ${Number(group.rootPid)} · процессов ${Number(group.processCount) || rows.length} · CPU ${escapeHtml(formatCpu(group.cpuPercent))} · память ${escapeHtml(formatProcessBytes(group.workingSetBytes))} · частная ${escapeHtml(formatProcessBytes(group.privateBytes))}</span>
+            </div>
+          </td>
+        </tr>`);
+        body.push(rows.map(detailRowHtml).join(''));
+      }
       table.innerHTML = `<table class="app-proc-table app-proc-table-detailed">
         <thead><tr><th>Роль</th><th>Процесс</th><th>PID</th><th>Родитель</th><th>Профиль</th><th>Запущен</th><th>CPU</th><th>Память</th><th>Пик</th><th>Частная</th><th>Файл</th><th>Потоки</th><th>Дескр.</th><th>Чтение</th><th>Запись</th></tr></thead>
-        <tbody>${processes.map(detailRowHtml).join('')}</tbody>
+        <tbody>${body.join('')}</tbody>
       </table>`;
     } else {
       table.innerHTML = `<table class="app-proc-table">
@@ -146,11 +237,11 @@ export function renderProcessesSnapshot(root, snapshot, { detailed = false } = {
     warning.textContent = snapshot.warning || '';
   }
   if (status) {
-    status.textContent = `Обновлено: ${formatTime(snapshot.sampledAtMs)} · автообновление ${POLL_MS / 1000} с, пока блок открыт`;
+    status.textContent = `Обновлено: ${formatTime(snapshot.sampledAtMs)} · автообновление ${POLL_MS / 1000} с, пока окно открыто`;
   }
 }
 
-export function processesCopyText(snapshot = lastSnapshot, { detailed = false } = {}) {
+export function processesCopyText(snapshot, { detailed = false } = {}) {
   if (!snapshot?.supported || !Array.isArray(snapshot.processes)) return 'Нет данных о процессах.';
   const lines = [
     'Твиноферма — процессы приложения',
@@ -158,7 +249,17 @@ export function processesCopyText(snapshot = lastSnapshot, { detailed = false } 
     `Процессов: ${snapshot.processCount}; CPU: ${formatCpu(snapshot.totalCpuPercent)}; память: ${formatProcessBytes(snapshot.totalWorkingSetBytes)}; частная: ${formatProcessBytes(snapshot.totalPrivateBytes)}`,
     ''
   ];
-  for (const p of snapshot.processes) {
+  const { processes, groups } = processGroups(snapshot);
+  const orderedProcesses = [];
+  for (const group of groups) {
+    if (detailed) {
+      lines.push(
+        `=== ${processGroupTitle(group)} | PID ${group.rootPid} | процессов ${group.processCount} | CPU ${formatCpu(group.cpuPercent)} | память ${formatProcessBytes(group.workingSetBytes)} | частная ${formatProcessBytes(group.privateBytes)} ===`
+      );
+    }
+    orderedProcesses.push(...processes.filter(process => Number(process.groupPid) === Number(group.rootPid)));
+  }
+  for (const p of orderedProcesses.length ? orderedProcesses : processes) {
     const accessible = p.accessible !== false;
     const cpu = accessible ? formatCpu(p.cpuPercent) : '—';
     const mem = accessible ? formatProcessBytes(p.workingSetBytes) : '—';
@@ -176,39 +277,13 @@ export function processesCopyText(snapshot = lastSnapshot, { detailed = false } 
   return lines.join('\n');
 }
 
-function panelElement() {
-  return document.getElementById('settings-processes');
-}
-
-function isPanelActive() {
-  const panel = panelElement();
-  if (!panel?.open) return false;
-  if (document.hidden === true || document.visibilityState === 'hidden') return false;
-  // Скрытый раздел настроек имеет пустой список прямоугольников.
-  return panel.getClientRects().length > 0;
-}
-
 function isModalActive() {
   return !!modalOverlay?.isConnected && document.hidden !== true && document.visibilityState !== 'hidden';
-}
-
-function stopPolling() {
-  if (timer) clearTimeout(timer);
-  timer = null;
 }
 
 function stopModalPolling() {
   if (modalTimer) clearTimeout(modalTimer);
   modalTimer = null;
-}
-
-function schedulePoll(delay = POLL_MS) {
-  stopPolling();
-  if (!isPanelActive() || isModalActive()) return;
-  timer = setTimeout(() => {
-    timer = null;
-    if (isPanelActive() && !isModalActive()) void refreshProcesses({ auto: true });
-  }, delay);
 }
 
 function scheduleModalPoll(delay = POLL_MS) {
@@ -220,7 +295,7 @@ function scheduleModalPoll(delay = POLL_MS) {
   }, delay);
 }
 
-function setStatus(text, root = document.getElementById('processes-panel')) {
+function setStatus(text, root) {
   const status = root?.querySelector('[data-processes-status], #processes-status');
   if (status) status.textContent = text;
 }
@@ -228,36 +303,6 @@ function setStatus(text, root = document.getElementById('processes-panel')) {
 async function invokeSnapshot() {
   const { invoke } = await import('@tauri-apps/api/core');
   return invoke('app_processes_snapshot');
-}
-
-async function refreshProcesses({ auto = false } = {}) {
-  const root = document.getElementById('processes-panel');
-  if (!root || busy) return;
-  if (auto && Date.now() - lastFetchAt < 1000) return;
-  if (!isTauri()) {
-    stopPolling();
-    renderProcessesSnapshot(root, {
-      supported: false,
-      warning: 'Диагностика процессов доступна только в настольной версии.'
-    });
-    return;
-  }
-  busy = true;
-  lastFetchAt = Date.now();
-  if (!auto) setStatus('Обновляем…');
-  try {
-    const snapshot = await invokeSnapshot();
-    if (!isPanelActive() || isModalActive()) return;
-    lastSnapshot = snapshot;
-    renderProcessesSnapshot(root, snapshot);
-  } catch (error) {
-    if (isPanelActive()) {
-      setStatus(`Не удалось получить процессы: ${String(error?.message || error || 'ошибка')}`);
-    }
-  } finally {
-    busy = false;
-    if (isPanelActive() && !isModalActive()) schedulePoll();
-  }
 }
 
 async function refreshModal({ auto = false } = {}) {
@@ -279,7 +324,6 @@ async function refreshModal({ auto = false } = {}) {
     const snapshot = await invokeSnapshot();
     if (!isModalActive()) return;
     modalLastSnapshot = snapshot;
-    lastSnapshot = snapshot;
     renderProcessesSnapshot(root, snapshot, { detailed: true });
   } catch (error) {
     if (isModalActive()) {
@@ -291,28 +335,17 @@ async function refreshModal({ auto = false } = {}) {
   }
 }
 
-async function copyReport(snapshot, { detailed = false } = {}) {
+async function copyReport(snapshot) {
   if (!snapshot) {
-    toast('Нет данных о процессах. Откройте блок и дождитесь обновления.', 'warning');
+    toast('Нет данных о процессах. Дождитесь обновления окна.', 'warning');
     return;
   }
-  const ok = await copyToClipboard(processesCopyText(snapshot, { detailed }));
+  const ok = await copyToClipboard(processesCopyText(snapshot, { detailed: true }));
   toast(ok ? 'Отчёт о процессах скопирован' : 'Не удалось скопировать отчёт', ok ? 'success' : 'error');
-}
-
-async function currentOrFetchSnapshot() {
-  if (lastSnapshot) return lastSnapshot;
-  if (!isTauri()) return null;
-  try {
-    return await invokeSnapshot();
-  } catch {
-    return null;
-  }
 }
 
 export function openProcessesModal() {
   if (modalOverlay?.isConnected) return modalOverlay;
-  stopPolling();
   let overlay;
   overlay = showModal({
     title: 'Процессы Твинофермы — подробно',
@@ -327,7 +360,7 @@ export function openProcessesModal() {
       </div>
       <div class="app-proc-table-wrap" data-processes-table-wrap></div>
       <p class="tf-warn" data-processes-warning style="margin: 8px 0 0;" hidden></p>
-      <p class="muted" style="margin: 10px 0 0;">«Память» — рабочий набор процесса, «Пик» — максимальный рабочий набор, «Частная» — выделенная процессу память, «Файл» — память в файле подкачки. CPU показан в процентах от всех логических ядер.</p>
+      <p class="muted" style="margin: 10px 0 0;">«Память» — рабочий набор процесса, «Пик» — максимальный рабочий набор, «Частная» — выделенная процессу память, «Файл» — память в файле подкачки. CPU показан в процентах от всех логических ядер. Сумма рабочих наборов может учитывать общие страницы несколько раз — для оценки реального потребления ориентируйтесь на частную память.</p>
     </div>`,
     submitText: 'Закрыть',
     cancelText: null,
@@ -335,10 +368,6 @@ export function openProcessesModal() {
     onClose: () => {
       stopModalPolling();
       if (modalOverlay === overlay) modalOverlay = null;
-      if (isPanelActive()) {
-        lastFetchAt = 0;
-        void refreshProcesses({ auto: true });
-      }
     }
   });
   modalOverlay = overlay;
@@ -346,56 +375,26 @@ export function openProcessesModal() {
   overlay.querySelector('#processes-modal-refresh')?.addEventListener('click', () => {
     void refreshModal();
   });
-  overlay.querySelector('#processes-modal-copy')?.addEventListener('click', async () => {
-    const snap = modalLastSnapshot || (await currentOrFetchSnapshot());
-    await copyReport(snap, { detailed: true });
+  overlay.querySelector('#processes-modal-copy')?.addEventListener('click', () => {
+    void copyReport(modalLastSnapshot);
   });
   const root = overlay.querySelector('#processes-modal-root');
-  if (lastSnapshot && root) {
-    modalLastSnapshot = lastSnapshot;
-    renderProcessesSnapshot(root, lastSnapshot, { detailed: true });
+  if (modalLastSnapshot && root) {
+    renderProcessesSnapshot(root, modalLastSnapshot, { detailed: true });
   }
   void refreshModal();
   return overlay;
 }
 
 export function bindProcessesPanel() {
-  const panel = panelElement();
-  if (!panel || panel.dataset.processesBound === '1') return;
-  panel.dataset.processesBound = '1';
-  panel.addEventListener('toggle', () => {
-    if (panel.open) void refreshProcesses();
-    else stopPolling();
-  });
-  document.getElementById('processes-open-modal')?.addEventListener('click', () => {
+  const button = document.getElementById('processes-open-modal');
+  if (!button || button.dataset.processesBound === '1') return;
+  button.dataset.processesBound = '1';
+  button.addEventListener('click', () => {
     openProcessesModal();
   });
-  document.getElementById('processes-refresh')?.addEventListener('click', () => {
-    void refreshProcesses();
-  });
-  document.getElementById('processes-copy')?.addEventListener('click', async () => {
-    const snap = await currentOrFetchSnapshot();
-    if (!snap) {
-      await copyReport(null);
-      return;
-    }
-    lastSnapshot = snap;
-    renderProcessesSnapshot(document.getElementById('processes-panel'), snap);
-    await copyReport(snap);
-  });
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) {
-      stopPolling();
-      stopModalPolling();
-    } else if (isModalActive()) void refreshModal({ auto: true });
-    else if (isPanelActive()) void refreshProcesses({ auto: true });
+    if (document.hidden) stopModalPolling();
+    else if (isModalActive()) void refreshModal({ auto: true });
   });
-  if (typeof IntersectionObserver !== 'undefined') {
-    const observer = new IntersectionObserver(entries => {
-      if (entries.some(entry => entry.isIntersecting)) {
-        if (isPanelActive() && !timer && !busy && !isModalActive()) void refreshProcesses({ auto: true });
-      } else stopPolling();
-    });
-    observer.observe(panel);
-  }
 }

@@ -1,6 +1,7 @@
-// Панель «Процессы Твинофермы» в настройках: отрисовка снимка и опрос только
-// пока блок открыт и виден.
+// «Процессы Твинофермы»: в настройках только кнопка, подробный список и опрос —
+// в модальном окне. Опрос идёт только пока окно открыто и видимо.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
 
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
@@ -20,6 +21,7 @@ vi.mock('../js/core/ui.js', async importOriginal => {
 import {
   bindProcessesPanel,
   formatProcessBytes,
+  processGroups,
   processesCopyText,
   renderProcessesSnapshot
 } from '../js/settings/processesPanel.js';
@@ -87,23 +89,23 @@ const snapshot = {
   ]
 };
 
-function mountPanel(open = true) {
-  document.body.innerHTML = `<details id="settings-processes" ${open ? 'open' : ''}>
-    <summary>Процессы</summary>
-    <div id="processes-panel">
-      <div id="processes-summary"></div>
-      <button id="processes-open-modal"></button>
-      <button id="processes-refresh"></button>
-      <button id="processes-copy"></button>
-      <span id="processes-status"></span>
-      <div id="processes-table-wrap"></div>
-      <p id="processes-warning" hidden></p>
-    </div>
+function mountRenderRoot() {
+  const root = document.createElement('div');
+  root.innerHTML = `<div id="processes-summary"></div>
+    <span id="processes-status"></span>
+    <div id="processes-table-wrap"></div>
+    <p id="processes-warning" hidden></p>`;
+  document.body.appendChild(root);
+  return root;
+}
+
+function mountSettingsPage() {
+  document.body.innerHTML = `<details id="settings-processes">
+    <summary>Процессы Твинофермы</summary>
+    <p>Описание</p>
+    <button id="processes-open-modal"></button>
   </details>
   <div id="modal-root"></div>`;
-  const panel = document.getElementById('settings-processes');
-  panel.getClientRects = () => (panel.open ? [{}] : []);
-  return panel;
 }
 
 beforeEach(() => {
@@ -113,10 +115,23 @@ beforeEach(() => {
   document.body.innerHTML = '';
 });
 
-describe('Процессы Твинофермы в настройках', () => {
+describe('Процессы Твинофермы в настройках и отдельном окне', () => {
+  it('в разметке настроек нет списка процессов — только кнопка открытия окна', () => {
+    const html = readFileSync('index.html', 'utf8');
+    const start = html.indexOf('id="settings-processes"');
+    const end = html.indexOf('</details>', start);
+    expect(start).toBeGreaterThan(-1);
+    const panel = html.slice(start, end);
+    expect(panel).toContain('id="processes-open-modal"');
+    expect(panel).not.toContain('processes-table-wrap');
+    expect(panel).not.toContain('processes-summary');
+    expect(panel).not.toContain('processes-refresh');
+    expect(panel).not.toContain('processes-copy');
+    expect(panel).not.toContain('data-processes-row');
+  });
+
   it('рисует сводку, роли, профиль и недоступные поля без падения', () => {
-    mountPanel();
-    const root = document.getElementById('processes-panel');
+    const root = mountRenderRoot();
     renderProcessesSnapshot(root, snapshot);
     expect(root.querySelector('#processes-summary').textContent).toContain('12.5%');
     expect(root.querySelector('#processes-summary').textContent).toContain('Процессов3');
@@ -142,43 +157,90 @@ describe('Процессы Твинофермы в настройках', () => 
     const detailed = processesCopyText(snapshot, { detailed: true });
     expect(detailed).toContain('родитель 10');
     expect(detailed).toContain('пик');
+    expect(detailed).toContain('=== Твиноферма · основное окно');
+    expect(detailed).toContain('=== WebView2 · пул 2');
     expect(processesCopyText(null)).toContain('Нет данных');
   });
 
-  it('рисует подробную таблицу с родителем, запуском, пиком и файлом подкачки', () => {
-    mountPanel();
-    const root = document.getElementById('processes-panel');
+  it('группирует WebView2-процессы по корневому browser-процессу', () => {
+    const processes = [
+      { pid: 1, parentPid: 0, role: 'main', profile: null, cpuPercent: 1, workingSetBytes: 10, privateBytes: 5 },
+      {
+        pid: 2,
+        parentPid: 1,
+        role: 'webview_browser',
+        profile: 'пул 0',
+        cpuPercent: 1,
+        workingSetBytes: 100,
+        privateBytes: 50
+      },
+      {
+        pid: 3,
+        parentPid: 2,
+        role: 'webview_gpu',
+        profile: 'пул 0',
+        cpuPercent: 2,
+        workingSetBytes: 200,
+        privateBytes: 80
+      },
+      {
+        pid: 4,
+        parentPid: 1,
+        role: 'webview_browser',
+        profile: 'профиль abc',
+        cpuPercent: 0.5,
+        workingSetBytes: 120,
+        privateBytes: 60
+      },
+      {
+        pid: 5,
+        parentPid: 4,
+        role: 'webview_renderer',
+        profile: 'профиль abc',
+        cpuPercent: 1.5,
+        workingSetBytes: 180,
+        privateBytes: 90
+      }
+    ];
+    const { groups, processes: withGroups } = processGroups({ processes });
+    expect(groups.map(group => [group.rootPid, group.rootRole, group.processCount])).toEqual([
+      [1, 'main', 1],
+      [4, 'webview', 2],
+      [2, 'webview', 2]
+    ]);
+    expect(groups[1].privateBytes).toBe(150);
+    expect(withGroups.find(process => process.pid === 3).groupPid).toBe(2);
+    expect(withGroups.find(process => process.pid === 5).groupPid).toBe(4);
+  });
+
+  it('рисует подробную таблицу с группами, родителем, запуском и пиком памяти', () => {
+    const root = mountRenderRoot();
     renderProcessesSnapshot(root, snapshot, { detailed: true });
     const rows = [...root.querySelectorAll('[data-processes-detail-row]')];
     expect(rows).toHaveLength(3);
     expect(rows[0].textContent).toContain('70.0 МБ');
     expect(rows[0].textContent).toContain('45.0 МБ');
-    expect(rows[1].textContent).toContain('нет доступа');
+    expect(root.querySelector('[data-processes-detail-row][data-pid="11"]').textContent).toContain('нет доступа');
     expect(root.querySelector('thead').textContent).toContain('Родитель');
     expect(root.querySelector('thead').textContent).toContain('Запущен');
     expect(root.querySelector('thead').textContent).toContain('Пик');
+    expect(root.querySelectorAll('[data-processes-group]')).toHaveLength(3);
+    expect(root.textContent).toContain('Твиноферма · основное окно');
+    expect(root.textContent).toContain('WebView2 · пул 2');
   });
 
-  it('опрашивает процессы только пока блок открыт и виден', async () => {
+  it('не запускает опрос в настройках, пока подробное окно не открыто', async () => {
     vi.useFakeTimers();
-    const panel = mountPanel(false);
-    mocks.invoke.mockResolvedValue(snapshot);
+    mountSettingsPage();
     bindProcessesPanel();
-    expect(mocks.invoke).not.toHaveBeenCalled();
-    panel.open = true;
-    await vi.advanceTimersByTimeAsync(0);
-    expect(mocks.invoke).toHaveBeenCalledTimes(1);
-    expect(panel.querySelectorAll('[data-processes-row]')).toHaveLength(3);
-    panel.open = false;
-    panel.dispatchEvent(new Event('toggle'));
     await vi.advanceTimersByTimeAsync(10_000);
-    expect(mocks.invoke).toHaveBeenCalledTimes(1);
+    expect(mocks.invoke).not.toHaveBeenCalled();
     vi.useRealTimers();
   });
 
   it('открывает подробное модальное окно и останавливает опрос после закрытия', async () => {
     vi.useFakeTimers();
-    mountPanel(false);
+    mountSettingsPage();
     mocks.invoke.mockResolvedValue(snapshot);
     bindProcessesPanel();
     document.getElementById('processes-open-modal').click();
@@ -186,6 +248,7 @@ describe('Процессы Твинофермы в настройках', () => 
     const overlay = document.querySelector('.modal-overlay');
     expect(overlay).not.toBeNull();
     expect(overlay.querySelectorAll('[data-processes-detail-row]')).toHaveLength(3);
+    expect(overlay.querySelectorAll('[data-processes-group]')).toHaveLength(3);
     expect(overlay.textContent).toContain('Процессы Твинофермы — подробно');
     expect(overlay.textContent).toContain('Родитель');
     expect(overlay.textContent).toContain('Пик');
@@ -199,23 +262,17 @@ describe('Процессы Твинофермы в настройках', () => 
     vi.useRealTimers();
   });
 
-  it('не запускает опрос у закрытого блока и умеет показать недоступность', async () => {
+  it('в браузерном режиме показывает недоступность без запуска IPC', async () => {
     vi.useFakeTimers();
-    const panel = mountPanel(false);
-    bindProcessesPanel();
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(mocks.invoke).not.toHaveBeenCalled();
+    mountSettingsPage();
     delete window.__TAURI_INTERNALS__;
-    const root = document.getElementById('processes-panel');
-    renderProcessesSnapshot(root, { supported: false, warning: 'Только Windows' });
-    expect(root.querySelector('#processes-summary').textContent).toContain('Только Windows');
-    expect(root.querySelector('#processes-table-wrap').innerHTML).toBe('');
-    panel.open = true;
-    panel.getClientRects = () => [{}];
-    panel.dataset.processesBound = '';
     bindProcessesPanel();
-    panel.dispatchEvent(new Event('toggle'));
+    document.getElementById('processes-open-modal').click();
     await vi.advanceTimersByTimeAsync(0);
+    const overlay = document.querySelector('.modal-overlay');
+    expect(overlay.textContent).toContain('доступна только в настольной версии');
+    expect(mocks.invoke).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(10_000);
     expect(mocks.invoke).not.toHaveBeenCalled();
     vi.useRealTimers();
   });
