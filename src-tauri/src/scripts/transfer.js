@@ -121,9 +121,10 @@
       var info = parseLabel(label);
       var source = sourceOf(row);
       var avail = availabilityOf(row, block);
-      var image = block.querySelector('img[src]');
+      var image = TF.q('transfer.image', row);
       var imageUrl = '';
-      try { imageUrl = image && String(image.getAttribute('src') || '').trim() ? new URL(image.getAttribute('src'), location.href).href : ''; } catch (_) {}
+      var rawImage = image && String(image.getAttribute('src') || '').trim();
+      try { imageUrl = rawImage ? new URL(rawImage.indexOf('//') === 0 ? 'https:' + rawImage : rawImage, location.href).href : ''; } catch (_) {}
       if (!box || box.disabled) {
         out.locked++;
         if (avail) {

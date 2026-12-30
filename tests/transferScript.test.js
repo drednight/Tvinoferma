@@ -254,6 +254,22 @@ describe('transfer.js: scan (только чтение)', () => {
     });
   });
 
+  it('берёт иконку предмета из строки сайта, даже если у img нет alt/title', () => {
+    const html = editDom(fixture('site-promoitems.html'), d => {
+      const row = [...d.querySelectorAll('table.promo_items tr')].find(tr =>
+        tr.querySelector('.item_input_block label')?.textContent.includes('Тайная пилюля: Покой')
+      );
+      const img = row.querySelector('.img_item_cont img');
+      img.setAttribute('src', '//cdn.pwonline.ru/img/promo_items/item_55555.png');
+      img.removeAttribute('alt');
+      img.removeAttribute('title');
+    });
+    const r = run(html, 'scan');
+    expect(r.data.items.find(i => i.name === 'Тайная пилюля: Покой').image).toBe(
+      'https://cdn.pwonline.ru/img/promo_items/item_55555.png'
+    );
+  });
+
   it('название без количества: qty = 1', () => {
     const html = editDom(fixture('site-promoitems.html'), d => {
       const l = d.querySelector('.item_input_block label');

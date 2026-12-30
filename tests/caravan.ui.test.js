@@ -633,6 +633,34 @@ it('initial plan is a chest-count table, unknown before the website check and ob
   expect($('.caravan-plan-table tbody').textContent).toContain('7 шт.');
 });
 
+it('remembers reward icons returned from the chest page for future scans and transfers', async () => {
+  const reward = 'Неведомый камень x 5';
+  const image = 'https://cdn.pwonline.ru/img/promo_items/item_777.png';
+  mocks.invoke.mockImplementation(async (_, args) => {
+    const chest = {
+      cartId: '7',
+      name: 'Сундук',
+      mode: 'all',
+      rewards: [reward],
+      rewardImages: args.dryRun ? {} : { [reward]: image },
+      state: args.dryRun ? 'found' : 'opened',
+      items: []
+    };
+    return reply(args.charId, {
+      status: args.dryRun ? 'dry_run' : 'success',
+      dryRun: !!args.dryRun,
+      clicked: !args.dryRun,
+      found: 1,
+      opened: args.dryRun ? 0 : 1,
+      chests: [chest]
+    });
+  });
+  openCaravanDialog({ ids: ['a'] });
+  await scanAndOpen();
+  await wait(150);
+  expect(JSON.parse(localStorage.getItem('tf_item_icons_v1') || '{}')['неведомый камень']).toBe(image);
+});
+
 it('keeps the exact plan/table DOM through counting, opening and results; controls are locked only while running', async () => {
   let finish;
   mocks.invoke.mockImplementation(

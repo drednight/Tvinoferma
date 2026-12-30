@@ -1,4 +1,4 @@
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { siteItemImage, siteItemIconHtml } from '../js/modules/automation/siteItemIcon.js';
 import { buildScript, fixture, runPageScript } from './helpers/pageScript.js';
@@ -65,6 +65,16 @@ it('берёт иконки известных предметов из игро�
   const rendered = siteItemIconHtml('https://cdn.pwonline.ru/img/promo_items/item_1.png', 'Осколок сумеречной души');
   expect(rendered).toContain('game-item-icon');
   expect(rendered).not.toContain('<img');
+});
+
+it('crops the framed site preview to the inner icon, excluding its dark 2px border', () => {
+  const css = readFileSync('css/core/components.css', 'utf8');
+  const block = css.match(/\.site-item-icon--framed img\s*\{([^}]*)\}/)?.[1] || '';
+  expect(block).toContain('428.5714%');
+  expect(block).toContain('285.7143%');
+  expect(block).not.toContain('width: 120px');
+  const workspaceCss = readFileSync('css/modules/scriptWorkspace.css', 'utf8');
+  expect(workspaceCss).not.toMatch(/\.chest-(?:reward-chip|wish-option|wish-chip)[^{]*\.site-item-icon img/);
 });
 
 it('crops only the framed promo item preview to its central icon, shared by shop and transfer', () => {

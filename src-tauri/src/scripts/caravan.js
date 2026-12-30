@@ -50,15 +50,30 @@
     }
   }
   var pageItemImages = {};
+  function rememberImage(name, url) {
+    var key = itemKey(name);
+    if (key && !pageItemImages[key]) pageItemImages[key] = url;
+  }
+  function labelName(label) {
+    if (!label) return '';
+    var clone = label.cloneNode(true);
+    var untilEl = TF.q('transfer.until', clone);
+    if (untilEl) untilEl.remove();
+    var text = squash(clone.textContent);
+    var m = TF.match('transfer.item', text);
+    return squash(m ? m[1] : text);
+  }
   function collectItemImages() {
     pageItemImages = {};
     TF.qa('caravan.image').forEach(function (img) {
       var url = absUrl(img.getAttribute('src'));
       if (!url) return;
-      var name = squash(img.getAttribute('alt') || img.getAttribute('title') || '');
-      var key = itemKey(name);
-      if (!key || pageItemImages[key]) return;
-      pageItemImages[key] = url;
+      var altName = squash(img.getAttribute('alt') || img.getAttribute('title') || '');
+      if (altName) rememberImage(altName, url);
+      var row = img.closest ? img.closest('tr') : null;
+      var label = row ? TF.q('transfer.label', row) : null;
+      var name = labelName(label);
+      if (name) rememberImage(name, url);
     });
   }
   function cartIdOf(url) {
@@ -69,6 +84,8 @@
 
   function containerOf(box) {
     if (box && box.closest) {
+      var row = box.closest('tr');
+      if (row) return row;
       var c = box.closest('.promo_container');
       if (c) return c;
       var table = box.closest('table');
@@ -197,7 +214,15 @@
 
       if (mode === 'fill') {
         itemBoxes.forEach(function (b) { b.checked = planned.targets.indexOf(b) !== -1; });
-        report({ state: 'ready', cartId: wantId, count: planned.targets.length, names: planned.names, sig: hash(bodyText.toLowerCase()) }, null);
+        collectItemImages();
+        var rewardImages = {};
+        if (Array.isArray(cfg.allRewards)) {
+          cfg.allRewards.forEach(function (reward) {
+            var mapped = pageItemImages[itemKey(reward)];
+            if (mapped) rewardImages[String(reward)] = mapped;
+          });
+        }
+        report({ state: 'ready', cartId: wantId, count: planned.targets.length, names: planned.names, sig: hash(bodyText.toLowerCase()), rewardImages: rewardImages }, null);
         return;
       }
 

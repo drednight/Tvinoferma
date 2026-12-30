@@ -647,10 +647,6 @@
   height: 18px;
   flex-basis: 18px;
 }
-.promo-reward-row--icon > .site-item-icon--framed img {
-  width: 68px;
-  height: 45px;
-}
 
 /* Shared by gifts and transfers; independent of shop layout. */
 .site-item-icon {
@@ -676,7 +672,8 @@
   border-radius: 4px;
 }
 
-/* The 120×80 website preview contains a small centred icon, not item artwork. */
+/* The 120×80 website preview has a centred 32×32 icon inside a 2px dark frame.
+   Show the inner 28×28 so site icons match the unframed local artwork. */
 .site-item-icon--framed {
   position: relative;
   width: 32px;
@@ -688,8 +685,8 @@
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 120px;
-  height: 80px;
+  width: 428.5714%;
+  height: 285.7143%;
   max-width: none;
   max-height: none;
   transform: translate(-50%, -50%);

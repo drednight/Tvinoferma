@@ -865,10 +865,11 @@
   align-items: center;
   gap: 8px;
 }
-.chest-card-head .site-item-icon img {
+.chest-card-head .site-item-icon {
+  --icon-size: 42px;
   width: 42px;
   height: 42px;
-  object-fit: contain;
+  flex-basis: 42px;
 }
 .chest-card-head .game-item-icon {
   --icon-size: 42px;
@@ -907,12 +908,13 @@
   border-radius: var(--radius-xs);
   background: rgba(255, 255, 255, 0.03);
 }
-.chest-reward-chip .site-item-icon img,
-.chest-wish-option .site-item-icon img,
-.chest-wish-chip .site-item-icon img {
+.chest-reward-chip .site-item-icon,
+.chest-wish-option .site-item-icon,
+.chest-wish-chip .site-item-icon {
+  --icon-size: 24px;
   width: 24px;
   height: 24px;
-  object-fit: contain;
+  flex-basis: 24px;
 }
 .chest-reward-chip .game-item-icon,
 .chest-wish-option .game-item-icon,
@@ -950,10 +952,11 @@
 .chest-rules-card .chest-choice-block {
   background: rgba(0, 0, 0, 0.12);
 }
-.chest-rules-card .chest-choice-head .site-item-icon img {
+.chest-rules-card .chest-choice-head .site-item-icon {
+  --icon-size: 26px;
   width: 26px;
   height: 26px;
-  object-fit: contain;
+  flex-basis: 26px;
 }
 .chest-rules-card .chest-choice-head .game-item-icon {
   --icon-size: 26px;

@@ -30,7 +30,8 @@ import {
   normalizeWishlist,
   resolveAccountChoice
 } from './caravanCore.js';
-import { siteItemIconHtml } from './siteItemIcon.js';
+import { siteItemIconHtml, siteItemImage } from './siteItemIcon.js';
+import { rememberItemIcon } from './itemIconCache.js';
 import { runCaravanBatch } from './caravanRunner.js';
 import { chipsHtml, noteHtml, progressHtml, sectionHtml, setProgress } from './scriptUi.js';
 import { makeScriptReport } from './scriptReport.js';
@@ -667,6 +668,17 @@ export function openCaravanDialog({ ids = [] } = {}) {
 
   /* --------------------------- запуск ---------------------------- */
 
+  function rememberRewardImages(rows) {
+    for (const row of rows || []) {
+      for (const chest of row?.chests || []) {
+        for (const [reward, image] of Object.entries(chest?.rewardImages || {})) {
+          const url = siteItemImage(image);
+          if (url) rememberItemIcon(parseRewardText(reward).name, url);
+        }
+      }
+    }
+  }
+
   async function start(chars, { dry = false, historyReports = [] } = {}) {
     const { scriptSettings } = await import('../sync/syncManager.js');
     const { retries, retryDelayMs } = scriptSettings();
@@ -734,6 +746,7 @@ export function openCaravanDialog({ ids = [] } = {}) {
     }
 
     task.setScriptReport(makeScriptReport('caravan', rows, { dryRun: dry }));
+    rememberRewardImages(rows);
     task.finish(summaryText(rows, { dry, stopped: signal.cancelled }), taskLevel(rows));
     lastReports = [...historyReports, { ...makeScriptReport('caravan', rows, { dryRun: dry }), at: task.startedAt }];
     if (!dry && !openAll) {

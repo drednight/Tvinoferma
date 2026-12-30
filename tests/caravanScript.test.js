@@ -79,6 +79,21 @@ describe('caravan.js: чтение инвентаря (scan, только чте
     expect(bag.rewardImages['Томик стихов: Неуязвимость x 20']).toBeUndefined();
   });
 
+  it('берёт иконку награды по подписи строки сайта, даже без alt/title', () => {
+    const html = editDom(list(), doc => {
+      const row = [...doc.querySelectorAll('table.promo_items tr')].find(tr =>
+        tr.querySelector('.item_input_block label')?.textContent.includes('Купон «Гнев Джонса»')
+      );
+      const img = row.querySelector('.img_item_cont img');
+      img.setAttribute('src', '//cdn.pwonline.ru/img/promo_items/item_545327541.png');
+      img.removeAttribute('alt');
+      img.removeAttribute('title');
+    });
+    const r = run(html);
+    const bag = r.data.chests.find(c => c.cartId === '43930759');
+    expect(bag.rewardImages['Купон «Гнев Джонса»']).toBe('https://cdn.pwonline.ru/img/promo_items/item_545327541.png');
+  });
+
   it('в инвентаре нет сундуков → пустой список, но страница прочитана', () => {
     const html = editDom(list(), doc => {
       doc.querySelectorAll('.chest_input_block').forEach(b => b.remove());
@@ -176,6 +191,33 @@ describe('caravan.js: отметка предметов сундука (fill)', 
       doc.querySelectorAll('input[type="submit"], .chest_submit_button').forEach(b => b.remove())
     );
     expect(run(html, { mode: 'fill', cartId: '43915985' }, CHEST_URL).error).toBe('button_not_found');
+  });
+
+  it('возвращает иконки наград со страницы сундука по их названиям', () => {
+    const html = editDom(chest(), doc => {
+      doc.querySelectorAll('.img_item_cont img').forEach(img => {
+        const alt = img.getAttribute('alt') || '';
+        if (alt === 'Серебряный камень жребия') {
+          img.setAttribute('src', '//cdn.pwonline.ru/img/promo_items/item_75998.png');
+        } else if (alt === 'Самоцвет грез (оружие)') {
+          img.setAttribute('src', '//cdn.pwonline.ru/img/promo_items/item_50410.png');
+        }
+      });
+    });
+    const r = run(
+      html,
+      {
+        mode: 'fill',
+        cartId: '43915985',
+        allRewards: ['Серебряный камень жребия x 5', 'Самоцвет грез (оружие)', 'Самоцвет грез (реликвия)']
+      },
+      CHEST_URL
+    );
+    expect(r.error).toBeNull();
+    expect(r.data.rewardImages).toEqual({
+      'Серебряный камень жребия x 5': 'https://cdn.pwonline.ru/img/promo_items/item_75998.png',
+      'Самоцвет грез (оружие)': 'https://cdn.pwonline.ru/img/promo_items/item_50410.png'
+    });
   });
 
   it('выбор одной награды: отмечает только совпавший предмет (пробелы у x не важны)', () => {

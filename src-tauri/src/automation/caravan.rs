@@ -95,13 +95,8 @@ fn classify_scan(res: Wait) -> Result<Scan, (&'static str, String)> {
                     };
                     let mut rewards: Vec<String> = Vec::new();
                     for r in c["rewards"].as_array().unwrap_or(&Vec::new()) {
-                        let text: String = r
-                            .as_str()
-                            .unwrap_or("")
-                            .trim()
-                            .chars()
-                            .take(160)
-                            .collect();
+                        let text: String =
+                            r.as_str().unwrap_or("").trim().chars().take(160).collect();
                         if !text.is_empty() && !rewards.contains(&text) {
                             rewards.push(text);
                         }
@@ -120,9 +115,7 @@ fn classify_scan(res: Wait) -> Result<Scan, (&'static str, String)> {
                                 .chars()
                                 .take(500)
                                 .collect();
-                            if !reward.is_empty()
-                                && !image.is_empty()
-                                && rewards.contains(&reward)
+                            if !reward.is_empty() && !image.is_empty() && rewards.contains(&reward)
                             {
                                 reward_images.insert(reward, image);
                             }
@@ -185,6 +178,7 @@ fn classify_scan(res: Wait) -> Result<Scan, (&'static str, String)> {
 struct Filled {
     count: u64,
     names: Vec<String>,
+    reward_images: HashMap<String, String>,
 }
 
 /// Итог отметки предметов на странице сундука.
@@ -195,6 +189,22 @@ fn classify_fill(res: Wait) -> Result<Filled, (&'static str, String)> {
         Some((None, data))
             if data["state"] == "ready" && data["count"].as_u64().unwrap_or(0) > 0 =>
         {
+            let mut reward_images: HashMap<String, String> = HashMap::new();
+            if let Some(map) = data["rewardImages"].as_object() {
+                for (reward, image) in map.iter().take(50) {
+                    let reward: String = reward.trim().chars().take(160).collect();
+                    let image: String = image
+                        .as_str()
+                        .unwrap_or("")
+                        .trim()
+                        .chars()
+                        .take(500)
+                        .collect();
+                    if !reward.is_empty() && !image.is_empty() {
+                        reward_images.insert(reward, image);
+                    }
+                }
+            }
             Ok(Filled {
                 count: data["count"].as_u64().unwrap_or(0),
                 names: data["names"]
@@ -205,6 +215,7 @@ fn classify_fill(res: Wait) -> Result<Filled, (&'static str, String)> {
                             .collect()
                     })
                     .unwrap_or_default(),
+                reward_images,
             })
         }
         Some((None, _)) => Err(("error", "bad_response".to_string())),
@@ -414,7 +425,7 @@ pub async fn open_caravan_chests(
     }
 
     // 2. Каждый сундук: отметить все предметы и нажать кнопку один раз
-    let todo: Vec<Chest> = scan
+    let mut todo: Vec<Chest> = scan
         .chests
         .iter()
         .take(max_chests.unwrap_or(MAX_CHESTS))
@@ -422,7 +433,7 @@ pub async fn open_caravan_chests(
         .collect();
     let mut states: Vec<(Chest, &'static str, Option<String>, Vec<String>)> = Vec::new();
     let mut stop: Option<(&'static str, String)> = None;
-    for chest in &todo {
+    for chest in &mut todo {
         if stop.is_some() {
             // дальше идти нельзя (нет входа / проверка безопасности): остальные не трогаем
             states.push((chest.clone(), "found", None, vec![]));
@@ -471,7 +482,10 @@ pub async fn open_caravan_chests(
             &app,
             &scope,
             "step",
-            format!("Открываю сундук «{}» {} (до {})", shown_name, chest.cart_id, chest.until),
+            format!(
+                "Открываю сундук «{}» {} (до {})",
+                shown_name, chest.cart_id, chest.until
+            ),
         );
         navigate_scoped(task.window(), &url, &scope).await?;
         let fill = eval_and_wait(
@@ -480,6 +494,7 @@ pub async fn open_caravan_chests(
                 "mode": "fill",
                 "cartId": chest.cart_id,
                 "rewards": wanted,
+                "allRewards": &chest.rewards,
             })),
             PREFIX,
             timeout,
@@ -507,6 +522,11 @@ pub async fn open_caravan_chests(
                 continue;
             }
         };
+        for (reward, image) in &filled.reward_images {
+            if chest.rewards.iter().any(|item| item == reward) {
+                chest.reward_images.insert(reward.clone(), image.clone());
+            }
+        }
 
         let _ = task.window().eval(CLEAR_HASH);
         let click_cfg = json!({
@@ -761,6 +781,32 @@ mod tests {
     }
 
     #[test]
+    fn fill_reads_reward_images_from_the_chest_page() {
+        let ready = json!({
+            "state": "ready",
+            "count": 1,
+            "names": ["Серебряный камень жребия x5"],
+            "rewardImages": {
+                "Серебряный камень жребия x 5": "https://cdn.pwonline.ru/img/promo_items/item_75998.png",
+                "Лишний": "https://cdn.pwonline.ru/img/promo_items/item_1.png",
+                "Пусто": 5
+            }
+        });
+        let f = classify_fill(ok(ready)).unwrap();
+        assert_eq!(
+            f.reward_images
+                .get("Серебряный камень жребия x 5")
+                .map(String::as_str),
+            Some("https://cdn.pwonline.ru/img/promo_items/item_75998.png")
+        );
+        assert_eq!(
+            f.reward_images.get("Лишний").map(String::as_str),
+            Some("https://cdn.pwonline.ru/img/promo_items/item_1.png")
+        );
+        assert!(!f.reward_images.contains_key("Пусто"));
+    }
+
+    #[test]
     fn final_status_is_decided_by_the_rechecked_list() {
         assert_eq!(final_status(0, None, false), "nothing");
         assert_eq!(final_status(0, None, true), "error");
@@ -790,14 +836,20 @@ mod tests {
         let c = &s.chests[0];
         assert_eq!(c.name, "Подарочный мешок");
         assert_eq!(c.mode, "one");
-        assert_eq!(c.rewards, vec!["Томик A".to_string(), "Купон B".to_string()]);
+        assert_eq!(
+            c.rewards,
+            vec!["Томик A".to_string(), "Купон B".to_string()]
+        );
         assert_eq!(
             c.reward_images.get("Томик A").map(String::as_str),
             Some("https://cdn.pwonline.ru/img/promo_items/item_1.png")
         );
         assert!(!c.reward_images.contains_key("Лишний"));
         assert!(!c.reward_images.contains_key("Купон B"));
-        assert_eq!(c.image, "https://cdn.pwonline.ru/img/promo_items/chest_1.png");
+        assert_eq!(
+            c.image,
+            "https://cdn.pwonline.ru/img/promo_items/chest_1.png"
+        );
     }
 
     #[test]

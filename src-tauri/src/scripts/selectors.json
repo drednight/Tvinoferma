@@ -50,6 +50,7 @@
     "transfer.content": ["#content_body"],
     "transfer.form": [".js-transfer-form"],
     "transfer.row": ["table.promo_items tr"],
+    "transfer.image": [".img_item_cont img"],
     "transfer.itemBlock": [".item_input_block"],
     "transfer.chest": [".chest_input_block", "a[href*=\"do=activate\"]"],
     "transfer.label": ["label"],
