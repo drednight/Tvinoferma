@@ -37,7 +37,11 @@ const START_DELAY_MS = 60 * 1000;
 const MSK_OFFSET_MS = 3 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-import { currentGuildRefresh } from './refreshBridge.js';
+import { currentGuildRefresh, setGuildRefresh } from './refreshBridge.js';
+
+// Совместимость для внешних вызовов и тестов: панель «Сегодня» регистрирует
+// свою перерисовку через этот мост.
+export { setGuildRefresh };
 let backgroundStarted = false;
 /** Окно клана было поднято приложением ради входа — после успешного входа его стоит спрятать. */
 let loginPromptShown = false;

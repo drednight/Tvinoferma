@@ -29,8 +29,6 @@ jobs:
       - run: npm run lint
       - run: npm run format:check
       - run: npm run typecheck
-      - if: github.event_name == 'push'
-        run: npx vitest run tests/cloudSnapshotFile.test.js tests/cloudSnapshotFilePanel.ui.test.js
       - run: npm run build
 
   frontend-tests:

@@ -44,6 +44,9 @@ mod auth;
 mod automation;
 mod autostart;
 mod balance;
+// Облачная синхронизация Google/Яндекс отключена: модули оставлены для
+// будущего включения и очистки старых записей при заводском сбросе, команды
+// не зарегистрированы в invoke_handler.
 #[cfg(windows)]
 mod cloud_credential_binding;
 #[cfg(windows)]
@@ -342,9 +345,6 @@ pub fn run() {
             commands::backup::inspect_backup,
             commands::backup::restore_backup,
             commands::backup::delete_backup,
-            commands::cloud_simple_key::cloud_simple_key_read,
-            commands::cloud_simple_key::cloud_simple_key_remember,
-            commands::cloud_simple_key::cloud_simple_key_forget,
             commands::secrets::secrets_available,
             commands::secrets::secrets_diagnostics,
             commands::secrets::secrets_write_probe,
@@ -359,36 +359,6 @@ pub fn run() {
             external_api::external_api_reply,
             external_api::external_api_audit,
             external_api::external_api_clear_audit,
-            // Экспериментальная локальная авторизация; обмен файлами ещё не подключён.
-            commands::cloud_credentials::cloud_credential_read,
-            commands::cloud_credentials::cloud_credential_binding_read,
-            commands::cloud_credentials::cloud_credential_install,
-            commands::cloud_credentials::cloud_credential_compare_exchange,
-            commands::cloud_credentials::cloud_credential_forget,
-            commands::cloud_credentials::cloud_credential_logout,
-            commands::cloud_credentials::cloud_credential_resume,
-            commands::cloud_credentials::cloud_credential_forget_if_unbound,
-            // Экспериментальный ключ данных; настройка в UI ещё не реализована.
-            commands::cloud_dataset_binding::cloud_dataset_binding_read,
-            commands::cloud_dataset_binding::cloud_dataset_binding_install,
-            commands::cloud_dataset_binding::cloud_dataset_binding_forget,
-            commands::cloud_key_state::cloud_key_state_read,
-            commands::cloud_key_state::cloud_key_state_install,
-            commands::cloud_key_state::cloud_key_state_compare_exchange,
-            commands::cloud_key_state::cloud_key_state_forget,
-            // Экспериментальная очередь первого снимка; автосинхронизация ещё не готова.
-            commands::cloud_outbox::cloud_outbox_read,
-            commands::cloud_outbox::cloud_outbox_install_initial,
-            commands::cloud_outbox::cloud_outbox_compare_exchange,
-            // Диагностика и первый вход OAuth; синхронизация пока не включена.
-            commands::cloud_oauth::cloud_oauth_callback_begin,
-            commands::cloud_oauth::cloud_oauth_callback_poll,
-            commands::cloud_oauth::cloud_oauth_callback_cancel,
-            commands::cloud_oauth_transport::cloud_oauth_network,
-            commands::cloud_google_client::cloud_google_client_read,
-            commands::cloud_google_client::cloud_google_client_import,
-            // Экспериментальные операции с версиями; UI и очередь не подключены.
-            commands::cloud_disk_transport::cloud_disk_network,
             // полный сброс: «Вернуть к заводским настройкам»
             commands::factory_reset::factory_reset,
             // трей

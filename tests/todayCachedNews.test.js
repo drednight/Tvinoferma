@@ -19,12 +19,12 @@ it('preserves the editorial order of cached official news', async () => {
   expect(siteFeedSnapshot().articles.map(a => a.id)).toEqual(['9151', '9154', '9152']);
 });
 
-it('keeps cross-PC UI hidden and inert in the main application', () => {
+it('does not include cross-PC cloud sync UI in the main application', () => {
   const html = readFileSync('index.html', 'utf8');
   const doc = new DOMParser().parseFromString(html, 'text/html');
-  const panel = doc.getElementById('cloud-registration-panel');
-  expect(panel.hidden).toBe(true);
-  expect(panel.hasAttribute('inert')).toBe(true);
+  expect(doc.getElementById('cloud-registration-panel')).toBeNull();
+  expect(doc.getElementById('cloud-copy-badge')).toBeNull();
+  expect(doc.getElementById('cloud-legacy-template')).toBeNull();
 });
 
 it('does not reuse old numerically sorted news caches', async () => {

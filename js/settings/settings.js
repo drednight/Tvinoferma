@@ -1,10 +1,6 @@
 import { bindTodayLayoutPanel } from './todayLayoutPanel.js';
 import { linkProfileOptions } from '../core/linkBrowser.js';
-import { openLegacyCloudRecovery } from '../modules/cloudSync/ui/legacyRecoveryPanel.js';
 // js/settings/settings.js
-
-import { bindCloudDiagnosticsPanel } from '../modules/cloudSync/ui/cloudDiagnosticsPanel.js';
-import { bindStandaloneFilePanel } from '../modules/cloudSync/ui/standaloneFilePanel.js';
 
 import {
   getAdapter,
@@ -48,16 +44,6 @@ import { refreshFreshnessLabels, formatHoursSpan } from '../core/freshness.js';
 import { rescheduleUpdates } from '../desktop/updater.js';
 import { refreshUpdateSchedule } from '../desktop/updateUi.js';
 import { resolveUpdateMode } from '../desktop/updateSchedule.js';
-import { bindCloudRegistrationCheck } from '../modules/cloudSync/ui/registrationCheckPanel.js';
-import { hasSnapshotFileMode } from '../modules/cloudSync/snapshotFileState.js';
-import { bindSnapshotHistoryArchivePanel } from '../modules/cloudSync/ui/snapshotHistoryArchivePanel.js';
-import { bindSnapshotFilePrivatePanel } from '../modules/cloudSync/ui/snapshotFilePrivatePanel.js';
-import { bindSnapshotFilePanel } from '../modules/cloudSync/ui/snapshotFilePanel.js';
-import { bindCloudReviewPanel } from '../modules/cloudSync/ui/cloudReviewPanel.js';
-import { bindInitialCloudPanel } from '../modules/cloudSync/ui/initialCloudPanel.js';
-import { bindCloudActivityPanel } from '../modules/cloudSync/ui/cloudActivityPanel.js';
-import { bindCloudPublicationPanel } from '../modules/cloudSync/ui/cloudPublicationPanel.js';
-import { bindPrivateTransferPanel } from '../modules/cloudSync/ui/privateTransferPanel.js';
 import { duplicateBackupToken, openDuplicateContactBackup } from './duplicateContactBackup.js';
 import '../modules/automation/promoLogView.js'; // виды логов «Промокоды», «Передачи» и «Подарки»
 import '../modules/automation/transferLogView.js';
@@ -684,44 +670,6 @@ function bindSettingInputs() {
 
 export function bindSettings() {
   bindTodayLayoutPanel();
-  const cloudEnabled = !document.getElementById('cloud-registration-panel')?.hidden;
-  if (cloudEnabled) {
-    bindCloudRegistrationCheck({ desktop: isTauri() });
-    const standaloneFiles = bindStandaloneFilePanel({ desktop: isTauri() });
-    let legacyBound = false;
-    const bindLegacy = () => {
-      if (legacyBound) return;
-      legacyBound = true;
-      bindSnapshotFilePanel({ desktop: isTauri() });
-      bindSnapshotFilePrivatePanel({ desktop: isTauri() });
-      bindSnapshotHistoryArchivePanel({ desktop: isTauri() });
-      // The old merge/auto-publication controls remain available only for legacy recovery.
-      const fileMode = !!document.getElementById('cloud-file-panel');
-      const cloudReviewPanel = bindCloudReviewPanel({ desktop: isTauri(), startup: !fileMode });
-      bindInitialCloudPanel({ desktop: isTauri(), reviewPanel: cloudReviewPanel });
-      bindCloudPublicationPanel({ desktop: isTauri(), disableAutomatic: fileMode });
-      bindPrivateTransferPanel({ desktop: isTauri() });
-      const legacyControls = /** @type {HTMLFieldSetElement|null} */ (document.getElementById('cloud-legacy-controls'));
-      if (legacyControls) {
-        const refreshLegacy = () => {
-          legacyControls.disabled = hasSnapshotFileMode(
-            state.settings,
-            /** @type {HTMLSelectElement} */ (document.getElementById('cloud-registration-provider'))?.value
-          );
-        };
-        refreshLegacy();
-        window.addEventListener('tf-persisted', refreshLegacy);
-        window.addEventListener('tf-cloud-applied', refreshLegacy);
-        document.getElementById('cloud-registration-provider')?.addEventListener('change', refreshLegacy);
-      }
-    };
-    document.getElementById('cloud-legacy-open')?.addEventListener('click', () => {
-      openLegacyCloudRecovery(document);
-      bindLegacy();
-    });
-    bindCloudActivityPanel();
-    bindCloudDiagnosticsPanel({ desktop: isTauri(), check: standaloneFiles && (() => standaloneFiles.check(true)) });
-  }
   bindGuides();
   bindExternalApiPanel();
   bindProcessesPanel();

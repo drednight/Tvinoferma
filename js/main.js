@@ -1,7 +1,6 @@
 // js/main.js
 
 import { state, normalizeState } from './core/state.js';
-import { withPreservedScroll } from './core/scrollPreservation.js';
 import {
   loadData,
   persist,
@@ -118,22 +117,6 @@ window.addEventListener('tf-factory-reset-started', () => {
   showStorageReadOnlyWarning('Выполняется сброс локальных данных. Новые изменения не сохраняются до перезапуска.');
 });
 
-// После подтверждённого выборочного применения обновляем видимый раздел и меню.
-window.addEventListener('tf-cloud-applied', () => {
-  applySections(document, state.settings);
-  const active = document.querySelector('.page.active')?.dataset.section;
-  if (active)
-    withPreservedScroll(() => renderActiveTab(active), {
-      scope: document.body,
-      key: () =>
-        `${document.querySelector('.page.active')?.dataset.section || ''}:${
-          document.querySelector('.page[data-section="marathons"]')?.getAttribute('data-view') || ''
-        }`,
-      focus: false
-    });
-  else refreshNavBadges();
-});
-
 window.addEventListener('tf-storage-uncertain', event => {
   const vault = event.detail?.source === 'vault';
   const reset = event.detail?.source === 'reset';
@@ -239,7 +222,7 @@ export async function boot() {
       suppressAutomaticWelcome();
       showStorageReadOnlyWarning(
         conflict
-          ? 'Открытые контакты и данные хранилища ОС различаются. Сохранение остановлено: файл данных и защищённая запись контактов на этом ПК содержат разные значения. Это не ошибка входа в Google или Яндекс. Нажмите «Сравнить контакты и выбрать источник» в этом предупреждении. Выберите актуальный источник после сравнения; перед заменой сохраняются прежние данные. Перезапуск сам по себе конфликт не решает; не удаляйте хранилище ОС и резервные копии.'
+          ? 'Открытые контакты и данные хранилища ОС различаются. Сохранение остановлено: файл данных и защищённая запись контактов на этом ПК содержат разные значения. Нажмите «Сравнить контакты и выбрать источник» в этом предупреждении. Выберите актуальный источник после сравнения; перед заменой сохраняются прежние данные. Перезапуск сам по себе конфликт не решает; не удаляйте хранилище ОС и резервные копии.'
           : 'Учётные данные не удалось безопасно прочитать. Изменения не сохраняются; проверьте хранилище ОС и копии перед перезапуском. Копии state.json могут не содержать контакты.' +
               diagnosticText,
         // Повторное чтение без перезапуска приложения: перезагрузка окна снова проходит старт.
@@ -538,9 +521,6 @@ export async function boot() {
     renderActiveTab('today');
 
     console.log('[BOOT] Application ready.');
-
-    // Только ранее закреплённые облачные наборы: отсутствие привязки не создаёт новый.
-    if (isTauri() && !startupReadOnly) window.dispatchEvent(new CustomEvent('tf-cloud-startup-check'));
 
     // 9. Фоновые проверки при запуске (не блокируют интерфейс). Порядок: сначала «Статус серверов»
     // (публичная страница, аккаунты не нужны), затем проверка сохранённых авторизаций персонажей.
