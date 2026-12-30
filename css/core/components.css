@@ -722,6 +722,16 @@
   border-collapse: collapse;
   font-size: 0.8rem;
 }
+.app-proc-table-detailed {
+  min-width: 1180px;
+}
+.app-proc-modal {
+  display: grid;
+  gap: 4px;
+}
+.app-proc-modal .app-proc-cards {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
 .app-proc-table th,
 .app-proc-table td {
   padding: 8px 9px;
@@ -766,7 +776,8 @@
   color: var(--text-dim);
 }
 @media (max-width: 900px) {
-  .app-proc-cards {
+  .app-proc-cards,
+  .app-proc-modal .app-proc-cards {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

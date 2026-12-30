@@ -20,9 +20,12 @@ pub struct AppProcessInfo {
     pub role: String,
     /// Имя профиля WebView2 (например, основной или профиль скрытого окна).
     pub profile: Option<String>,
+    pub start_time_ms: Option<u64>,
     pub cpu_percent: f64,
     pub working_set_bytes: u64,
+    pub peak_working_set_bytes: u64,
     pub private_bytes: u64,
+    pub pagefile_bytes: u64,
     pub threads: u32,
     pub handles: u32,
     pub io_read_bytes: u64,
@@ -134,6 +137,10 @@ mod imp {
     impl FileTime {
         fn ticks(self) -> u64 {
             (u64::from(self.high) << 32) | u64::from(self.low)
+        }
+        fn unix_ms(self) -> u64 {
+            const WINDOWS_TO_UNIX_MS: u64 = 11_644_473_600_000;
+            self.ticks() / 10_000 - WINDOWS_TO_UNIX_MS
         }
     }
 
@@ -422,9 +429,12 @@ mod imp {
         let handle = open_process(entry.pid);
         let mut accessible = false;
         let mut creation_ticks = 0u64;
+        let mut start_time_ms = None;
         let mut cpu_ticks = 0u64;
         let mut working_set_bytes = 0u64;
+        let mut peak_working_set_bytes = 0u64;
         let mut private_bytes = 0u64;
+        let mut pagefile_bytes = 0u64;
         let mut handles = 0u32;
         let mut io_read_bytes = 0u64;
         let mut io_write_bytes = 0u64;
@@ -448,6 +458,7 @@ mod imp {
                 {
                     accessible = true;
                     creation_ticks = creation.ticks();
+                    start_time_ms = (creation_ticks > 0).then(|| creation.unix_ms());
                     cpu_ticks = kernel.ticks().saturating_add(user.ticks());
                 }
                 let mut memory = ProcessMemoryCountersEx {
@@ -470,7 +481,9 @@ mod imp {
                 ) != 0
                 {
                     working_set_bytes = memory.working_set_size as u64;
+                    peak_working_set_bytes = memory.peak_working_set_size as u64;
                     private_bytes = memory.private_usage as u64;
+                    pagefile_bytes = memory.pagefile_usage as u64;
                 }
                 let mut io = IoCounters::default();
                 if GetProcessIoCounters(handle, &mut io) != 0 {
@@ -509,9 +522,12 @@ mod imp {
                 name: entry.name.clone(),
                 role: role.to_string(),
                 profile,
+                start_time_ms,
                 cpu_percent: percent,
                 working_set_bytes,
+                peak_working_set_bytes,
                 private_bytes,
+                pagefile_bytes,
                 threads: entry.threads,
                 handles,
                 io_read_bytes,
