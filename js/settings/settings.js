@@ -37,6 +37,7 @@ import { balanceSettingsColumns } from './columns.js';
 import { bindGuides } from './guides.js';
 import { bindFeedback } from './feedback.js';
 import { bindExternalApiPanel } from './externalApiPanel.js';
+import { bindProcessesPanel } from './processesPanel.js';
 import { bindWardenSettingsPanel, refreshWardenSettingsPanel } from '../modules/warden/settingsPanel.js';
 import { openExportDialog } from '../data/export.js';
 import { openImportDialog } from '../data/import.js';
@@ -723,6 +724,7 @@ export function bindSettings() {
   }
   bindGuides();
   bindExternalApiPanel();
+  bindProcessesPanel();
   bindWardenSettingsPanel();
   document.getElementById('marathon-site-html')?.addEventListener('change', async event => {
     const input = event.target;

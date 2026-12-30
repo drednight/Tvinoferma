@@ -39,6 +39,7 @@ macro_rules! debug_eprintln {
     }};
 }
 
+mod app_processes;
 mod auth;
 mod automation;
 mod autostart;
@@ -494,6 +495,7 @@ pub fn run() {
             notify::tf_notify,
             notify::tf_notify_check,
             profile::app_build_profile,
+            app_processes::app_processes_snapshot,
             // Встроенный Warden: локальные захват и сводка (ники/проходки/характеристики/небо).
             warden::warden_status,
             warden::warden_capture_start,

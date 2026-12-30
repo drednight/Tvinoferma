@@ -527,6 +527,23 @@
           </div>
           <p class="muted" id="notify-diagnostics" style="margin-top: 8px;"></p>
         </details>
+<details class="panel fold" id="settings-processes">
+          <summary>
+            <h3>🧭 Процессы Твинофермы</h3>
+            <p class="muted">CPU и память приложения вместе с процессами WebView2.</p>
+          </summary>
+          <div id="processes-panel">
+            <p class="muted" style="margin-top: 0;">Учитываются основной процесс Твинофермы, временный помощник администратора и дочерние процессы WebView2. Игровые окна, GameCenter и другие программы не входят. Опрос идёт только пока этот блок открыт и окно настроек видно.</p>
+            <div class="app-proc-summary" id="processes-summary" aria-live="polite">Откройте блок, чтобы измерить потребление.</div>
+            <div class="row gap" style="margin: 10px 0; flex-wrap: wrap; align-items: center;">
+              <button type="button" class="btn secondary small" id="processes-refresh">↻ Обновить</button>
+              <button type="button" class="btn ghost small" id="processes-copy">📋 Скопировать отчёт</button>
+              <span class="muted" id="processes-status" role="status"></span>
+            </div>
+            <div class="app-proc-table-wrap" id="processes-table-wrap"></div>
+            <p class="tf-warn" id="processes-warning" style="margin: 8px 0 0;" hidden></p>
+          </div>
+        </details>
             </div>
           </div>
         </section>

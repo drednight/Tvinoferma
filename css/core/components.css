@@ -679,3 +679,94 @@
   object-fit: fill;
   flex: none;
 }
+
+/* Настройки → Процессы Твинофермы */
+.app-proc-summary {
+  min-height: 42px;
+  color: var(--muted);
+  font-size: 0.84rem;
+}
+.app-proc-cards {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.app-proc-card {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+.app-proc-card span {
+  color: var(--text-dim);
+  font-size: 0.74rem;
+}
+.app-proc-card b {
+  color: var(--text);
+  font-size: 1.05rem;
+  font-variant-numeric: tabular-nums;
+}
+.app-proc-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.app-proc-table-wrap:empty {
+  display: none;
+}
+.app-proc-table {
+  width: 100%;
+  min-width: 780px;
+  border-collapse: collapse;
+  font-size: 0.8rem;
+}
+.app-proc-table th,
+.app-proc-table td {
+  padding: 8px 9px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: middle;
+}
+.app-proc-table thead th {
+  position: sticky;
+  top: 0;
+  background: var(--surface-2);
+  color: var(--text-dim);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.app-proc-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.app-proc-num {
+  text-align: right !important;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.app-proc-role {
+  display: inline-block;
+  padding: 3px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 0.74rem;
+  white-space: nowrap;
+}
+.app-proc-role-main {
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+.app-proc-role-webview_browser,
+.app-proc-role-webview_gpu,
+.app-proc-role-webview_renderer,
+.app-proc-role-webview_utility {
+  color: var(--text-dim);
+}
+@media (max-width: 900px) {
+  .app-proc-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
