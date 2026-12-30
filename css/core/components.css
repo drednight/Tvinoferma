@@ -634,6 +634,23 @@
   height: 18px;
   object-fit: contain;
 }
+.promo-reward-row--icon > .site-item-icon {
+  --icon-size: 18px;
+  align-self: flex-start;
+  width: 18px;
+  height: 18px;
+  flex-basis: 18px;
+  margin-top: 2px;
+}
+.promo-reward-row--icon > .site-item-icon--framed {
+  width: 18px;
+  height: 18px;
+  flex-basis: 18px;
+}
+.promo-reward-row--icon > .site-item-icon--framed img {
+  width: 68px;
+  height: 45px;
+}
 
 /* Shared by gifts and transfers; independent of shop layout. */
 .site-item-icon {

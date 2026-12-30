@@ -1,4 +1,5 @@
 // Read-only extraction. HTML is parsed in an inert document, never inserted into the application.
+import { siteItemImage } from './siteItemIcon.js';
 const SITE = 'https://pwonline.ru';
 const SITE_HOSTS = ['pwonline.ru', 'www.pwonline.ru'];
 // News pages keep promo links on both the main site and the legacy pw.mail.ru host.
@@ -34,6 +35,14 @@ function documentOf(html) {
   // are fetched while parsing HTTP HTML from the news site.
   const template = document.createElement('template');
   template.innerHTML = html;
+  // Keep only the image address in a non-resource placeholder: the site uses
+  // these pictures for reward icons, but the parser must never load them itself.
+  template.content.querySelectorAll('img').forEach(img => {
+    const holder = document.createElement('span');
+    const src = img.getAttribute('src');
+    if (src) holder.setAttribute('data-tf-src', src);
+    img.replaceWith(holder);
+  });
   template.content
     .querySelectorAll(
       'script,style,noscript,iframe,nav,header,footer,img,svg,video,audio,source,object,embed,link,meta,base'
@@ -104,6 +113,127 @@ export function expiryHint(text) {
   }
   return { expiresText: match[0].slice(0, 220), expiresOn };
 }
+const REWARD_INTRO =
+  /(?:состав|содержим|внутри|вы получите|вам достанутся|в награду|код (?:содержит|включает|хранит)|следующие предметы|список подарков)/i;
+const REWARD_TABLE_INTRO =
+  /(?:код (?:хранит|содержит|включает)|(?:стартовый\s+)?набор\s+для|список подарков|вы получите|следующие предметы|состав|содержим|внутри|вам достанутся|в награду)/i;
+const REWARD_INSTRUCTION = /^(?:выберите|активировав|нажмите|откройте|получите|подробнее|описание)(?:\s|[.,:;!?]|$)/i;
+
+function rewardText(element) {
+  const copy = element.cloneNode(true);
+  // На сайте описание находится во всплывающей карточке, не в названии награды.
+  copy.querySelectorAll('.img_item_small_cont, .item-tooltip, [role="tooltip"]').forEach(el => el.remove());
+  return copy.textContent
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^[•–—-]\s*/, '')
+    .replace(/([^\s\d])([×xх]\s*\d)/g, '$1 $2')
+    .trim()
+    .slice(0, 300);
+}
+function safeRewardImage(element) {
+  const holder = element.querySelector('[data-tf-src], img[src]');
+  if (!holder) return '';
+  return siteItemImage(holder.getAttribute('data-tf-src') || holder.getAttribute('src'));
+}
+function validReward(row) {
+  return !!row.text && !REWARD_INSTRUCTION.test(row.text);
+}
+function rewardsFromList(list) {
+  return [...list.querySelectorAll(':scope > li')]
+    .map(li => ({
+      text: rewardText(li),
+      image: safeRewardImage(li)
+    }))
+    .filter(validReward);
+}
+function rewardsFromTooltips(container) {
+  const out = [];
+  const seen = new Set();
+  for (const tooltip of container.querySelectorAll('.img_item_small_cont')) {
+    if (tooltip.parentElement?.closest('.img_item_small_cont')) continue;
+    let node = tooltip.parentElement;
+    while (node && node !== container && node.querySelectorAll('.img_item_small_cont').length > 1) {
+      node = node.parentElement;
+    }
+    if (!node || node === container) node = tooltip.parentElement;
+    const text = rewardText(node);
+    const image = safeRewardImage(tooltip) || safeRewardImage(node);
+    if (!text || seen.has(text) || !validReward({ text, image })) continue;
+    seen.add(text);
+    out.push({ text, image });
+  }
+  return out;
+}
+function previousMeaningfulSibling(element) {
+  let previous = element.previousElementSibling;
+  for (let n = 0; n < 3 && previous && !previous.textContent.trim(); n++) previous = previous.previousElementSibling;
+  return previous;
+}
+function nearestPrecedingCode(element, pins) {
+  let code = null;
+  for (const pin of pins) {
+    if (pin.anchor === element) continue;
+    if (pin.anchor.compareDocumentPosition(element) & 4) code = pin.code;
+  }
+  return code;
+}
+function addRewardRows(map, code, rows) {
+  if (!code || !rows.length) return;
+  const existing = map.get(code) || [];
+  const seen = new Set(existing.map(row => row.text));
+  for (const row of rows) {
+    if (seen.has(row.text)) continue;
+    seen.add(row.text);
+    existing.push(row);
+  }
+  map.set(code, existing);
+}
+function collectRewards(content, pins) {
+  const map = new Map();
+  const rewardLists = new Set();
+  for (const list of content.querySelectorAll('ul,ol')) {
+    if (list.closest('.img_item_small_cont')) continue;
+    const before = previousMeaningfulSibling(list)?.textContent || '';
+    if (!REWARD_INTRO.test(before)) continue;
+    const code = nearestPrecedingCode(list, pins);
+    if (!code) continue;
+    rewardLists.add(list);
+    addRewardRows(map, code, rewardsFromList(list));
+  }
+  for (const table of content.querySelectorAll('table')) {
+    if (table.closest('.img_item_small_cont')) continue;
+    if ([...table.querySelectorAll('ul,ol')].some(list => rewardLists.has(list))) continue;
+    const header = [
+      table.querySelector('caption')?.textContent,
+      table.querySelector('th')?.textContent,
+      table.querySelector('thead')?.textContent,
+      table.querySelector('p,strong')?.textContent,
+      previousMeaningfulSibling(table)?.textContent
+    ]
+      .filter(Boolean)
+      .join(' ');
+    if (!REWARD_TABLE_INTRO.test(header)) continue;
+    const rows = rewardsFromTooltips(table);
+    if (!rows.length) continue;
+    addRewardRows(map, nearestPrecedingCode(table, pins), rows);
+  }
+  // Отдельный блок подарков с кодом в шапке и карточками-строками вместо списка (например, 9179).
+  for (const pin of pins) {
+    if ((map.get(pin.code) || []).length) continue;
+    let node = pin.anchor.parentElement;
+    let rows = [];
+    while (node && node !== content.parentElement) {
+      const codes = new Set(pins.filter(item => node.contains(item.anchor)).map(item => item.code));
+      if (codes.size > 1) break;
+      rows = rewardsFromTooltips(node);
+      if (rows.length) break;
+      node = node.parentElement;
+    }
+    if (rows.length) addRewardRows(map, pin.code, rows);
+  }
+  return map;
+}
 export function articleCodes(html, id) {
   if (!/^\d{1,12}$/.test(String(id))) throw Error('news_request_invalid');
   const doc = documentOf(html);
@@ -113,18 +243,17 @@ export function articleCodes(html, id) {
     doc.body;
   const title = (doc.querySelector('h1')?.textContent || doc.title || 'Новость Perfect World').trim().slice(0, 200);
   if (content === doc.body && !doc.querySelector('h1')) throw Error('news_markup');
+  const pins = [...content.querySelectorAll('a[href]')]
+    .map(anchor => ({ anchor, code: pinCode(anchor.getAttribute('href'), sourceUrl) }))
+    .filter(pin => pin.code);
+  const allCodes = new Set(pins.map(pin => pin.code));
+  const rewardsByCode = collectRewards(content, pins);
   const found = new Map();
-  for (const a of content.querySelectorAll('a[href]')) {
-    const code = pinCode(a.getAttribute('href'), sourceUrl);
-    if (!code) continue;
+  for (const pin of pins) {
+    const { anchor: a, code } = pin;
     const paragraph = a.closest('p,li') || a.parentElement;
     const paragraphCodes = new Set(
       [...paragraph.querySelectorAll('a[href]')]
-        .map(link => pinCode(link.getAttribute('href'), sourceUrl))
-        .filter(Boolean)
-    );
-    const allCodes = new Set(
-      [...content.querySelectorAll('a[href]')]
         .map(link => pinCode(link.getAttribute('href'), sourceUrl))
         .filter(Boolean)
     );
@@ -142,10 +271,13 @@ export function articleCodes(html, id) {
         scopeText
       ) ||
       /(?:на|для)\s+сервер[а-я]*\s*[«"]([^»"]{1,60})[»"]/i.exec(scopeText);
-    // «на «Нереиде» сможет получить стартовый набор…» — сервер указан в падеже,
-    // поэтому берём имя из заголовка новости «новый сервер «Нереида»».
-    if (!serverMatch && /(?:сервер|стартов|новичк|путешествие)/i.test(scopeText + ' ' + title)) {
-      serverMatch = /(?:^|[^а-яё])на\s+[«"]([^»"]{1,60})[»"]/i.exec(scopeText);
+    // «на «Нереиде» сможет получить стартовый набор…» — сервер указан в падеже
+    // рядом с кодом, поэтому берём имя из заголовка новости «новый сервер «Нереида»».
+    if (!serverMatch) {
+      const nearbyText = paragraph?.textContent || '';
+      if (/(?:сервер|стартов|новичк|путешествие)/i.test(nearbyText + ' ' + title)) {
+        serverMatch = /(?:^|[^а-яё])на\s+[«"]([^»"]{1,60})[»"]/i.exec(nearbyText);
+      }
     }
     let serverRestriction = null;
     if (serverMatch) {
@@ -157,33 +289,7 @@ export function articleCodes(html, id) {
       )
         serverRestriction = titleServer[1].trim();
     }
-    const rewards = [];
-    for (const list of scope.querySelectorAll('ul,ol')) {
-      let previous = list.previousElementSibling;
-      for (let n = 0; n < 3 && previous && !previous.textContent.trim(); n++)
-        previous = previous.previousElementSibling;
-      const before = previous?.textContent || '';
-      if (
-        /(?:состав|содержим|внутри|вы получите|вам достанутся|в награду|код (?:содержит|включает)|следующие предметы)/i.test(
-          before
-        )
-      ) {
-        rewards.push(
-          ...[...list.querySelectorAll(':scope > li')]
-            .map(n => {
-              const copy = n.cloneNode(true);
-              // На сайте описание находится во всплывающей карточке, не в названии награды.
-              copy.querySelectorAll('.img_item_small_cont, .item-tooltip, [role="tooltip"]').forEach(el => el.remove());
-              return copy.textContent
-                .replace(/\s+/g, ' ')
-                .trim()
-                .replace(/^[•–—-]\s*/, '')
-                .slice(0, 300);
-            })
-            .filter(Boolean)
-        );
-      }
-    }
+    const rewardRows = (rewardsByCode.get(code) || []).slice(0, 60);
     const old = found.get(code);
     found.set(code, {
       code,
@@ -192,7 +298,8 @@ export function articleCodes(html, id) {
       pinUrl: `${SITE}/pin/${code}`,
       ...hints,
       serverRestriction,
-      rewards: rewards.slice(0, 60),
+      rewards: rewardRows.map(row => row.text),
+      rewardImages: rewardRows.map(row => row.image || ''),
       ...(old && old.expiresText !== hints.expiresText
         ? { expiresText: 'В новости несколько условий — проверьте источник', expiresOn: null }
         : {})

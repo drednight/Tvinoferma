@@ -269,6 +269,53 @@ it('reward names and quantities exclude the real website hover descriptions', ()
   expect(articleCodes(html, '123')[0].rewards).toEqual(['Небесная пилюля (50 шт.);', 'Амулет ×2']);
 });
 
+it('extracts rewards and site icons from table layouts and keeps codes separate (9176)', () => {
+  const html =
+    '<h1>Открыт новый сервер «Нереида»!</h1><div class="js-mediator-article">' +
+    '<h3>Стартовые бонусы</h3><p>Каждый, кто начнет путешествие на «Нереиде», сможет получить стартовый набор. Активируйте промокод <a href="https://pw.mail.ru/pin/NEREIDSTAR">NEREIDSTAR</a> до 23:59 мск 28 февраля 2027 года.</p>' +
+    '<table><tr><th>Стартовый набор для «Нереиды»</th></tr><tr><td><div>' +
+    '<div><span class="img_item_small_cont"><span><em>Серебряная карта героя х125</em> <strong>Описание:</strong> скрытое</span><b><img src="//cdn.pwonline.ru/img/promo_items/item_62363.png"></b></span>Серебряная карта героя (125 шт.)</div>' +
+    '<div><span class="img_item_small_cont"><span><em>Порошок духов х500</em> <strong>Описание:</strong> скрытое</span><b><img src="https://cdn.pwonline.ru/img/promo_items/item_62848.png"></b></span>Порошок духов (500 шт.)</div>' +
+    '</div></td></tr></table>' +
+    '<h3>Подарки для всех игроков</h3><p>В честь открытия «Нереиды» все жители смогут получить подарки по промокоду <a href="https://pw.mail.ru/pin/PWNEREID">PWNEREID</a> до 23:59 мск 31 января 2027 года.</p>' +
+    '<table><tr><th>Код хранит следующие подарки</th></tr><tr><td><div>' +
+    '<div><span class="img_item_small_cont"><span><em>Метеорит х200</em> <strong>Описание:</strong> скрытое</span><b><img src="//cdn.pwonline.ru/img/promo_items/item_47493.png"></b></span>Метеорит (200 шт.)</div>' +
+    '</div></td></tr></table></div>';
+  const rows = articleCodes(html, '9176');
+  expect(rows.map(row => row.code)).toEqual(['NEREIDSTAR', 'PWNEREID']);
+  expect(rows[0]).toMatchObject({
+    serverRestriction: 'Нереида',
+    rewards: ['Серебряная карта героя (125 шт.)', 'Порошок духов (500 шт.)'],
+    rewardImages: [
+      'https://cdn.pwonline.ru/img/promo_items/item_62363.png',
+      'https://cdn.pwonline.ru/img/promo_items/item_62848.png'
+    ]
+  });
+  expect(rows[1]).toMatchObject({
+    serverRestriction: null,
+    rewards: ['Метеорит (200 шт.)'],
+    rewardImages: ['https://cdn.pwonline.ru/img/promo_items/item_47493.png']
+  });
+});
+
+it('extracts rewards and icons from card blocks next to the promo link and skips the chest instruction (9179)', () => {
+  const html =
+    '<h1>Встречаем Новый год вместе!</h1><div class="js-mediator-article">' +
+    '<div id="ny27-gifts"><div><div>Новогодние подарки</div><a href="../pin/PW2027NY">PW2027NY ›</a><div>до <strong>23:59 мск 11 января</strong></div></div>' +
+    '<div>Список подарков</div><div class="pw_spoiler"><div class="block">' +
+    '<div><span class="img_item_small_cont"><span><em>Сундук новогодних подарков</em><p>Выбор из шести</p></span><b><img src="https://cdn.pwonline.ru/img/promo_items/chests/chest_1438.png"></b></span><span>Выберите один из шести подарков.</span></div>' +
+    '<div><span class="img_item_small_cont"><span><em>Колода удачи х3</em> <strong>Описание:</strong> скрытое</span><b><img src="//cdn.pwonline.ru/img/promo_items/item_50796.png"></b></span><span>Колода удачи</span><strong>×3</strong></div>' +
+    '</div></div></div>' +
+    '<p>С 00:01 на «Фенрире», «Центавре» и «Цефее» можно получить монеты.</p></div>';
+  const [row] = articleCodes(html, '9179');
+  expect(row).toMatchObject({
+    code: 'PW2027NY',
+    serverRestriction: null,
+    rewards: ['Колода удачи ×3'],
+    rewardImages: ['https://cdn.pwonline.ru/img/promo_items/item_50796.png']
+  });
+});
+
 it('refreshes old cached reward metadata without losing codes or hidden choices', async () => {
   const disk = storage();
   const at = Date.now();
@@ -276,7 +323,7 @@ it('refreshes old cached reward metadata without losing codes or hidden choices'
     'tf_promo_discovery_v1',
     JSON.stringify({
       version: 1,
-      metadataVersion: 2,
+      metadataVersion: 4,
       status: 'checked',
       articles: { 123: at },
       codes: [{ code: 'PWEXAMPLE26', rewards: ['Описание: OLD DESCRIPTION'], firstSeenAt: at }],
@@ -293,6 +340,7 @@ it('refreshes old cached reward metadata without losing codes or hidden choices'
   }));
   const service = createPromoDiscovery({ storage: disk, now: () => at, read });
   expect(service.snapshot().codes[0].rewards).toEqual([]);
+  expect(service.snapshot().codes[0].rewardImages).toEqual([]);
   expect(service.snapshot().hiddenCodes).toEqual(['PWEXAMPLE26']);
   await service.check();
   expect(read).toHaveBeenCalledWith({ page: null, article: '123' });
@@ -310,7 +358,7 @@ it('auto-hides expired codes immediately, preserves manual hiding, and restores 
   ];
   disk.setItem(
     'tf_promo_discovery_v1',
-    JSON.stringify({ version: 1, metadataVersion: 4, articles: {}, codes: rows, hiddenCodes: ['MANUAL26'] })
+    JSON.stringify({ version: 1, metadataVersion: 5, articles: {}, codes: rows, hiddenCodes: ['MANUAL26'] })
   );
   const first = createPromoDiscovery({ storage: disk, now });
   expect(first.snapshot().hiddenCodes).toEqual(['MANUAL26', 'EXPIRED26', 'YEARLESS26']);
@@ -341,7 +389,7 @@ it('an already open service hides a newly expired code on its deadline tick with
     'tf_promo_discovery_v1',
     JSON.stringify({
       version: 1,
-      metadataVersion: 4,
+      metadataVersion: 5,
       articles: {},
       codes: [{ code: 'EXPIREST26', expiresOn: '2026-11-02' }]
     })
@@ -370,7 +418,7 @@ it('retains restoration from the previous yearless label format', () => {
     'tf_promo_discovery_v1',
     JSON.stringify({
       version: 1,
-      metadataVersion: 4,
+      metadataVersion: 5,
       articles: {},
       codes: [{ code: 'RESTORED26', expiresText: 'до 04.10' }],
       restoredExpired: ['RESTORED26|04.10']

@@ -43,3 +43,22 @@ it('renders structured activation rewards with their bound marker intact', () =>
   expect(el.textContent).toBe('Метеорит ×100 (привязанный)');
   expect(el.querySelector('img').getAttribute('aria-hidden')).toBe('true');
 });
+it('uses the site preview for an item without a local icon and never renders an unsafe image URL', () => {
+  const el = document.createElement('ul');
+  el.innerHTML = promoRewardHtml(
+    'Незнакомый подарок ×2',
+    false,
+    'Незнакомый подарок',
+    '//cdn.pwonline.ru/img/promo_items/item_12345.png'
+  );
+  expect(el.querySelector('.promo-reward-row--icon')).not.toBeNull();
+  expect(el.querySelector('img').getAttribute('src')).toBe('https://cdn.pwonline.ru/img/promo_items/item_12345.png');
+  expect(el.querySelector('img').getAttribute('referrerpolicy')).toBe('no-referrer');
+  el.innerHTML = promoRewardHtml(
+    'Другой незнакомый подарок ×2',
+    false,
+    'Другой незнакомый подарок',
+    'https://evil.test/x.png'
+  );
+  expect(el.querySelector('img')).toBeNull();
+});

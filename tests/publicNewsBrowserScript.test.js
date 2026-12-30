@@ -83,6 +83,18 @@ it('accepts a large real news article (>128 KiB after cleanup) and rejects only 
   expect(huge.error).toBe('news_size');
 });
 
+it('keeps reward image addresses in inert placeholders while still removing img tags', () => {
+  window.__TF_PUBLIC_PROMO_NEWS = { article: true, url: window.location.href.split('#')[0] };
+  const result = runPageScript(
+    'promo_news_public.js',
+    '<article><h1>Новость</h1><p><a href="/pin/NEW2026">Код</a></p><span class="img_item_small_cont"><img src="//cdn.pwonline.ru/img/promo_items/item_50796.png" width="120" height="80"></span></article>',
+    'TF_PUBLIC_NEWS_V1_'
+  );
+  expect(result.error).toBeNull();
+  expect(result.data.html).not.toMatch(/<img/i);
+  expect(result.data.html).toContain('data-tf-src="//cdn.pwonline.ru/img/promo_items/item_50796.png"');
+});
+
 it('reads actual article content without visiting its PIN links', () => {
   window.__TF_PUBLIC_PROMO_NEWS = { article: true, url: window.location.href.split('#')[0] };
   const result = runPageScript(

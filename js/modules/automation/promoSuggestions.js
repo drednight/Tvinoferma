@@ -116,7 +116,9 @@ export function renderPromoSuggestions(dlg) {
     rewards.append(caption);
     if (row.rewards?.length) {
       const list = document.createElement('ul');
-      list.innerHTML = row.rewards.map(name => promoRewardHtml(name)).join('');
+      list.innerHTML = row.rewards
+        .map((name, index) => promoRewardHtml(name, false, name, row.rewardImages?.[index] || ''))
+        .join('');
       rewards.append(list);
     } else {
       rewards.append('Список предметов не распознан — откройте новость.');
